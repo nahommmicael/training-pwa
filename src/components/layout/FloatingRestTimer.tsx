@@ -6,6 +6,7 @@ import { playTimerChime, unlockAudio } from '../../engine/hardware';
 interface FloatingRestTimerProps {
   timer: RestTimerState | null;
   soundEnabled: boolean;
+  soundVolume: number;
   onAdjustSeconds: (deltaSec: number) => void;
   onDismiss: () => void;
   onToggleSound: () => void;
@@ -14,6 +15,7 @@ interface FloatingRestTimerProps {
 export const FloatingRestTimer: React.FC<FloatingRestTimerProps> = ({
   timer,
   soundEnabled,
+  soundVolume,
   onAdjustSeconds,
   onDismiss,
   onToggleSound,
@@ -34,7 +36,7 @@ export const FloatingRestTimer: React.FC<FloatingRestTimerProps> = ({
       setRemainingMs(remMs);
       if (remMs === 0 && chimedEndsAtRef.current !== timer.endsAt) {
         chimedEndsAtRef.current = timer.endsAt;
-        playTimerChime(soundEnabled);
+        playTimerChime(soundEnabled, soundVolume);
       }
       if (remMs > 0) {
         frameId = window.requestAnimationFrame(update);
@@ -54,7 +56,7 @@ export const FloatingRestTimer: React.FC<FloatingRestTimerProps> = ({
       window.cancelAnimationFrame(frameId);
       document.removeEventListener('visibilitychange', onVisibility);
     };
-  }, [timer, soundEnabled]);
+  }, [timer, soundEnabled, soundVolume]);
 
   const remainingSec = Math.ceil(remainingMs / 1000);
 
@@ -150,7 +152,7 @@ export const FloatingRestTimer: React.FC<FloatingRestTimerProps> = ({
               onClick={() => {
                 unlockAudio();
                 if (!soundEnabled) {
-                  playTimerChime(true);
+                  playTimerChime(true, soundVolume);
                 }
                 onToggleSound();
               }}

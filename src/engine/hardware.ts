@@ -58,8 +58,12 @@ export function unlockAudio(): void {
  * without pausing Spotify/Apple Music. Awaits AudioContext resume on iOS Safari
  * (including after screen-lock 'interrupted' state).
  */
-export function playTimerChime(soundEnabled: boolean): void {
+export function playTimerChime(
+  soundEnabled: boolean,
+  volume: number = 0.75,
+): void {
   if (!soundEnabled) return;
+  const clampedVol = Math.max(0.05, Math.min(1, volume));
   void (async () => {
     try {
       const ctx = getAudioContext();
@@ -70,11 +74,11 @@ export function playTimerChime(soundEnabled: boolean): void {
       }
 
       const now = ctx.currentTime + 0.02;
-      // Rising clear A-major bell triad (A5 -> C#6 -> E6) with warm triangle + sine overtone
+      // Rising clear A-major bell triad (A5 -> C#6 -> E6) scaled by user's volume slider
       const notes = [
-        { freq: 880, delay: 0, duration: 0.26, peak: 0.44 },
-        { freq: 1108.73, delay: 0.13, duration: 0.26, peak: 0.48 },
-        { freq: 1318.51, delay: 0.27, duration: 0.42, peak: 0.52 },
+        { freq: 880, delay: 0, duration: 0.26, peak: 0.58 * clampedVol },
+        { freq: 1108.73, delay: 0.13, duration: 0.26, peak: 0.64 * clampedVol },
+        { freq: 1318.51, delay: 0.27, duration: 0.42, peak: 0.7 * clampedVol },
       ];
 
       notes.forEach(({ freq, delay, duration, peak }) => {

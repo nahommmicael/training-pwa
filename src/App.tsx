@@ -210,6 +210,7 @@ export function App() {
       <FloatingRestTimer
         timer={activeWorkout?.restTimer ?? null}
         soundEnabled={settings.soundEnabled}
+        soundVolume={settings.soundVolume ?? 0.75}
         onAdjustSeconds={handleAdjustRestTimer}
         onDismiss={handleDismissTimer}
         onToggleSound={handleToggleSound}

@@ -307,47 +307,80 @@ export const PlanAndDataView: React.FC<PlanAndDataViewProps> = ({
           Einstellungen & Backup
         </h2>
 
-        <div className="rounded-2xl bg-black/40 px-3.5 py-3 flex items-center justify-between gap-2">
-          <div className="flex items-center gap-2.5">
-            <Volume2 className="h-4 w-4 text-ink-secondary" />
-            <div>
-              <p className="text-[14px] font-medium text-white">
-                Pausen-Signalton (Spotify-sicher)
-              </p>
-              <p className="text-[11px] text-ink-secondary">
-                Klarer Dreiklang über Musik · iPhone-Stummmodus (Glocke) muss aus sein
-              </p>
+        <div className="rounded-2xl bg-black/40 px-3.5 py-3 space-y-2.5">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <Volume2 className="h-4 w-4 text-ink-secondary shrink-0" />
+              <div className="min-w-0">
+                <p className="text-[14px] font-medium text-white">
+                  Pausen-Signalton (Spotify-sicher)
+                </p>
+                <p className="text-[11px] text-ink-secondary">
+                  Klarer Dreiklang über Musik · iPhone-Stummmodus (Glocke) muss aus sein
+                </p>
+              </div>
+            </div>
+            <div className="flex items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() => {
+                  unlockAudio();
+                  playTimerChime(true, settings.soundVolume ?? 0.75);
+                }}
+                className="rounded-full bg-white/[0.1] px-2.5 py-1 text-[12px] font-medium text-white active:bg-white/[0.18]"
+              >
+                Test
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  unlockAudio();
+                  void db.settings.put({
+                    ...settings,
+                    soundEnabled: !settings.soundEnabled,
+                  });
+                }}
+                className={`flex h-6 w-10 items-center rounded-full p-0.5 transition-colors ${
+                  settings.soundEnabled
+                    ? 'bg-accent-green justify-end'
+                    : 'bg-surface-3 justify-start'
+                }`}
+              >
+                <div className="h-5 w-5 rounded-full bg-white shadow" />
+              </button>
             </div>
           </div>
-          <div className="flex items-center gap-2">
-            <button
-              type="button"
-              onClick={() => {
-                unlockAudio();
-                playTimerChime(true);
-              }}
-              className="rounded-full bg-white/[0.1] px-2.5 py-1 text-[12px] font-medium text-white"
-            >
-              Test
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                unlockAudio();
-                void db.settings.put({
-                  ...settings,
-                  soundEnabled: !settings.soundEnabled,
-                });
-              }}
-              className={`flex h-6 w-10 items-center rounded-full p-0.5 transition-colors ${
-                settings.soundEnabled
-                  ? 'bg-accent-green justify-end'
-                  : 'bg-surface-3 justify-start'
-              }`}
-            >
-              <div className="h-5 w-5 rounded-full bg-white shadow" />
-            </button>
-          </div>
+
+          {settings.soundEnabled && (
+            <div className="flex items-center gap-2.5 pt-1 border-t border-white/[0.06]">
+              <span className="text-[11px] font-medium text-ink-secondary shrink-0">
+                Lautstärke
+              </span>
+              <input
+                type="range"
+                min={10}
+                max={100}
+                step={5}
+                value={Math.round((settings.soundVolume ?? 0.75) * 100)}
+                onChange={(e) => {
+                  const pct = Number(e.target.value);
+                  void db.settings.put({
+                    ...settings,
+                    soundVolume: Math.round(pct) / 100,
+                  });
+                }}
+                onPointerUp={() => {
+                  unlockAudio();
+                  playTimerChime(true, settings.soundVolume ?? 0.75);
+                }}
+                aria-label="Signalton-Lautstärke"
+                className="flex-1 h-1.5 accent-white cursor-pointer"
+              />
+              <span className="w-9 text-right text-[11px] font-semibold text-white tabular-nums">
+                {Math.round((settings.soundVolume ?? 0.75) * 100)}%
+              </span>
+            </div>
+          )}
         </div>
 
         <div className="grid grid-cols-2 gap-2.5">

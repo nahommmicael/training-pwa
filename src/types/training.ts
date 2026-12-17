@@ -173,6 +173,8 @@ export interface AppSettings {
   /** Non-destructive schema calibration stamp for template sets/reps updates */
   planCalibrationVersion?: number;
   soundEnabled: boolean;
+  /** Chime volume 0.1..1.0 (default 0.75) */
+  soundVolume?: number;
   workoutsSinceBackup: number;
   lastBackupAt?: number;
   installHintDismissed: boolean;

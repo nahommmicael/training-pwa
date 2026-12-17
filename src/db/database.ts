@@ -49,6 +49,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   planStartDateKey: getLocalTodayKey(),
   planCalibrationVersion: CURRENT_PLAN_CALIBRATION_VERSION,
   soundEnabled: true,
+  soundVolume: 0.75,
   workoutsSinceBackup: 0,
   installHintDismissed: false,
   postponedDates: [],
