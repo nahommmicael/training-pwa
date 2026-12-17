@@ -1,0 +1,649 @@
+import React, { useMemo, useRef, useState } from 'react';
+import {
+  ArrowDown,
+  ArrowUp,
+  ChevronDown,
+  ChevronUp,
+  Download,
+  Plus,
+  RotateCcw,
+  Upload,
+  Volume2,
+} from 'lucide-react';
+import { db } from '../../db/database';
+import { SEED_EXERCISES, SEED_TEMPLATES } from '../../db/seedPlanV2';
+import { playTimerChime, unlockAudio } from '../../engine/hardware';
+import { formatWeight } from '../../engine/progression';
+import { exportFullBackup, importFullBackup } from '../../engine/workoutActions';
+import {
+  MUSCLE_LABELS,
+  type AppSettings,
+  type Exercise,
+  type MuscleGroup,
+  type TemplateSlot,
+  type WeightUnit,
+  type WorkoutTemplate,
+} from '../../types/training';
+import { ModalSheet } from '../ui/ModalSheet';
+
+interface PlanAndDataViewProps {
+  templates: WorkoutTemplate[];
+  exercises: Exercise[];
+  exercisesMap: Map<string, Exercise>;
+  settings: AppSettings;
+}
+
+const STEP_OPTIONS = [1, 1.25, 2, 2.5, 5];
+
+export const PlanAndDataView: React.FC<PlanAndDataViewProps> = ({
+  templates,
+  exercises,
+  exercisesMap,
+  settings,
+}) => {
+  const sortedTemplates = useMemo(
+    () => [...templates].sort((a, b) => a.order - b.order),
+    [templates],
+  );
+
+  const [expandedId, setExpandedId] = useState<string>('torso_a');
+  const [editingSlot, setEditingSlot] = useState<{
+    template: WorkoutTemplate;
+    slot: TemplateSlot;
+  } | null>(null);
+  const [slotDraft, setSlotDraft] = useState<{
+    targetSets: number;
+    minReps: number;
+    maxReps: number;
+    restSeconds: number;
+    stepKg: number;
+    primaryExerciseId: string;
+  } | null>(null);
+
+  const [newExOpen, setNewExOpen] = useState(false);
+  const [newExName, setNewExName] = useState('');
+  const [newExMuscle, setNewExMuscle] = useState<MuscleGroup>('chest_upper');
+  const [newExUnit, setNewExUnit] = useState<WeightUnit>('total');
+  const [newExStep, setNewExStep] = useState<number>(2.5);
+  const [newExUnilateral, setNewExUnilateral] = useState(false);
+
+  const [statusMessage, setStatusMessage] = useState<string | null>(null);
+  const [resetConfirmOpen, setResetConfirmOpen] = useState(false);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  const openSlotEditor = (template: WorkoutTemplate, slot: TemplateSlot) => {
+    const ex = exercisesMap.get(slot.primaryExerciseId);
+    setEditingSlot({ template, slot });
+    setSlotDraft({
+      targetSets: slot.targetSets,
+      minReps: slot.minReps,
+      maxReps: slot.maxReps,
+      restSeconds: slot.restSeconds,
+      stepKg: ex?.stepKg ?? 2.5,
+      primaryExerciseId: slot.primaryExerciseId,
+    });
+  };
+
+  const saveSlotEdit = async () => {
+    if (!editingSlot || !slotDraft) return;
+    const { template, slot } = editingSlot;
+    const updatedSlots = template.slots.map((s) =>
+      s.slotId === slot.slotId
+        ? {
+            ...s,
+            primaryExerciseId: slotDraft.primaryExerciseId,
+            targetSets: Math.max(1, Math.min(8, slotDraft.targetSets)),
+            minReps: Math.max(1, slotDraft.minReps),
+            maxReps: Math.max(slotDraft.minReps, slotDraft.maxReps),
+            restSeconds: Math.max(30, slotDraft.restSeconds),
+          }
+        : s,
+    );
+
+    const ex = exercisesMap.get(slotDraft.primaryExerciseId);
+    await db.transaction('rw', [db.templates, db.exercises], async () => {
+      await db.templates.put({ ...template, slots: updatedSlots });
+      if (ex && ex.stepKg !== slotDraft.stepKg) {
+        await db.exercises.put({ ...ex, stepKg: slotDraft.stepKg });
+      }
+    });
+
+    setEditingSlot(null);
+    setSlotDraft(null);
+  };
+
+  const moveSlot = async (
+    template: WorkoutTemplate,
+    slotIndex: number,
+    direction: -1 | 1,
+  ) => {
+    const targetIdx = slotIndex + direction;
+    if (targetIdx < 0 || targetIdx >= template.slots.length) return;
+    const copy = [...template.slots];
+    const [removed] = copy.splice(slotIndex, 1);
+    copy.splice(targetIdx, 0, removed);
+    await db.templates.put({ ...template, slots: copy });
+  };
+
+  const createCustomExercise = async () => {
+    const trimmed = newExName.trim();
+    if (!trimmed) return;
+    const id = `custom_${Date.now()}`;
+    await db.exercises.put({
+      id,
+      name: trimmed,
+      primaryMuscle: newExMuscle,
+      secondaryMuscles: [],
+      weightUnit: newExUnit,
+      isUnilateral: newExUnilateral,
+      stepKg: newExStep,
+      cues: [],
+      setup: {},
+      isCustom: true,
+    });
+    setNewExName('');
+    setNewExOpen(false);
+    setStatusMessage(`Übung „${trimmed}“ angelegt.`);
+  };
+
+  const handleBackupExport = async () => {
+    try {
+      await exportFullBackup();
+      setStatusMessage('Backup erfolgreich exportiert.');
+    } catch {
+      setStatusMessage('Backup-Export fehlgeschlagen.');
+    }
+  };
+
+  const handleBackupImport = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    try {
+      const text = await file.text();
+      await importFullBackup(text);
+      setStatusMessage('Backup vollständig wiederhergestellt.');
+    } catch {
+      setStatusMessage('Fehler: Ungültige Backup-Datei.');
+    } finally {
+      e.target.value = '';
+    }
+  };
+
+  const handleResetPlanOnly = async () => {
+    await db.transaction('rw', [db.templates, db.exercises], async () => {
+      await db.exercises.bulkPut(SEED_EXERCISES);
+      await db.templates.bulkPut(SEED_TEMPLATES);
+    });
+    setResetConfirmOpen(false);
+    setStatusMessage('Master-Plan V2 auf Standardwerte zurückgesetzt.');
+  };
+
+  return (
+    <div className="mx-auto max-w-md px-4 pt-safe pb-28 space-y-4">
+      <header className="pt-2 flex items-end justify-between">
+        <div>
+          <p className="text-[12px] font-medium uppercase tracking-wider text-ink-secondary">
+            Aesthetic Torso / Limbs
+          </p>
+          <h1 className="text-[28px] font-bold tracking-tight text-white">
+            Plan & Daten
+          </h1>
+        </div>
+        <button
+          type="button"
+          onClick={() => setNewExOpen(true)}
+          className="rounded-xl bg-surface-2 px-3 py-2 text-[13px] font-medium text-white flex items-center gap-1 active:bg-surface-3"
+        >
+          <Plus className="h-4 w-4 text-accent-blue" />
+          Übung
+        </button>
+      </header>
+
+      {statusMessage && (
+        <div className="rounded-2xl border border-accent-blue/30 bg-accent-blue/10 px-3.5 py-2.5 text-[13px] text-white flex items-center justify-between">
+          <span>{statusMessage}</span>
+          <button
+            type="button"
+            onClick={() => setStatusMessage(null)}
+            className="text-[12px] text-ink-secondary ml-2"
+          >
+            OK
+          </button>
+        </div>
+      )}
+
+      {/* 4-Day Plan V2 Accordion */}
+      <section className="space-y-2.5">
+        {sortedTemplates.map((tpl) => {
+          const isOpen = expandedId === tpl.id;
+          return (
+            <div
+              key={tpl.id}
+              className="rounded-[22px] border border-white/[0.08] bg-surface-1 overflow-hidden"
+            >
+              <button
+                type="button"
+                onClick={() => setExpandedId(isOpen ? '' : tpl.id)}
+                className="w-full p-4 flex items-center justify-between text-left"
+              >
+                <div>
+                  <div className="flex items-center gap-2">
+                    <span className="text-[15px] font-bold text-white">
+                      {tpl.code}
+                    </span>
+                    <span className="text-[12px] text-ink-secondary tabular-nums">
+                      {tpl.slots.length} Übungen · ~{tpl.estimatedMinutes} Min.
+                    </span>
+                  </div>
+                  <p className="text-[13px] text-ink-secondary mt-0.5">
+                    {tpl.title}
+                  </p>
+                </div>
+                {isOpen ? (
+                  <ChevronUp className="h-4 w-4 text-ink-secondary shrink-0" />
+                ) : (
+                  <ChevronDown className="h-4 w-4 text-ink-secondary shrink-0" />
+                )}
+              </button>
+
+              {isOpen && (
+                <div className="border-t border-white/[0.06] px-3 pb-3 pt-2 space-y-2">
+                  {tpl.slots.map((slot, idx) => {
+                    const ex = exercisesMap.get(slot.primaryExerciseId);
+                    return (
+                      <div
+                        key={slot.slotId}
+                        className="rounded-xl bg-black/40 border border-white/[0.05] px-3 py-2.5 flex items-center justify-between gap-2"
+                      >
+                        <button
+                          type="button"
+                          onClick={() => openSlotEditor(tpl, slot)}
+                          className="flex-1 text-left min-w-0"
+                        >
+                          <p className="text-[14px] font-medium text-white truncate">
+                            {idx + 1}. {ex?.name ?? slot.primaryExerciseId}
+                          </p>
+                          <p className="text-[12px] text-ink-secondary tabular-nums mt-0.5">
+                            {slot.targetSets} × {slot.minReps}–{slot.maxReps} Wdh. · Pause{' '}
+                            {Math.floor(slot.restSeconds / 60)}:
+                            {String(slot.restSeconds % 60).padStart(2, '0')} · Schritt ±
+                            {formatWeight(ex?.stepKg ?? 2.5)} kg
+                          </p>
+                        </button>
+
+                        <div className="flex items-center gap-1 shrink-0">
+                          <button
+                            type="button"
+                            disabled={idx === 0}
+                            onClick={() => moveSlot(tpl, idx, -1)}
+                            aria-label="Nach oben"
+                            className="h-8 w-8 rounded-lg bg-surface-2 flex items-center justify-center text-ink-secondary disabled:opacity-30"
+                          >
+                            <ArrowUp className="h-3.5 w-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            disabled={idx === tpl.slots.length - 1}
+                            onClick={() => moveSlot(tpl, idx, 1)}
+                            aria-label="Nach unten"
+                            className="h-8 w-8 rounded-lg bg-surface-2 flex items-center justify-center text-ink-secondary disabled:opacity-30"
+                          >
+                            <ArrowDown className="h-3.5 w-3.5" />
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          );
+        })}
+      </section>
+
+      {/* Audio & Backup Settings */}
+      <section className="rounded-[24px] border border-white/[0.08] bg-surface-1 p-4 space-y-3">
+        <h2 className="text-[16px] font-semibold text-white">
+          Einstellungen & Datensicherung
+        </h2>
+
+        <div className="rounded-2xl bg-surface-2 px-3.5 py-3 flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2.5">
+            <Volume2 className="h-4 w-4 text-ink-secondary" />
+            <div>
+              <p className="text-[14px] font-medium text-white">
+                Pausen-Signalton (Spotify-sicher)
+              </p>
+              <p className="text-[11px] text-ink-secondary">
+                Sanftes Chime über laufender Musik
+              </p>
+            </div>
+          </div>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                unlockAudio();
+                playTimerChime(true);
+              }}
+              className="rounded-lg bg-surface-3 px-2.5 py-1 text-[12px] font-medium text-white"
+            >
+              Test
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                unlockAudio();
+                void db.settings.put({
+                  ...settings,
+                  soundEnabled: !settings.soundEnabled,
+                });
+              }}
+              className={`flex h-6 w-10 items-center rounded-full p-0.5 transition-colors ${
+                settings.soundEnabled
+                  ? 'bg-accent-green justify-end'
+                  : 'bg-surface-3 justify-start'
+              }`}
+            >
+              <div className="h-5 w-5 rounded-full bg-white shadow" />
+            </button>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-2 gap-2.5">
+          <button
+            type="button"
+            onClick={handleBackupExport}
+            className="h-12 rounded-2xl bg-accent-blue text-[14px] font-semibold text-white flex items-center justify-center gap-2 active:opacity-90"
+          >
+            <Download className="h-4 w-4" />
+            Backup sichern
+          </button>
+
+          <button
+            type="button"
+            onClick={() => fileInputRef.current?.click()}
+            className="h-12 rounded-2xl bg-surface-2 text-[14px] font-medium text-white flex items-center justify-center gap-2 active:bg-surface-3"
+          >
+            <Upload className="h-4 w-4" />
+            Wiederherstellen
+          </button>
+          <input
+            ref={fileInputRef}
+            type="file"
+            accept="application/json,.json"
+            onChange={handleBackupImport}
+            className="hidden"
+          />
+        </div>
+
+        <button
+          type="button"
+          onClick={() => setResetConfirmOpen(true)}
+          className="w-full h-11 rounded-2xl bg-surface-2/60 text-[13px] font-medium text-ink-secondary flex items-center justify-center gap-1.5"
+        >
+          <RotateCcw className="h-3.5 w-3.5" />
+          Plan V2 Standardwerte wiederherstellen
+        </button>
+      </section>
+
+      {/* Edit Template Slot Modal */}
+      <ModalSheet
+        open={editingSlot !== null && slotDraft !== null}
+        onClose={() => setEditingSlot(null)}
+        title="Übung im Plan anpassen"
+        subtitle={editingSlot?.template.code}
+      >
+        {slotDraft && (
+          <div className="space-y-3 pb-2">
+            <div>
+              <label className="block text-[12px] text-ink-secondary mb-1">
+                Übung
+              </label>
+              <select
+                value={slotDraft.primaryExerciseId}
+                onChange={(e) => {
+                  const chosen = exercisesMap.get(e.target.value);
+                  setSlotDraft((d) =>
+                    d
+                      ? {
+                          ...d,
+                          primaryExerciseId: e.target.value,
+                          stepKg: chosen?.stepKg ?? d.stepKg,
+                        }
+                      : d,
+                  );
+                }}
+                className="w-full rounded-xl bg-surface-2 px-3 py-2.5 text-[16px] text-white"
+              >
+                {exercises.map((ex) => (
+                  <option key={ex.id} value={ex.id}>
+                    {ex.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div className="grid grid-cols-3 gap-2">
+              <div>
+                <label className="block text-[12px] text-ink-secondary mb-1">
+                  Sätze
+                </label>
+                <input
+                  type="number"
+                  value={slotDraft.targetSets}
+                  onChange={(e) =>
+                    setSlotDraft((d) =>
+                      d ? { ...d, targetSets: Number(e.target.value) || 1 } : d,
+                    )
+                  }
+                  className="w-full rounded-xl bg-surface-2 px-3 py-2.5 text-[16px] text-white tabular-nums"
+                />
+              </div>
+              <div>
+                <label className="block text-[12px] text-ink-secondary mb-1">
+                  Min. Wdh.
+                </label>
+                <input
+                  type="number"
+                  value={slotDraft.minReps}
+                  onChange={(e) =>
+                    setSlotDraft((d) =>
+                      d ? { ...d, minReps: Number(e.target.value) || 1 } : d,
+                    )
+                  }
+                  className="w-full rounded-xl bg-surface-2 px-3 py-2.5 text-[16px] text-white tabular-nums"
+                />
+              </div>
+              <div>
+                <label className="block text-[12px] text-ink-secondary mb-1">
+                  Max. Wdh.
+                </label>
+                <input
+                  type="number"
+                  value={slotDraft.maxReps}
+                  onChange={(e) =>
+                    setSlotDraft((d) =>
+                      d ? { ...d, maxReps: Number(e.target.value) || 1 } : d,
+                    )
+                  }
+                  className="w-full rounded-xl bg-surface-2 px-3 py-2.5 text-[16px] text-white tabular-nums"
+                />
+              </div>
+            </div>
+
+            <div className="grid grid-cols-2 gap-2.5">
+              <div>
+                <label className="block text-[12px] text-ink-secondary mb-1">
+                  Satzpause (Sek.)
+                </label>
+                <input
+                  type="number"
+                  step={15}
+                  value={slotDraft.restSeconds}
+                  onChange={(e) =>
+                    setSlotDraft((d) =>
+                      d
+                        ? { ...d, restSeconds: Number(e.target.value) || 60 }
+                        : d,
+                    )
+                  }
+                  className="w-full rounded-xl bg-surface-2 px-3 py-2.5 text-[16px] text-white tabular-nums"
+                />
+              </div>
+              <div>
+                <label className="block text-[12px] text-ink-secondary mb-1">
+                  Gewichtsschritt (kg)
+                </label>
+                <select
+                  value={slotDraft.stepKg}
+                  onChange={(e) =>
+                    setSlotDraft((d) =>
+                      d ? { ...d, stepKg: Number(e.target.value) } : d,
+                    )
+                  }
+                  className="w-full rounded-xl bg-surface-2 px-3 py-2.5 text-[16px] text-white tabular-nums"
+                >
+                  {STEP_OPTIONS.map((st) => (
+                    <option key={st} value={st}>
+                      ±{formatWeight(st)} kg
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
+
+            <button
+              type="button"
+              onClick={saveSlotEdit}
+              className="w-full h-12 rounded-2xl bg-accent-blue text-[16px] font-semibold text-white mt-2"
+            >
+              Änderung speichern
+            </button>
+          </div>
+        )}
+      </ModalSheet>
+
+      {/* Create Custom Exercise Modal */}
+      <ModalSheet
+        open={newExOpen}
+        onClose={() => setNewExOpen(false)}
+        title="Neue Übung anlegen"
+        subtitle="Danach direkt im Plan oder beim Besetzt-Tausch verfügbar."
+      >
+        <div className="space-y-3 pb-2">
+          <div>
+            <label className="block text-[12px] text-ink-secondary mb-1">
+              Übungsname
+            </label>
+            <input
+              type="text"
+              value={newExName}
+              onChange={(e) => setNewExName(e.target.value)}
+              placeholder="z. B. Technogym Chest Press"
+              className="w-full rounded-xl bg-surface-2 px-3 py-2.5 text-[16px] text-white placeholder:text-ink-tertiary"
+            />
+          </div>
+          <div className="grid grid-cols-2 gap-2.5">
+            <div>
+              <label className="block text-[12px] text-ink-secondary mb-1">
+                Zielmuskel
+              </label>
+              <select
+                value={newExMuscle}
+                onChange={(e) => setNewExMuscle(e.target.value as MuscleGroup)}
+                className="w-full rounded-xl bg-surface-2 px-3 py-2.5 text-[16px] text-white"
+              >
+                {Object.entries(MUSCLE_LABELS).map(([k, label]) => (
+                  <option key={k} value={k}>
+                    {label}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div>
+              <label className="block text-[12px] text-ink-secondary mb-1">
+                Steigerungsschritt
+              </label>
+              <select
+                value={newExStep}
+                onChange={(e) => setNewExStep(Number(e.target.value))}
+                className="w-full rounded-xl bg-surface-2 px-3 py-2.5 text-[16px] text-white"
+              >
+                {STEP_OPTIONS.map((st) => (
+                  <option key={st} value={st}>
+                    ±{formatWeight(st)} kg
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-2 gap-2.5">
+            <div>
+              <label className="block text-[12px] text-ink-secondary mb-1">
+                Gewichtsart
+              </label>
+              <select
+                value={newExUnit}
+                onChange={(e) => setNewExUnit(e.target.value as WeightUnit)}
+                className="w-full rounded-xl bg-surface-2 px-3 py-2.5 text-[16px] text-white"
+              >
+                <option value="total">Gerät / Gesamt</option>
+                <option value="per_hand">Kurzhantel (pro Hand)</option>
+                <option value="bodyweight_plus">Körpergewicht + Zusatz</option>
+                <option value="assisted">Gegengewicht / Hilfe (Klimmzug/Dip)</option>
+              </select>
+            </div>
+            <div className="flex items-end">
+              <button
+                type="button"
+                onClick={() => setNewExUnilateral((v) => !v)}
+                className={`w-full h-[46px] rounded-xl text-[14px] font-medium border ${
+                  newExUnilateral
+                    ? 'border-accent-blue bg-accent-blue/15 text-white'
+                    : 'border-transparent bg-surface-2 text-ink-secondary'
+                }`}
+              >
+                Einseitig (L+R)
+              </button>
+            </div>
+          </div>
+
+          <button
+            type="button"
+            onClick={createCustomExercise}
+            className="w-full h-12 rounded-2xl bg-accent-blue text-[16px] font-semibold text-white"
+          >
+            Übung speichern
+          </button>
+        </div>
+      </ModalSheet>
+
+      {/* Reset Plan Confirmation */}
+      <ModalSheet
+        open={resetConfirmOpen}
+        onClose={() => setResetConfirmOpen(false)}
+        title="Plan V2 zurücksetzen?"
+        subtitle="Deine geloggten Trainings und Körperwerte bleiben zu 100 % erhalten."
+      >
+        <div className="space-y-2.5 pb-2">
+          <button
+            type="button"
+            onClick={handleResetPlanOnly}
+            className="w-full h-12 rounded-2xl bg-accent-red text-[15px] font-semibold text-white"
+          >
+            Ja, Plan V2 auf Standard setzen
+          </button>
+          <button
+            type="button"
+            onClick={() => setResetConfirmOpen(false)}
+            className="w-full h-12 rounded-2xl bg-surface-2 text-[15px] font-medium text-white"
+          >
+            Abbrechen
+          </button>
+        </div>
+      </ModalSheet>
+    </div>
+  );
+};
