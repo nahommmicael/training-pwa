@@ -15,10 +15,12 @@ import {
 import { db } from '../../db/database';
 import { unlockAudio, useScreenWakeLock } from '../../engine/hardware';
 import {
+  calculateE1Rm,
   calculateWarmupSets,
   computeProgressionTarget,
   formatWeight,
 } from '../../engine/progression';
+import { evaluateStrengthLevel } from '../../engine/standards';
 import {
   buildActiveSetsForExercise,
   getHistoryForExercise,
@@ -34,6 +36,7 @@ import {
 } from '../../types/training';
 import { ModalSheet } from '../ui/ModalSheet';
 import { NumberPadSheet } from '../ui/NumberPadSheet';
+import { StrengthTierBar } from '../ui/StrengthTierBar';
 
 interface ActiveWorkoutViewProps {
   active: ActiveWorkout;
@@ -143,6 +146,76 @@ export const ActiveWorkoutView: React.FC<ActiveWorkoutViewProps> = ({
       minWarmupKg: currentExercise.minWarmupKg,
     });
   }, [currentItem?.warmupEnabled, currentExercise, workingWeightForWarmup]);
+
+  // #2 & #3 Live Strength Tier for current exercise (updates dynamically as user adjusts weight/reps)
+  const { prevBestE1Rm, prevBestTierIdx } = useMemo(() => {
+    if (!currentExercise || historyNewestFirst.length === 0) {
+      return { prevBestE1Rm: 0, prevBestTierIdx: -1 };
+    }
+    let bestE1 = 0;
+    let bestW = 0;
+    let bestR = 0;
+    for (const h of historyNewestFirst) {
+      for (const s of h.sets) {
+        const e = calculateE1Rm(s.weightKg, s.reps, {
+          weightUnit: currentExercise.weightUnit,
+          userBodyweightKg,
+          bodyweightFactor: currentExercise.bodyweightFactor,
+        });
+        if (e > bestE1) {
+          bestE1 = e;
+          bestW = s.weightKg;
+          bestR = s.reps;
+        }
+      }
+    }
+    const prevLevel =
+      bestE1 > 0
+        ? evaluateStrengthLevel({
+            exercise: currentExercise,
+            weightKg: bestW,
+            reps: bestR,
+            e1RmOverride: bestE1,
+            userBodyweightKg,
+          })
+        : null;
+    return {
+      prevBestE1Rm: bestE1,
+      prevBestTierIdx: prevLevel ? prevLevel.tier.index : -1,
+    };
+  }, [currentExercise, historyNewestFirst, userBodyweightKg]);
+
+  const liveStrengthLevel = useMemo(() => {
+    if (!currentItem || !currentExercise) return null;
+    const completed = currentItem.sets.filter((s) => s.completed && s.reps > 0);
+    const pool = completed.length > 0 ? completed : currentItem.sets;
+    let best = pool[0];
+    let bestE1 = -1;
+    for (const s of pool) {
+      const e1 = calculateE1Rm(s.weightKg, s.reps, {
+        weightUnit: currentExercise.weightUnit,
+        userBodyweightKg,
+        bodyweightFactor: currentExercise.bodyweightFactor,
+      });
+      if (e1 > bestE1) {
+        bestE1 = e1;
+        best = s;
+      }
+    }
+    if (!best) return null;
+    return evaluateStrengthLevel({
+      exercise: currentExercise,
+      weightKg: best.weightKg,
+      reps: best.reps,
+      userBodyweightKg,
+    });
+  }, [currentItem, currentExercise, userBodyweightKg]);
+
+  const hasSessionLevelUp =
+    prevBestTierIdx >= 0 &&
+    liveStrengthLevel !== null &&
+    liveStrengthLevel.tier.index > prevBestTierIdx &&
+    currentItem?.sets.some((s) => s.completed);
 
   if (!currentItem || !currentExercise) return null;
 
@@ -600,6 +673,17 @@ export const ActiveWorkoutView: React.FC<ActiveWorkoutViewProps> = ({
             )}
           </div>
         )}
+
+        {/* #2 & #3 Live 80-kg Strength Tier Bar */}
+        {liveStrengthLevel && (
+          <div className="border-t border-white/[0.06] pt-3">
+            <StrengthTierBar
+              level={liveStrengthLevel}
+              compact
+              highlightShimmer={Boolean(hasSessionLevelUp)}
+            />
+          </div>
+        )}
       </section>
 
       {/* Collapsible Warm-up Card */}
@@ -667,27 +751,73 @@ export const ActiveWorkoutView: React.FC<ActiveWorkoutViewProps> = ({
             set.rir !== 'too_easy' &&
             idx < currentItem.sets.length - 1;
 
+          const setE1 = set.completed
+            ? calculateE1Rm(set.weightKg, set.reps, {
+                weightUnit: currentExercise.weightUnit,
+                userBodyweightKg,
+                bodyweightFactor: currentExercise.bodyweightFactor,
+              })
+            : 0;
+          const isSetPr =
+            set.completed && prevBestE1Rm > 0 && setE1 > prevBestE1Rm;
+          const setTier = set.completed
+            ? evaluateStrengthLevel({
+                exercise: currentExercise,
+                weightKg: set.weightKg,
+                reps: set.reps,
+                e1RmOverride: setE1,
+                userBodyweightKg,
+              }).tier
+            : null;
+          const isSetLevelUp =
+            set.completed &&
+            prevBestTierIdx >= 0 &&
+            setTier !== null &&
+            setTier.index > prevBestTierIdx;
+          const justCheckedThis = set.completed && justCompletedSetId === set.id;
+
           return (
             <div key={set.id} className="space-y-1.5">
               <div
-                className={`rounded-2xl border p-3 transition-colors ${
+                className={`relative overflow-hidden rounded-2xl border p-3 transition-colors ${
                   set.completed
-                    ? 'border-accent-green/30 bg-[#101F14]'
+                    ? 'border-accent-green/35 bg-[#101F14]'
                     : 'border-white/[0.08] bg-surface-1'
                 }`}
               >
+                {/* #11 Tactile green light sweep on check */}
+                {justCheckedThis && (
+                  <div
+                    aria-hidden="true"
+                    className="pointer-events-none absolute inset-y-0 left-0 w-1/2 bg-gradient-to-r from-transparent via-[#30D158]/20 to-transparent animate-set-sweep"
+                  />
+                )}
+
                 <div className="flex items-center justify-between gap-2 mb-2.5">
-                  <span className="text-[12px] font-semibold uppercase tracking-wide text-ink-secondary tabular-nums">
-                    Satz {idx + 1}
-                    {currentExercise.weightUnit === 'bodyweight_plus' &&
-                    set.weightKg === 0
-                      ? ' · Körpergewicht'
-                      : ''}
-                    {currentExercise.weightUnit === 'assisted'
-                      ? ` · ≈ ${formatWeight(Math.max(5, Math.round(userBodyweightKg - set.weightKg)))} kg Last`
-                      : ''}
-                  </span>
-                  <span className="text-[12px] text-ink-tertiary tabular-nums">
+                  <div className="flex items-center gap-1.5 min-w-0">
+                    <span className="text-[12px] font-semibold uppercase tracking-wide text-ink-secondary tabular-nums truncate">
+                      Satz {idx + 1}
+                      {currentExercise.weightUnit === 'bodyweight_plus' &&
+                      set.weightKg === 0
+                        ? ' · Körpergewicht'
+                        : ''}
+                      {currentExercise.weightUnit === 'assisted'
+                        ? ` · ≈ ${formatWeight(Math.max(5, Math.round(userBodyweightKg - set.weightKg)))} kg Last`
+                        : ''}
+                    </span>
+                    {isSetLevelUp && setTier ? (
+                      <span
+                        className={`shimmer-badge shrink-0 rounded-full px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide ${setTier.bgClass} ${setTier.textClass}`}
+                      >
+                        Level Up · {setTier.label}
+                      </span>
+                    ) : isSetPr ? (
+                      <span className="shimmer-badge shrink-0 rounded-full bg-accent-green/20 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-accent-green">
+                        Neuer PR
+                      </span>
+                    ) : null}
+                  </div>
+                  <span className="text-[12px] text-ink-tertiary tabular-nums shrink-0">
                     Ziel {currentItem.minReps}–{currentItem.maxReps} Wdh.
                   </span>
                 </div>
@@ -789,18 +919,35 @@ export const ActiveWorkoutView: React.FC<ActiveWorkoutViewProps> = ({
                     </button>
                   </div>
 
-                  {/* Complete Set Button */}
+                  {/* Complete Set Button (#11 Tactile Spring + SVG Stroke Draw) */}
                   <button
                     type="button"
                     onClick={() => toggleSetCompleted(set, idx)}
                     aria-label={set.completed ? 'Satz öffnen' : 'Satz abhaken'}
                     className={`h-[52px] w-[52px] shrink-0 rounded-xl flex items-center justify-center transition-all active:scale-95 ${
                       set.completed
-                        ? 'bg-accent-green text-black'
+                        ? 'bg-accent-green text-black animate-check-pop'
                         : 'bg-accent-blue text-white'
                     }`}
                   >
-                    <Check className="h-6 w-6" strokeWidth={2.5} />
+                    {set.completed ? (
+                      <svg
+                        viewBox="0 0 24 24"
+                        className="h-6 w-6"
+                        fill="none"
+                        stroke="currentColor"
+                        strokeWidth="2.8"
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                      >
+                        <path
+                          d="M5 13l4 4L19 7"
+                          className="animate-stroke-draw"
+                        />
+                      </svg>
+                    ) : (
+                      <Check className="h-6 w-6" strokeWidth={2.5} />
+                    )}
                   </button>
                 </div>
               </div>

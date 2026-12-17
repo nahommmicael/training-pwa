@@ -5,22 +5,23 @@ import {
   finishActiveWorkout,
   getLatestUserBodyweightKg,
 } from './engine/workoutActions';
-import type { Exercise, WorkoutLog } from './types/training';
+import { compareWithPreviousTemplateSession } from './engine/standards';
+import type { Exercise } from './types/training';
 import { BottomTabBar, type AppTab } from './components/layout/BottomTabBar';
 import { FloatingRestTimer } from './components/layout/FloatingRestTimer';
 import { HomeView } from './components/workout/HomeView';
 import { ActiveWorkoutView } from './components/workout/ActiveWorkoutView';
-import { WorkoutSummaryModal } from './components/workout/WorkoutSummaryModal';
+import {
+  WorkoutSummaryModal,
+  type WorkoutSummaryData,
+} from './components/workout/WorkoutSummaryModal';
 import { ProgressView } from './components/progress/ProgressView';
 import { PlanAndDataView } from './components/plan/PlanAndDataView';
 
 export function App() {
   const [seeded, setSeeded] = useState(false);
   const [activeTab, setActiveTab] = useState<AppTab>('training');
-  const [summary, setSummary] = useState<{
-    log: WorkoutLog;
-    prs: Array<{ name: string; e1Rm: number; weightKg: number; reps: number }>;
-  } | null>(null);
+  const [summary, setSummary] = useState<WorkoutSummaryData | null>(null);
 
   useEffect(() => {
     void ensureSeeded().then(() => setSeeded(true));
@@ -93,7 +94,16 @@ export function App() {
       userBodyweightKg,
     });
     if (res.log.entries.length > 0) {
-      setSummary(res);
+      const comparison = compareWithPreviousTemplateSession({
+        currentLog: res.log,
+        previousLogs: logs,
+        exercisesMap,
+      });
+      setSummary({
+        log: res.log,
+        prs: res.prs,
+        comparison,
+      });
     }
   }, [activeWorkout, exercisesMap, logs, templates, settings, userBodyweightKg]);
 
@@ -111,6 +121,13 @@ export function App() {
 
   return (
     <div className="min-h-dvh bg-base text-white">
+      {/* #1 Solid OLED black top shield over iPhone 16 Pro Dynamic Island safe area */}
+      <div
+        aria-hidden="true"
+        className="fixed top-0 left-0 right-0 z-40 bg-black pointer-events-none"
+        style={{ height: 'env(safe-area-inset-top, 0px)' }}
+      />
+
       {activeTab === 'training' &&
         (activeWorkout ? (
           <ActiveWorkoutView

@@ -5,6 +5,8 @@
 :root {
   --safe-top: env(safe-area-inset-top, 0px);
   --safe-bottom: env(safe-area-inset-bottom, 0px);
+  --apple-spring: cubic-bezier(0.22, 1, 0.36, 1);
+  --apple-bounce: cubic-bezier(0.34, 1.56, 0.64, 1);
 }
 
 html,
@@ -28,12 +30,13 @@ button {
   -webkit-user-select: none;
 }
 
+/* iPhone 16 Pro: safe-area-inset-top is 59px + 16px extra clearance below iOS progressive blur */
 .pt-safe {
-  padding-top: max(12px, var(--safe-top));
+  padding-top: max(18px, calc(env(safe-area-inset-top, 0px) + 16px));
 }
 
 .pb-safe {
-  padding-bottom: max(12px, var(--safe-bottom));
+  padding-bottom: max(12px, env(safe-area-inset-bottom, 0px));
 }
 
 .no-scrollbar::-webkit-scrollbar {
@@ -43,4 +46,170 @@ button {
 .no-scrollbar {
   -ms-overflow-style: none;
   scrollbar-width: none;
+}
+
+/* #15 Federnde iOS Bottom-Sheets & Backdrop */
+@keyframes backdropFadeIn {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes sheetSlideUp {
+  from {
+    opacity: 0.6;
+    transform: translate3d(0, 44px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+.animate-backdrop {
+  animation: backdropFadeIn 220ms var(--apple-spring) both;
+}
+
+.animate-sheet {
+  animation: sheetSlideUp 320ms var(--apple-spring) both;
+  will-change: transform, opacity;
+}
+
+/* #16 Dynamic-Island Rest Timer entrance & breathing completion glow */
+@keyframes timerSlideUp {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 20px, 0) scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes breathingGreenGlow {
+  0%,
+  100% {
+    box-shadow: 0 12px 32px rgba(48, 209, 88, 0.16), 0 0 0 1px rgba(48, 209, 88, 0.35);
+  }
+  50% {
+    box-shadow: 0 12px 38px rgba(48, 209, 88, 0.38), 0 0 0 2px rgba(48, 209, 88, 0.72);
+  }
+}
+
+.animate-timer-in {
+  animation: timerSlideUp 300ms var(--apple-spring) both;
+}
+
+.animate-timer-done {
+  animation: breathingGreenGlow 1.3s ease-in-out 2;
+}
+
+/* #11 Tactile Set-Check (visuelle Haptik auf iOS) */
+@keyframes checkPop {
+  0% {
+    transform: scale(0.86);
+  }
+  55% {
+    transform: scale(1.07);
+  }
+  100% {
+    transform: scale(1);
+  }
+}
+
+@keyframes strokeDraw {
+  from {
+    stroke-dashoffset: 32;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+@keyframes setSweepGlow {
+  0% {
+    transform: translateX(-120%);
+    opacity: 0.7;
+  }
+  100% {
+    transform: translateX(130%);
+    opacity: 0;
+  }
+}
+
+.animate-check-pop {
+  animation: checkPop 260ms var(--apple-bounce) both;
+}
+
+.animate-stroke-draw {
+  stroke-dasharray: 32;
+  animation: strokeDraw 240ms var(--apple-spring) both;
+}
+
+.animate-set-sweep {
+  animation: setSweepGlow 520ms var(--apple-spring) both;
+}
+
+/* #17 Edler Metallic-Shimmer NUR bei Level-Up / PR */
+@keyframes metallicShimmer {
+  0% {
+    transform: translateX(-140%) skewX(-18deg);
+  }
+  100% {
+    transform: translateX(220%) skewX(-18deg);
+  }
+}
+
+.shimmer-badge {
+  position: relative;
+  overflow: hidden;
+}
+
+.shimmer-badge::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  width: 55%;
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    rgba(255, 255, 255, 0.38) 50%,
+    transparent 100%
+  );
+  animation: metallicShimmer 1.1s var(--apple-spring) 180ms 1 both;
+  pointer-events: none;
+}
+
+/* Smooth fade-in for tab switches */
+@keyframes viewFadeIn {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 6px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+.animate-view-in {
+  animation: viewFadeIn 220ms var(--apple-spring) both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-backdrop,
+  .animate-sheet,
+  .animate-timer-in,
+  .animate-timer-done,
+  .animate-check-pop,
+  .animate-stroke-draw,
+  .animate-set-sweep,
+  .animate-view-in,
+  .shimmer-badge::after {
+    animation: none !important;
+  }
 }

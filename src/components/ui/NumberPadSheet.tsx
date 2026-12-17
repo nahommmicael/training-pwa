@@ -93,11 +93,11 @@ export const NumberPadSheet: React.FC<NumberPadSheetProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-end justify-center bg-black/70 backdrop-blur-sm"
+      className="fixed inset-0 z-50 flex items-end justify-center bg-black/70 backdrop-blur-sm animate-backdrop"
       onClick={onClose}
     >
       <div
-        className="w-full max-w-md rounded-t-[28px] border-t border-white/10 bg-[#1C1C1E] px-4 pt-3 pb-safe shadow-2xl"
+        className="w-full max-w-md rounded-t-[28px] border-t border-white/10 bg-[#1C1C1E] px-4 pt-3 pb-safe shadow-2xl animate-sheet"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="mx-auto mb-3 h-1 w-10 rounded-full bg-white/20" />

@@ -4,16 +4,22 @@ import {
   Check,
   ChevronDown,
   Download,
+  Flame,
   Moon,
   Play,
   Scale,
   Share,
+  Target,
   X,
 } from 'lucide-react';
 import { db } from '../../db/database';
 import { unlockAudio } from '../../engine/hardware';
 import { formatWeight } from '../../engine/progression';
 import { calculateRolling7DayWeight, calculateWaistDelta } from '../../engine/recomp';
+import {
+  calculateWeeklyStreak,
+  getTodayTargetsInReach,
+} from '../../engine/standards';
 import {
   exportFullBackup,
   getLatestUserBodyweightKg,
@@ -26,6 +32,7 @@ import type {
   WorkoutLog,
   WorkoutTemplate,
 } from '../../types/training';
+import { ActivityRing } from '../ui/ActivityRing';
 import { ModalSheet } from '../ui/ModalSheet';
 import { NumberPadSheet } from '../ui/NumberPadSheet';
 
@@ -35,15 +42,6 @@ interface HomeViewProps {
   logs: WorkoutLog[];
   bodyMetrics: BodyMetric[];
   settings: AppSettings;
-}
-
-function getMondayStart(date: Date): number {
-  const d = new Date(date);
-  const day = d.getDay();
-  const diff = day === 0 ? -6 : 1 - day;
-  d.setDate(d.getDate() + diff);
-  d.setHours(0, 0, 0, 0);
-  return d.getTime();
 }
 
 function isStandaloneMode(): boolean {
@@ -80,12 +78,23 @@ export const HomeView: React.FC<HomeViewProps> = ({
     );
   }, [selectedTemplateId, settings.nextTemplateId, sortedTemplates]);
 
-  const weekWorkouts = useMemo(() => {
-    const mondayMs = getMondayStart(new Date());
-    return logs.filter((l) => l.finishedAt >= mondayMs);
-  }, [logs]);
+  const userBodyweightKg = useMemo(
+    () => getLatestUserBodyweightKg(bodyMetrics),
+    [bodyMetrics],
+  );
 
-  const weekCount = Math.min(4, weekWorkouts.length);
+  const streakStats = useMemo(() => calculateWeeklyStreak(logs), [logs]);
+  const weekCount = streakStats.currentWeekCount;
+
+  const todayMissions = useMemo(() => {
+    if (!activeTemplate) return [];
+    return getTodayTargetsInReach({
+      template: activeTemplate,
+      logs,
+      exercisesMap,
+      userBodyweightKg,
+    });
+  }, [activeTemplate, logs, exercisesMap, userBodyweightKg]);
 
   const weightSummary = useMemo(
     () => calculateRolling7DayWeight(bodyMetrics),
@@ -123,7 +132,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
       lowSleepMode,
       exercisesMap,
       logs,
-      userBodyweightKg: getLatestUserBodyweightKg(bodyMetrics),
+      userBodyweightKg,
     });
   };
 
@@ -154,38 +163,35 @@ export const HomeView: React.FC<HomeViewProps> = ({
   };
 
   return (
-    <div className="mx-auto max-w-md px-4 pt-safe pb-28 space-y-4">
-      <header className="pt-2 flex items-end justify-between">
-        <div>
+    <div className="mx-auto max-w-md px-4 pt-safe pb-28 space-y-4 animate-view-in">
+      {/* Header with #14 Apple-Fitness Activity Ring & #7 Fair Weekly Streak */}
+      <header className="pt-1 flex items-center justify-between gap-3">
+        <div className="min-w-0">
           <p className="text-[12px] font-medium uppercase tracking-wider text-ink-secondary">
             Plan V2 · Torso / Limbs
           </p>
-          <h1 className="text-[28px] font-bold tracking-tight text-white">
+          <h1 className="text-[30px] font-bold tracking-tight text-white leading-tight">
             Training
           </h1>
+          <div className="mt-1 flex items-center gap-2">
+            {streakStats.streakWeeks > 0 ? (
+              <span className="inline-flex items-center gap-1 rounded-full bg-accent-amber/15 px-2.5 py-0.5 text-[11px] font-semibold text-accent-amber tabular-nums">
+                <Flame className="h-3 w-3" />
+                {streakStats.streakWeeks}{' '}
+                {streakStats.streakWeeks === 1 ? 'Woche' : 'Wochen'} Serie
+              </span>
+            ) : (
+              <span className="text-[12px] text-ink-secondary tabular-nums">
+                {Math.max(0, 3 - weekCount) > 0
+                  ? `Noch ${3 - weekCount} ${3 - weekCount === 1 ? 'Einheit' : 'Einheiten'} bis Serie`
+                  : 'Wochenziel aktiv'}
+              </span>
+            )}
+          </div>
         </div>
-        <div className="text-right">
-          <p className="text-[12px] text-ink-secondary">Diese Woche</p>
-          <p className="text-[15px] font-semibold text-white tabular-nums">
-            {weekCount} / 4 Einheiten
-          </p>
-        </div>
-      </header>
 
-      {/* 4-dot weekly consistency strip */}
-      <div className="grid grid-cols-4 gap-2">
-        {[0, 1, 2, 3].map((idx) => {
-          const done = idx < weekCount;
-          return (
-            <div
-              key={idx}
-              className={`h-2 rounded-full transition-colors ${
-                done ? 'bg-accent-green' : 'bg-surface-2'
-              }`}
-            />
-          );
-        })}
-      </div>
+        <ActivityRing completed={weekCount} target={4} size={58} />
+      </header>
 
       {/* iPhone Safari Homescreen hint */}
       {showInstallHint && (
@@ -277,6 +283,37 @@ export const HomeView: React.FC<HomeViewProps> = ({
               <ChevronDown className="h-3.5 w-3.5 text-ink-secondary" />
             </button>
           </div>
+
+          {/* #6 "Heute in Reichweite" Mission Banner */}
+          {todayMissions.length > 0 && (
+            <div className="rounded-2xl bg-black/50 border border-white/[0.07] p-3 space-y-2">
+              <div className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-ink-secondary">
+                <Target className="h-3.5 w-3.5 text-accent-green" />
+                Heute in Reichweite
+              </div>
+              <div className="space-y-1.5">
+                {todayMissions.map((m) => (
+                  <div
+                    key={m.exerciseName}
+                    className="flex items-center justify-between gap-2 text-[12px]"
+                  >
+                    <span className="text-white/95 font-medium truncate">
+                      {m.exerciseName}
+                    </span>
+                    <span
+                      className={`shrink-0 rounded-full px-2 py-0.5 text-[11px] font-semibold ${
+                        m.accent === 'green'
+                          ? 'bg-accent-green/15 text-accent-green'
+                          : 'bg-[#32ADE6]/15 text-[#5AC8FA]'
+                      }`}
+                    >
+                      {m.tag}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
 
           {/* Exercise preview list */}
           <div className="space-y-1.5 border-t border-white/[0.06] pt-3">
