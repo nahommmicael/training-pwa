@@ -152,11 +152,22 @@ export interface BodyMetric {
   createdAt: number;
 }
 
+export interface WeeklyPlanOverride {
+  /** Local YYYY-MM-DD of that week's Monday */
+  weekKey: string;
+  /** Active training dateKeys (YYYY-MM-DD) chosen for this week */
+  activeDates: string[];
+  /** Optional explicit templateId assigned to a specific dateKey in this week */
+  dayTemplates?: Record<string, string>;
+}
+
 export interface AppSettings {
   id: 'app';
   nextTemplateId: string;
   /** Rotating 4-workout queue (e.g. ['torso_a', 'limbs_a', 'torso_b', 'limbs_b']) */
   templateQueue?: string[];
+  /** True once the user explicitly reordered/chose a workout or finished one */
+  hasCustomQueue?: boolean;
   /** Local date key (YYYY-MM-DD) when the user started the plan */
   planStartDateKey?: string;
   /** Non-destructive schema calibration stamp for template sets/reps updates */
@@ -167,6 +178,8 @@ export interface AppSettings {
   installHintDismissed: boolean;
   creatineStartDate?: string;
   trainingWeekdays?: number[];
+  /** Per-week flexible planner override (resets automatically next Monday) */
+  weeklyOverride?: WeeklyPlanOverride;
   postponedDates?: string[];
   forcedTrainingDates?: string[];
 }

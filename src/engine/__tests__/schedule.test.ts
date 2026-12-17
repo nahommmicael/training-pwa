@@ -2,6 +2,9 @@ import { describe, expect, it } from 'vitest';
 import { SEED_TEMPLATES } from '../../db/seedPlanV2';
 import {
   advanceQueueAfterCompletion,
+  applyDayTemplateChoiceInWeek,
+  applyDominoShiftInWeek,
+  buildAutoBalancedDayTemplates,
   checkComebackBreak,
   checkMuscleRecoveryGuard,
   computeWeeklySchedule,
@@ -106,7 +109,7 @@ describe('smart weekly schedule & recovery engine', () => {
     expect(res.days[2].templateId).toBe('limbs_a');
   });
 
-  it('counts only realistic remaining sessions (2, not 4) when starting mid-week on Thursday', () => {
+  it('starts fresh Thursday onboarding on TORSO B -> LIMBS B with honest 2-session count', () => {
     const thu = new Date('2026-12-17T18:00:00');
     const res = computeWeeklySchedule({
       now: thu,
@@ -121,9 +124,9 @@ describe('smart weekly schedule & recovery engine', () => {
     expect(res.weekTarget).toBe(2);
     expect(res.subline).toContain('Noch 2 Einheiten');
     expect(res.days[3].status).toBe('due_today');
-    expect(res.days[3].templateId).toBe('torso_a');
+    expect(res.days[3].templateId).toBe('torso_b');
     expect(res.days[4].status).toBe('planned');
-    expect(res.days[4].templateId).toBe('limbs_a');
+    expect(res.days[4].templateId).toBe('limbs_b');
     expect(res.days[5].status).toBe('rest');
   });
 
@@ -140,9 +143,9 @@ describe('smart weekly schedule & recovery engine', () => {
 
     expect(res.days[3].status).toBe('postponed');
     expect(res.days[4].status).toBe('planned');
-    expect(res.days[4].templateId).toBe('torso_a');
+    expect(res.days[4].templateId).toBe('torso_b');
     expect(res.days[5].status).toBe('planned');
-    expect(res.days[5].templateId).toBe('limbs_a');
+    expect(res.days[5].templateId).toBe('limbs_b');
     expect(res.remainingThisWeek).toBe(2);
 
     // Double postpone (Thu + Fri) cascades cleanly onto Saturday + Sunday!
@@ -154,8 +157,86 @@ describe('smart weekly schedule & recovery engine', () => {
       planStartDateKey: '2026-12-17',
       postponedDates: ['2026-12-17', '2026-12-18'],
     });
-    expect(resDouble.days[5].templateId).toBe('torso_a');
-    expect(resDouble.days[6].templateId).toBe('limbs_a');
+    expect(resDouble.days[5].templateId).toBe('torso_b');
+    expect(resDouble.days[6].templateId).toBe('limbs_b');
+  });
+
+  it('auto-balances when user deletes 1 or 2 training days (never leaving 2x/3x Leg Day) and resets next Monday', () => {
+    const mon = new Date('2026-12-14T10:00:00');
+    // User removes Mo & Do -> only Tue & Fri left (2-day week)
+    const twoDayDates = ['2026-12-15', '2026-12-18'];
+    const balancedTwo = buildAutoBalancedDayTemplates({
+      openDateKeys: twoDayDates,
+      completedTemplateIdsThisWeek: [],
+      queueIds: ['torso_a', 'limbs_a', 'torso_b', 'limbs_b'],
+      templates: SEED_TEMPLATES,
+    });
+
+    const res2 = computeWeeklySchedule({
+      now: mon,
+      logs: [],
+      templates: SEED_TEMPLATES,
+      nextTemplateId: 'torso_a',
+      weeklyOverride: {
+        weekKey: '2026-12-14',
+        activeDates: twoDayDates,
+        dayTemplates: balancedTwo,
+      },
+    });
+
+    expect(res2.remainingThisWeek).toBe(2);
+    expect(res2.weekTarget).toBe(2);
+    expect(res2.balance.isBalanced).toBe(true);
+    expect(res2.balance.torsoCount).toBe(1);
+    expect(res2.balance.limbsCount).toBe(1);
+    expect(res2.days[1].templateId).toBe('torso_a');
+    expect(res2.days[4].templateId).toBe('limbs_a');
+
+    // User edits Tuesday to LIMBS A -> Friday auto-heals to TORSO (no 2x Leg Day!)
+    const editedMap = applyDayTemplateChoiceInWeek({
+      targetDateKey: '2026-12-15',
+      chosenTemplateId: 'limbs_a',
+      openDateKeys: twoDayDates,
+      currentDayTemplates: balancedTwo,
+      queueIds: ['torso_a', 'limbs_a', 'torso_b', 'limbs_b'],
+      templates: SEED_TEMPLATES,
+    });
+    expect(editedMap['2026-12-15']).toBe('limbs_a');
+    expect(editedMap['2026-12-18']).toBe('torso_a');
+
+    // Domino helper shifts Thursday -> Friday and cascades Friday -> Saturday
+    const thu = new Date('2026-12-17T10:00:00');
+    const thuBase = computeWeeklySchedule({
+      now: thu,
+      logs: [],
+      templates: SEED_TEMPLATES,
+      nextTemplateId: 'torso_b',
+      planStartDateKey: '2026-12-17',
+    });
+    const dominoDates = applyDominoShiftInWeek({
+      fromDateKey: '2026-12-17',
+      days: thuBase.days,
+      currentOpenDateKeys: ['2026-12-17', '2026-12-18'],
+    });
+    expect(dominoDates).toEqual(['2026-12-18', '2026-12-19']);
+
+    // Next Monday (Dec 21): old weeklyOverride (weekKey 2026-12-14) automatically expires -> back to 4 days!
+    const nextMon = new Date('2026-12-21T10:00:00');
+    const resNextWeek = computeWeeklySchedule({
+      now: nextMon,
+      logs: [makeLog('w1_1', 'torso_b', '2026-12-17'), makeLog('w1_2', 'limbs_b', '2026-12-18')],
+      templates: SEED_TEMPLATES,
+      nextTemplateId: 'torso_a',
+      hasCustomQueue: true,
+      weeklyOverride: {
+        weekKey: '2026-12-14',
+        activeDates: twoDayDates,
+        dayTemplates: balancedTwo,
+      },
+    });
+    expect(resNextWeek.hasCustomWeekOverride).toBe(false);
+    expect(resNextWeek.remainingThisWeek).toBe(4);
+    expect(resNextWeek.days[0].templateId).toBe('torso_a');
   });
 
   it('reorders queue with split-healing so choosing Oberkörper today pushes displaced Unterkörper to tomorrow', () => {
@@ -172,6 +253,7 @@ describe('smart weekly schedule & recovery engine', () => {
       templates: SEED_TEMPLATES,
       nextTemplateId: swapped[0],
       templateQueue: swapped,
+      hasCustomQueue: true,
       planStartDateKey: '2026-12-17',
     });
     expect(sched.days[3].templateId).toBe('torso_b');

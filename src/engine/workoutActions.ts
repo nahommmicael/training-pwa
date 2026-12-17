@@ -335,10 +335,28 @@ export async function finishActiveWorkout(params: {
         await db.workoutLogs.put(log);
       }
       await db.activeWorkout.delete('current');
+      const updatedOverride = settings.weeklyOverride
+        ? {
+            ...settings.weeklyOverride,
+            dayTemplates: settings.weeklyOverride.dayTemplates
+              ? Object.fromEntries(
+                  Object.entries(settings.weeklyOverride.dayTemplates).filter(
+                    ([k]) => k !== (() => {
+                      const d = new Date(finishedAt);
+                      return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+                    })(),
+                  ),
+                )
+              : undefined,
+          }
+        : undefined;
+
       await db.settings.put({
         ...settings,
         nextTemplateId: entries.length > 0 ? nextTemplateId : settings.nextTemplateId,
         templateQueue: entries.length > 0 ? nextQueue : settings.templateQueue,
+        hasCustomQueue: entries.length > 0 ? true : settings.hasCustomQueue,
+        weeklyOverride: entries.length > 0 ? updatedOverride : settings.weeklyOverride,
         workoutsSinceBackup:
           entries.length > 0
             ? settings.workoutsSinceBackup + 1

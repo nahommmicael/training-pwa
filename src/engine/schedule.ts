@@ -1,4 +1,8 @@
-import type { WorkoutLog, WorkoutTemplate } from '../types/training';
+import type {
+  WeeklyPlanOverride,
+  WorkoutLog,
+  WorkoutTemplate,
+} from '../types/training';
 
 export type DayScheduleStatus =
   | 'completed'
@@ -31,7 +35,18 @@ export type TodayMode =
   | 'rest_day'
   | 'weekend_free';
 
+export interface WeekBalanceSummary {
+  totalSessions: number;
+  torsoCount: number;
+  limbsCount: number;
+  isBalanced: boolean;
+  hasBackToBackSameCategory: boolean;
+  label: string;
+  hint: string;
+}
+
 export interface WeeklyScheduleResult {
+  weekKey: string;
   days: ScheduledWeekDay[];
   todayMode: TodayMode;
   todayKey: string;
@@ -45,10 +60,12 @@ export interface WeeklyScheduleResult {
   completedThisWeek: number;
   /** Exact count of remaining planned sessions visible in this week's calendar (from today..Sunday) */
   remainingThisWeek: number;
-  /** Realistic weekly target accounting for mid-week start */
+  /** Realistic weekly target accounting for mid-week start or custom 2/3-day week */
   weekTarget: number;
+  hasCustomWeekOverride: boolean;
   wasAutoShiftedToToday: boolean;
   templateQueue: string[];
+  balance: WeekBalanceSummary;
 }
 
 const SHORT_LABELS = ['Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa', 'So'];
@@ -186,12 +203,198 @@ export function advanceQueueAfterCompletion(
   return [...aligned.slice(1), aligned[0]];
 }
 
+/**
+ * Automatically assigns balanced alternating Torso <-> Limbs templates to a list of open dates,
+ * taking into account whatever was already completed earlier this week so removing 1 or 2 days
+ * NEVER leaves the user with 2x or 3x Leg Day or 2x Upper Body in a row!
+ */
+export function buildAutoBalancedDayTemplates(params: {
+  openDateKeys: string[];
+  completedTemplateIdsThisWeek: string[];
+  queueIds: string[];
+  templates: WorkoutTemplate[];
+}): Record<string, string> {
+  const { openDateKeys, completedTemplateIdsThisWeek, queueIds, templates } =
+    params;
+  if (openDateKeys.length === 0 || queueIds.length === 0) return {};
+
+  const sortedDates = [...openDateKeys].sort();
+  let startQueue = [...queueIds];
+
+  // If the user already completed workouts earlier this week, ensure the first open day
+  // balances the opposite category of the most recent completed workout this week!
+  if (completedTemplateIdsThisWeek.length > 0) {
+    const lastCompleted =
+      completedTemplateIdsThisWeek[completedTemplateIdsThisWeek.length - 1];
+    const lastCat = getSplitCategory(lastCompleted);
+    const firstOpposite = startQueue.find(
+      (id) => getSplitCategory(id) !== lastCat,
+    );
+    if (firstOpposite && firstOpposite !== startQueue[0]) {
+      startQueue = reorderQueueForChoice(templates, startQueue, firstOpposite);
+    }
+  }
+
+  const assigned: Record<string, string> = {};
+  sortedDates.forEach((dateKey, idx) => {
+    assigned[dateKey] = startQueue[idx % startQueue.length];
+  });
+  return assigned;
+}
+
+/**
+ * Updates one specific day's workout inside the week planner and auto-heals all
+ * subsequent days in the same week so Torso <-> Limbs stays cleanly alternating.
+ */
+export function applyDayTemplateChoiceInWeek(params: {
+  targetDateKey: string;
+  chosenTemplateId: string;
+  openDateKeys: string[];
+  currentDayTemplates: Record<string, string>;
+  queueIds: string[];
+  templates: WorkoutTemplate[];
+}): Record<string, string> {
+  const {
+    targetDateKey,
+    chosenTemplateId,
+    openDateKeys,
+    currentDayTemplates,
+    queueIds,
+    templates,
+  } = params;
+
+  const sortedDates = [...openDateKeys].sort();
+  const targetIdx = sortedDates.indexOf(targetDateKey);
+  if (targetIdx < 0) return currentDayTemplates;
+
+  const nextMap: Record<string, string> = { ...currentDayTemplates };
+  nextMap[targetDateKey] = chosenTemplateId;
+
+  // Auto-heal all days strictly AFTER targetIdx using our split-healing queue
+  const healedQueue = reorderQueueForChoice(
+    templates,
+    queueIds,
+    chosenTemplateId,
+  );
+  // healedQueue[0] is chosenTemplateId; healedQueue[1..3] alternate cleanly after it
+  for (let i = targetIdx + 1; i < sortedDates.length; i++) {
+    const offset = i - targetIdx;
+    nextMap[sortedDates[i]] = healedQueue[offset % healedQueue.length];
+  }
+
+  return nextMap;
+}
+
+/**
+ * Domino-shifts `fromDateKey` to the next day in the week (Mon..Sun),
+ * cascading any colliding scheduled workouts forward onto the next available day (including Sat/Sun).
+ */
+export function applyDominoShiftInWeek(params: {
+  fromDateKey: string;
+  days: ScheduledWeekDay[];
+  currentOpenDateKeys: string[];
+}): string[] {
+  const { fromDateKey, days, currentOpenDateKeys } = params;
+  const openSet = new Set(currentOpenDateKeys);
+  const startIdx = days.findIndex((d) => d.dateKey === fromDateKey);
+  if (startIdx < 0 || !openSet.has(fromDateKey)) {
+    return currentOpenDateKeys;
+  }
+
+  openSet.delete(fromDateKey);
+
+  // Domino cascade: push a displaced session into the earliest free slot > startIdx (up to Sunday)
+  let carry = 1;
+  for (let i = startIdx + 1; i < days.length && carry > 0; i++) {
+    const d = days[i];
+    if (d.status === 'completed') continue;
+    if (!openSet.has(d.dateKey)) {
+      openSet.add(d.dateKey);
+      carry -= 1;
+    }
+    // If openSet already has d.dateKey, that existing session stays & our carry keeps cascading!
+  }
+
+  return [...openSet].sort();
+}
+
+export function evaluateWeekBalance(days: ScheduledWeekDay[]): WeekBalanceSummary {
+  const scheduledOrDone = days.filter(
+    (d) =>
+      (d.status === 'completed' ||
+        d.status === 'due_today' ||
+        d.status === 'planned') &&
+      d.templateId,
+  );
+
+  let torsoCount = 0;
+  let limbsCount = 0;
+  let hasBackToBackSameCategory = false;
+
+  for (let i = 0; i < scheduledOrDone.length; i++) {
+    const cur = scheduledOrDone[i];
+    const cat = getSplitCategory(cur.templateId!);
+    if (cat === 'torso') torsoCount += 1;
+    else limbsCount += 1;
+
+    if (i > 0) {
+      const prev = scheduledOrDone[i - 1];
+      const prevCat = getSplitCategory(prev.templateId!);
+      const dayGap = cur.dayIndex - prev.dayIndex;
+      if (prevCat === cat && dayGap <= 1) {
+        hasBackToBackSameCategory = true;
+      }
+    }
+  }
+
+  const totalSessions = scheduledOrDone.length;
+  const diff = Math.abs(torsoCount - limbsCount);
+  const isBalanced = diff <= 1 && !hasBackToBackSameCategory;
+
+  let label = `${totalSessions}-Tage-Woche`;
+  if (totalSessions === 4) label = '4-Tage-Woche (Optimal)';
+  else if (totalSessions === 3) label = '3-Tage-Woche erkannt';
+  else if (totalSessions === 2) label = '2-Tage-Woche erkannt';
+  else if (totalSessions === 1) label = '1-Tage-Woche';
+  else if (totalSessions === 0) label = 'Erholungswoche (0 Tage)';
+
+  let hint = '';
+  if (totalSessions === 0) {
+    hint = 'Keine Einheiten für diese Woche eingeplant.';
+  } else if (hasBackToBackSameCategory) {
+    hint =
+      'Gleiche Muskelgruppe an zwei Tagen direkt hintereinander – 1 Tap auf „Ausbalancieren“ korrigiert das.';
+  } else if (diff > 1) {
+    hint = `${torsoCount}× Oberkörper vs. ${limbsCount}× Unterkörper – mit „Ausbalancieren“ wird die Woche wieder ausgeglichen.`;
+  } else if (totalSessions === 3) {
+    hint = `Ausgewogen (${torsoCount}× Oberkörper · ${limbsCount}× Unterkörper) – die 4. Einheit folgt Montag.`;
+  } else if (totalSessions === 2) {
+    hint = `Perfekt halbiert (${torsoCount}× Oberkörper · ${limbsCount}× Unterkörper) – keine Muskelgruppe kommt zu kurz.`;
+  } else if (totalSessions === 4) {
+    hint = `Perfekt ausgewogen (${torsoCount}× Oberkörper · ${limbsCount}× Unterkörper).`;
+  } else {
+    hint = `${torsoCount}× Oberkörper · ${limbsCount}× Unterkörper geplant.`;
+  }
+
+  return {
+    totalSessions,
+    torsoCount,
+    limbsCount,
+    isBalanced,
+    hasBackToBackSameCategory,
+    label,
+    hint,
+  };
+}
+
 export function computeWeeklySchedule(params: {
   now?: Date;
   logs: WorkoutLog[];
   templates: WorkoutTemplate[];
   nextTemplateId: string;
   templateQueue?: string[];
+  hasCustomQueue?: boolean;
+  weeklyOverride?: WeeklyPlanOverride;
   postponedDates?: string[];
   forcedTrainingDates?: string[];
   trainingWeekdays?: number[];
@@ -203,6 +406,8 @@ export function computeWeeklySchedule(params: {
     templates,
     nextTemplateId,
     templateQueue,
+    hasCustomQueue = false,
+    weeklyOverride,
     postponedDates = [],
     forcedTrainingDates = [],
     trainingWeekdays = DEFAULT_TRAINING_WEEKDAYS,
@@ -217,7 +422,6 @@ export function computeWeeklySchedule(params: {
   const forcedSet = new Set(forcedTrainingDates);
 
   const templatesById = new Map(templates.map((t) => [t.id, t]));
-  const queueIds = normalizeTemplateQueue(templates, templateQueue, nextTemplateId);
 
   // Map logs in current week by local dateKey (newest first on same day)
   const logsByDate = new Map<string, WorkoutLog[]>();
@@ -276,140 +480,201 @@ export function computeWeeklySchedule(params: {
     });
   }
 
-  // Determine earliest active date so mid-week onboarding (e.g. starting Thursday)
-  // never fabricates missed workouts from Monday/Tuesday before the user had the app!
-  let earliestKnownKey: string | null = planStartDateKey ?? null;
-  for (const log of logs) {
-    const k = toLocalDateKey(new Date(log.finishedAt));
-    if (!earliestKnownKey || k < earliestKnownKey) earliestKnownKey = k;
-  }
-  for (const p of postponedDates) {
-    if (!earliestKnownKey || p < earliestKnownKey) earliestKnownKey = p;
-  }
-  for (const f of forcedTrainingDates) {
-    if (!earliestKnownKey || f < earliestKnownKey) earliestKnownKey = f;
-  }
-
-  let weekStartEffectiveIdx = 0;
-  if (!earliestKnownKey) {
-    // Brand new state with no logs/start date yet -> starts today
-    weekStartEffectiveIdx = todayIdx;
-  } else if (earliestKnownKey < mondayKey) {
-    // Active since a previous week -> full Monday..Sunday week
-    weekStartEffectiveIdx = 0;
-  } else {
-    const foundIdx = days.findIndex((d) => d.dateKey === earliestKnownKey);
-    weekStartEffectiveIdx =
-      foundIdx >= 0 ? Math.min(foundIdx, todayIdx) : todayIdx;
+  // Fresh-start weekday anchor:
+  // If user has 0 logs ever and hasn't manually picked a custom queue yet,
+  // starting on Thursday/Friday (todayIdx >= 3) naturally opens with TORSO B -> LIMBS B,
+  // so Monday next week rolls right into TORSO A -> LIMBS A!
+  let effectiveQueueIds = normalizeTemplateQueue(
+    templates,
+    templateQueue,
+    nextTemplateId,
+  );
+  const isFreshMidWeekSecondHalf =
+    logs.length === 0 &&
+    !hasCustomQueue &&
+    todayIdx >= 3 &&
+    effectiveQueueIds.includes('torso_b') &&
+    effectiveQueueIds.includes('limbs_b');
+  if (isFreshMidWeekSecondHalf) {
+    effectiveQueueIds = normalizeTemplateQueue(
+      templates,
+      ['torso_b', 'limbs_b', 'torso_a', 'limbs_a'],
+      'torso_b',
+    );
   }
 
-  const completedThisWeek = days.filter((d) => d.status === 'completed').length;
+  const completedThisWeekDays = days.filter((d) => d.status === 'completed');
+  const completedThisWeek = completedThisWeekDays.length;
+  const completedTemplateIdsThisWeek = completedThisWeekDays
+    .map((d) => d.completedTemplateId)
+    .filter((id): id is string => Boolean(id));
 
-  // Base regular training days in this week from weekStartEffectiveIdx..Friday
-  let baseWeekTarget = 0;
-  for (let i = weekStartEffectiveIdx; i <= 4; i++) {
-    if (preferredSet.has(days[i].weekday)) {
-      baseWeekTarget += 1;
-    }
-  }
+  const activeWeekOverride =
+    weeklyOverride && weeklyOverride.weekKey === mondayKey
+      ? weeklyOverride
+      : null;
 
-  const postponedInWeekCount = days.filter(
-    (d) => d.dayIndex >= weekStartEffectiveIdx && d.status === 'postponed',
-  ).length;
+  const assignedIndices: number[] = [];
+  let assignedTemplateByDate: Record<string, string> = {};
 
-  const remainingTargetForWeek = Math.max(0, baseWeekTarget - completedThisWeek);
-  const completedToday = days[todayIdx].status === 'completed';
-  const isPostponedToday = days[todayIdx].status === 'postponed';
-
-  // Domino-Cascade Assignment from todayIdx..6 (Monday..Sunday):
-  // 1) Preferred base weekdays (today..Fr) that aren't completed or postponed
-  // 2) Free non-preferred weekdays (e.g. Wednesday) if a weekday session needs absorbing
-  // 3) Weekend Domino Spillover (Sa, So) whenever the user explicitly postponed a day this week
-  // 4) Explicit forcedTrainingDates tapped by the user in the weekly strip
-  const assignedSet = new Set<number>();
-
-  if (remainingTargetForWeek > 0) {
-    // Pass 1: Preferred weekdays (today..Fr)
-    for (let i = todayIdx; i <= 4; i++) {
-      if (assignedSet.size >= remainingTargetForWeek) break;
+  if (activeWeekOverride) {
+    // User explicitly edited this week via "Woche planen"!
+    const activeDateSet = new Set(activeWeekOverride.activeDates);
+    for (let i = todayIdx; i <= 6; i++) {
       const d = days[i];
-      if (
-        d.status !== 'completed' &&
-        d.status !== 'postponed' &&
-        preferredSet.has(d.weekday)
-      ) {
-        assignedSet.add(i);
+      if (d.status !== 'completed' && activeDateSet.has(d.dateKey)) {
+        assignedIndices.push(i);
+      } else if (d.status === 'postponed') {
+        // Override is authoritative for this week
+        d.status = 'rest';
       }
     }
 
-    // Pass 2: Open weekdays like Wednesday (today..Fr)
-    if (assignedSet.size < remainingTargetForWeek) {
+    const openDateKeys = assignedIndices.map((idx) => days[idx].dateKey);
+    const autoBalanced = buildAutoBalancedDayTemplates({
+      openDateKeys,
+      completedTemplateIdsThisWeek,
+      queueIds: effectiveQueueIds,
+      templates,
+    });
+
+    const explicitMap = activeWeekOverride.dayTemplates ?? {};
+    for (const dateKey of openDateKeys) {
+      const explicitId = explicitMap[dateKey];
+      assignedTemplateByDate[dateKey] =
+        explicitId && templatesById.has(explicitId)
+          ? explicitId
+          : autoBalanced[dateKey];
+    }
+  } else {
+    // Standard automatic schedule (respecting mid-week onboarding & legacy postponedDates)
+    let earliestKnownKey: string | null = planStartDateKey ?? null;
+    for (const log of logs) {
+      const k = toLocalDateKey(new Date(log.finishedAt));
+      if (!earliestKnownKey || k < earliestKnownKey) earliestKnownKey = k;
+    }
+    for (const p of postponedDates) {
+      if (!earliestKnownKey || p < earliestKnownKey) earliestKnownKey = p;
+    }
+    for (const f of forcedTrainingDates) {
+      if (!earliestKnownKey || f < earliestKnownKey) earliestKnownKey = f;
+    }
+
+    let weekStartEffectiveIdx = 0;
+    if (!earliestKnownKey) {
+      weekStartEffectiveIdx = todayIdx;
+    } else if (earliestKnownKey < mondayKey) {
+      weekStartEffectiveIdx = 0;
+    } else {
+      const foundIdx = days.findIndex((d) => d.dateKey === earliestKnownKey);
+      weekStartEffectiveIdx =
+        foundIdx >= 0 ? Math.min(foundIdx, todayIdx) : todayIdx;
+    }
+
+    let baseWeekTarget = 0;
+    for (let i = weekStartEffectiveIdx; i <= 4; i++) {
+      if (preferredSet.has(days[i].weekday)) {
+        baseWeekTarget += 1;
+      }
+    }
+
+    const postponedInWeekCount = days.filter(
+      (d) => d.dayIndex >= weekStartEffectiveIdx && d.status === 'postponed',
+    ).length;
+
+    const remainingTargetForWeek = Math.max(0, baseWeekTarget - completedThisWeek);
+    const assignedSet = new Set<number>();
+
+    if (remainingTargetForWeek > 0) {
+      // Pass 1: Preferred weekdays (today..Fr)
       for (let i = todayIdx; i <= 4; i++) {
         if (assignedSet.size >= remainingTargetForWeek) break;
         const d = days[i];
         if (
           d.status !== 'completed' &&
           d.status !== 'postponed' &&
-          !assignedSet.has(i)
+          preferredSet.has(d.weekday)
         ) {
           assignedSet.add(i);
         }
       }
-    }
 
-    // Pass 3: Domino Spillover onto Saturday & Sunday when user postponed a day this week!
-    if (assignedSet.size < remainingTargetForWeek && postponedInWeekCount > 0) {
-      for (let i = Math.max(todayIdx, 5); i <= 6; i++) {
-        if (assignedSet.size >= remainingTargetForWeek) break;
-        const d = days[i];
-        if (
-          d.status !== 'completed' &&
-          d.status !== 'postponed' &&
-          !assignedSet.has(i)
-        ) {
-          assignedSet.add(i);
+      // Pass 2: Open weekdays like Wednesday (today..Fr)
+      if (assignedSet.size < remainingTargetForWeek) {
+        for (let i = todayIdx; i <= 4; i++) {
+          if (assignedSet.size >= remainingTargetForWeek) break;
+          const d = days[i];
+          if (
+            d.status !== 'completed' &&
+            d.status !== 'postponed' &&
+            !assignedSet.has(i)
+          ) {
+            assignedSet.add(i);
+          }
+        }
+      }
+
+      // Pass 3: Domino spillover onto Saturday & Sunday if user postponed a day this week
+      if (assignedSet.size < remainingTargetForWeek && postponedInWeekCount > 0) {
+        for (let i = Math.max(todayIdx, 5); i <= 6; i++) {
+          if (assignedSet.size >= remainingTargetForWeek) break;
+          const d = days[i];
+          if (
+            d.status !== 'completed' &&
+            d.status !== 'postponed' &&
+            !assignedSet.has(i)
+          ) {
+            assignedSet.add(i);
+          }
         }
       }
     }
-  }
 
-  // Pass 4: Explicit user-forced training days (today..Sunday)
-  for (let i = todayIdx; i <= 6; i++) {
-    const d = days[i];
-    if (d.isForced && d.status !== 'completed' && d.status !== 'postponed') {
-      assignedSet.add(i);
+    // Pass 4: Explicit forced training dates
+    for (let i = todayIdx; i <= 6; i++) {
+      const d = days[i];
+      if (d.isForced && d.status !== 'completed' && d.status !== 'postponed') {
+        assignedSet.add(i);
+      }
     }
+
+    assignedIndices.push(...[...assignedSet].sort((a, b) => a - b));
+    const openDateKeys = assignedIndices.map((idx) => days[idx].dateKey);
+    assignedTemplateByDate = buildAutoBalancedDayTemplates({
+      openDateKeys,
+      completedTemplateIdsThisWeek,
+      queueIds: effectiveQueueIds,
+      templates,
+    });
   }
 
-  const assignedIndices = [...assignedSet].sort((a, b) => a - b);
-
-  const templateCycle = queueIds
-    .map((id) => templatesById.get(id))
-    .filter((t): t is WorkoutTemplate => Boolean(t));
-
-  assignedIndices.forEach((dayIdx, slotOffset) => {
-    const tpl = templateCycle[slotOffset % Math.max(1, templateCycle.length)];
-    days[dayIdx].status = days[dayIdx].isToday ? 'due_today' : 'planned';
+  for (const dayIdx of assignedIndices) {
+    const d = days[dayIdx];
+    const tplId = assignedTemplateByDate[d.dateKey];
+    const tpl = tplId ? templatesById.get(tplId) : undefined;
+    d.status = d.isToday ? 'due_today' : 'planned';
     if (tpl) {
-      days[dayIdx].templateId = tpl.id;
-      days[dayIdx].templateCode = tpl.code;
+      d.templateId = tpl.id;
+      d.templateCode = tpl.code;
     }
-  });
+  }
 
-  // Honest count of remaining planned sessions visible in the calendar this week!
   const remainingThisWeek = assignedIndices.length;
-  const weekTarget = Math.max(
-    baseWeekTarget,
-    completedThisWeek + remainingThisWeek,
-  );
+  const weekTarget = completedThisWeek + remainingThisWeek;
 
   const todayDay = days[todayIdx];
+  const completedToday = todayDay.status === 'completed';
+  const isPostponedToday = todayDay.status === 'postponed';
   const wasAutoShiftedToToday =
-    todayDay.status === 'due_today' && !preferredSet.has(todayDay.weekday);
+    !activeWeekOverride &&
+    todayDay.status === 'due_today' &&
+    !preferredSet.has(todayDay.weekday);
 
   const dueTemplate =
     todayDay.status === 'due_today' && todayDay.templateId
-      ? templatesById.get(todayDay.templateId) ?? templateCycle[0] ?? null
+      ? templatesById.get(todayDay.templateId) ??
+        templatesById.get(effectiveQueueIds[0]) ??
+        null
       : null;
 
   const futurePlannedDays = days.filter(
@@ -420,8 +685,10 @@ export function computeWeeklySchedule(params: {
   const nextUpcomingTemplate =
     dueTemplate ??
     (nextFutureDay?.templateId
-      ? templatesById.get(nextFutureDay.templateId) ?? templateCycle[0] ?? null
-      : templateCycle[0] ?? null);
+      ? templatesById.get(nextFutureDay.templateId) ??
+        templatesById.get(effectiveQueueIds[0]) ??
+        null
+      : templatesById.get(effectiveQueueIds[0]) ?? null);
 
   const nextUpcomingDayLabel = nextFutureDay
     ? nextFutureDay.longLabel
@@ -431,6 +698,8 @@ export function computeWeeklySchedule(params: {
   const plannedDaysText =
     plannedDayShorts.length > 0 ? ` (${plannedDayShorts.join(' & ')})` : '';
 
+  const balance = evaluateWeekBalance(days);
+
   let todayMode: TodayMode;
   let headline = '';
   let subline = '';
@@ -439,8 +708,8 @@ export function computeWeeklySchedule(params: {
     todayMode = 'completed_today';
     headline = 'Heute erledigt';
     if (remainingThisWeek === 0) {
-      subline = `Wochensoll ${completedThisWeek}/${weekTarget} geschafft – nächste Woche geht’s am Montag mit ${
-        templateCycle[0]?.code ?? 'dem nächsten Tag'
+      subline = `Wochensoll ${completedThisWeek}/${Math.max(1, weekTarget)} geschafft – nächste Woche geht’s am Montag mit ${
+        templatesById.get(effectiveQueueIds[0])?.code ?? 'dem nächsten Tag'
       } weiter.`;
     } else if (nextFutureDay) {
       subline = `Stark durchgezogen – am ${nextFutureDay.longLabel} steht ${
@@ -457,34 +726,30 @@ export function computeWeeklySchedule(params: {
     if (todayIdx >= 5) {
       subline =
         remainingThisWeek === 1
-          ? `Verschobene Einheit für heute eingeplant – danach hast du frei.`
-          : `Verschobene Einheit heute · noch ${remainingThisWeek} Einheiten geplant${plannedDaysText}.`;
+          ? `Geplante Einheit für heute – danach hast du frei.`
+          : `Geplante Einheit heute · noch ${remainingThisWeek} Einheiten offen${plannedDaysText}.`;
     } else if (wasAutoShiftedToToday) {
       subline = `Vom Ruhetag auf heute vorgezogen, damit dein Wochenende frei bleibt (${remainingThisWeek} ${
         remainingThisWeek === 1 ? 'Einheit' : 'Einheiten'
       } geplant${plannedDaysText}).`;
     } else if (remainingThisWeek === 1) {
-      subline = `Letzte geplante Einheit dieser Woche vor dem freien Wochenende.`;
+      subline = `Letzte geplante Einheit dieser Woche.`;
     } else {
       subline = `Noch ${remainingThisWeek} Einheiten diese Woche geplant${plannedDaysText}.`;
     }
   } else if (todayIdx >= 5 && !isPostponedToday) {
     todayMode = 'weekend_free';
-    if (completedThisWeek >= Math.max(1, baseWeekTarget) && baseWeekTarget > 0) {
+    if (completedThisWeek > 0 && remainingThisWeek === 0) {
       headline = `Wochenziel ${completedThisWeek}/${weekTarget} erreicht`;
       subline = 'Perfekte Woche – genieß dein freies Wochenende.';
-    } else if (completedThisWeek >= 3) {
-      headline = 'Wochen-Serie gesichert';
-      subline = `${completedThisWeek}/4 Einheiten geschafft – freies Wochenende oder optional noch ${
-        nextUpcomingTemplate?.code ?? 'eine Einheit'
-      }.`;
+    } else if (nextFutureDay) {
+      headline = 'Heute frei';
+      subline = `Am ${nextFutureDay.longLabel} ist ${nextFutureDay.templateCode ?? ''} geplant – über „Woche planen“ jederzeit anpassbar.`;
     } else {
       headline = 'Freies Wochenende';
-      subline = nextFutureDay
-        ? `Am ${nextFutureDay.longLabel} ist ${nextFutureDay.templateCode ?? ''} geplant – du kannst es auch vorziehen.`
-        : `Wenn du Zeit hast, starte heute optional mit ${
-            nextUpcomingTemplate?.code ?? 'deinem Training'
-          }.`;
+      subline = `Montag geht’s mit ${
+        nextUpcomingTemplate?.code ?? 'deinem Plan'
+      } weiter – oder starte heute optional.`;
     }
   } else {
     todayMode = 'rest_day';
@@ -509,15 +774,20 @@ export function computeWeeklySchedule(params: {
       }
     } else {
       headline = 'Heute: Regeneration empfohlen';
-      subline = `Muskeln wachsen in der Pause · Ziel: 7.000+ Schritte · Weiter am ${nextUpcomingDayLabel} mit ${
-        nextUpcomingTemplate?.code ?? 'deinem Plan'
-      }.`;
+      subline = nextFutureDay
+        ? `Muskeln wachsen in der Pause · Weiter am ${nextFutureDay.longLabel} mit ${
+            nextFutureDay.templateCode ?? 'deinem Plan'
+          }.`
+        : `Erholungstag · Nächste Woche geht’s am Montag mit ${
+            nextUpcomingTemplate?.code ?? 'deinem Plan'
+          } weiter.`;
     }
   }
 
   const canPostponeToday = todayMode === 'training_due' && !isPostponedToday;
 
   return {
+    weekKey: mondayKey,
     days,
     todayMode,
     todayKey,
@@ -531,8 +801,10 @@ export function computeWeeklySchedule(params: {
     completedThisWeek,
     remainingThisWeek,
     weekTarget,
+    hasCustomWeekOverride: Boolean(activeWeekOverride),
     wasAutoShiftedToToday,
-    templateQueue: queueIds,
+    templateQueue: effectiveQueueIds,
+    balance,
   };
 }
 
@@ -553,7 +825,6 @@ export function checkMuscleRecoveryGuard(params: {
   const latest = [...logs].sort((a, b) => b.finishedAt - a.finishedAt)[0];
   const hoursSinceLast = (nowMs - latest.finishedAt) / (1000 * 60 * 60);
 
-  // Only warn if different day/later (> 6h) but < 42h since last workout of the SAME split category
   if (hoursSinceLast < 6 || hoursSinceLast >= 42) {
     return { shouldSuggestSwap: false };
   }

@@ -13,6 +13,7 @@ import {
   Scale,
   Share,
   ShieldAlert,
+  SlidersHorizontal,
   Sparkles,
   Target,
   X,
@@ -23,13 +24,15 @@ import { unlockAudio } from '../../engine/hardware';
 import { formatWeight } from '../../engine/progression';
 import { calculateRolling7DayWeight, calculateWaistDelta } from '../../engine/recomp';
 import {
+  applyDayTemplateChoiceInWeek,
+  applyDominoShiftInWeek,
+  buildAutoBalancedDayTemplates,
   checkComebackBreak,
   checkMuscleRecoveryGuard,
   computeWeeklySchedule,
   formatGermanFullDate,
   reorderQueueForChoice,
   toLocalDateKey,
-  type ScheduledWeekDay,
 } from '../../engine/schedule';
 import {
   calculateWeeklyStreak,
@@ -85,7 +88,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
   const [sessionMode, setSessionMode] = useState<SessionMode>('normal');
   const [comebackEnabled, setComebackEnabled] = useState<boolean | null>(null);
   const [pickerOpen, setPickerOpen] = useState(false);
-  const [selectedDayKey, setSelectedDayKey] = useState<string | null>(null);
+  const [weekPlannerOpen, setWeekPlannerOpen] = useState(false);
   const [padTarget, setPadTarget] = useState<'weight' | 'waist' | null>(null);
   const [backupBusy, setBackupBusy] = useState(false);
 
@@ -101,6 +104,8 @@ export const HomeView: React.FC<HomeViewProps> = ({
         templates: sortedTemplates,
         nextTemplateId: settings.nextTemplateId,
         templateQueue: settings.templateQueue,
+        hasCustomQueue: settings.hasCustomQueue,
+        weeklyOverride: settings.weeklyOverride,
         postponedDates: settings.postponedDates,
         forcedTrainingDates: settings.forcedTrainingDates,
         trainingWeekdays: settings.trainingWeekdays,
@@ -112,6 +117,8 @@ export const HomeView: React.FC<HomeViewProps> = ({
       sortedTemplates,
       settings.nextTemplateId,
       settings.templateQueue,
+      settings.hasCustomQueue,
+      settings.weeklyOverride,
       settings.postponedDates,
       settings.forcedTrainingDates,
       settings.trainingWeekdays,
@@ -127,14 +134,6 @@ export const HomeView: React.FC<HomeViewProps> = ({
       settings.nextTemplateId;
     return sortedTemplates.find((t) => t.id === id) ?? sortedTemplates[0] ?? null;
   }, [schedule, settings.nextTemplateId, sortedTemplates]);
-
-  const selectedDay: ScheduledWeekDay | null = useMemo(
-    () =>
-      selectedDayKey
-        ? schedule.days.find((d) => d.dateKey === selectedDayKey) ?? null
-        : null,
-    [selectedDayKey, schedule.days],
-  );
 
   const userBodyweightKg = useMemo(
     () => getLatestUserBodyweightKg(bodyMetrics),
@@ -220,90 +219,222 @@ export const HomeView: React.FC<HomeViewProps> = ({
     });
   };
 
+  const currentOpenDateKeys = useMemo(
+    () =>
+      schedule.days
+        .filter((d) => d.status === 'due_today' || d.status === 'planned')
+        .map((d) => d.dateKey),
+    [schedule.days],
+  );
+
+  const currentOpenDayTemplates = useMemo(() => {
+    const map: Record<string, string> = {};
+    for (const d of schedule.days) {
+      if ((d.status === 'due_today' || d.status === 'planned') && d.templateId) {
+        map[d.dateKey] = d.templateId;
+      }
+    }
+    return map;
+  }, [schedule.days]);
+
+  const completedTemplateIdsThisWeek = useMemo(
+    () =>
+      schedule.days
+        .filter((d) => d.status === 'completed' && d.completedTemplateId)
+        .map((d) => d.completedTemplateId!),
+    [schedule.days],
+  );
+
   const handleSelectTemplateForToday = async (
     chosenId: string,
     pullForwardIfRest: boolean = false,
   ) => {
     const nextQueue = reorderQueueForChoice(
       sortedTemplates,
-      settings.templateQueue,
+      schedule.templateQueue,
       chosenId,
       settings.nextTemplateId,
     );
-    const prevPostponed = settings.postponedDates ?? [];
-    const prevForced = settings.forcedTrainingDates ?? [];
-    const shouldActivateToday =
-      pullForwardIfRest && schedule.todayMode !== 'completed_today';
+
+    const openDates = new Set(currentOpenDateKeys);
+    if (pullForwardIfRest && schedule.todayMode !== 'completed_today') {
+      openDates.add(todayKey);
+    }
+    const sortedOpen = [...openDates].sort();
+
+    const nextDayTemplates = sortedOpen.includes(todayKey)
+      ? applyDayTemplateChoiceInWeek({
+          targetDateKey: todayKey,
+          chosenTemplateId: chosenId,
+          openDateKeys: sortedOpen,
+          currentDayTemplates: currentOpenDayTemplates,
+          queueIds: nextQueue,
+          templates: sortedTemplates,
+        })
+      : buildAutoBalancedDayTemplates({
+          openDateKeys: sortedOpen,
+          completedTemplateIdsThisWeek,
+          queueIds: nextQueue,
+          templates: sortedTemplates,
+        });
 
     await db.settings.put({
       ...settings,
       nextTemplateId: nextQueue[0] ?? chosenId,
       templateQueue: nextQueue,
-      postponedDates: shouldActivateToday
-        ? prevPostponed.filter((d) => d !== todayKey)
-        : prevPostponed,
-      forcedTrainingDates:
-        shouldActivateToday &&
-        schedule.todayMode !== 'training_due' &&
-        !prevForced.includes(todayKey)
-          ? [...prevForced.slice(-14), todayKey]
-          : prevForced,
+      hasCustomQueue: true,
+      weeklyOverride: {
+        weekKey: schedule.weekKey,
+        activeDates: sortedOpen,
+        dayTemplates: nextDayTemplates,
+      },
+      postponedDates: (settings.postponedDates ?? []).filter((d) => d !== todayKey),
     });
+
     if (pullForwardIfRest) {
       setForcePullForward(true);
     }
   };
 
-  const handlePostponeDate = async (dateKey: string) => {
-    const prevPostponed = settings.postponedDates ?? [];
-    const prevForced = settings.forcedTrainingDates ?? [];
-    if (prevPostponed.includes(dateKey) && !prevForced.includes(dateKey)) return;
+  const handleToggleDayInWeek = async (dateKey: string) => {
+    const dayObj = schedule.days.find((d) => d.dateKey === dateKey);
+    if (!dayObj || dayObj.isPast || dayObj.status === 'completed') return;
+
+    const nextSet = new Set(currentOpenDateKeys);
+    if (nextSet.has(dateKey)) {
+      nextSet.delete(dateKey);
+    } else {
+      nextSet.add(dateKey);
+    }
+    const nextOpenDates = [...nextSet].sort();
+
+    // Auto-balance all remaining open days so removing 1 or 2 days NEVER causes 2x/3x Leg Day!
+    const balancedMap = buildAutoBalancedDayTemplates({
+      openDateKeys: nextOpenDates,
+      completedTemplateIdsThisWeek,
+      queueIds: schedule.templateQueue,
+      templates: sortedTemplates,
+    });
+
     await db.settings.put({
       ...settings,
-      postponedDates: prevPostponed.includes(dateKey)
-        ? prevPostponed
-        : [...prevPostponed.slice(-14), dateKey],
-      forcedTrainingDates: prevForced.filter((d) => d !== dateKey),
+      weeklyOverride: {
+        weekKey: schedule.weekKey,
+        activeDates: nextOpenDates,
+        dayTemplates: balancedMap,
+      },
+      postponedDates: [],
+      forcedTrainingDates: [],
     });
-    if (dateKey === todayKey) {
+
+    if (dateKey === todayKey && !nextSet.has(todayKey)) {
       setForcePullForward(false);
     }
   };
 
-  const handleUndoPostponeDate = async (dateKey: string) => {
-    const prevPostponed = settings.postponedDates ?? [];
+  const handleSetDayTemplateInWeek = async (
+    dateKey: string,
+    chosenTemplateId: string,
+  ) => {
+    const updatedMap = applyDayTemplateChoiceInWeek({
+      targetDateKey: dateKey,
+      chosenTemplateId,
+      openDateKeys: currentOpenDateKeys,
+      currentDayTemplates: currentOpenDayTemplates,
+      queueIds: schedule.templateQueue,
+      templates: sortedTemplates,
+    });
+
+    const firstOpenDate = currentOpenDateKeys[0];
+    const nextQueue =
+      firstOpenDate && updatedMap[firstOpenDate]
+        ? reorderQueueForChoice(
+            sortedTemplates,
+            schedule.templateQueue,
+            updatedMap[firstOpenDate],
+            settings.nextTemplateId,
+          )
+        : schedule.templateQueue;
+
     await db.settings.put({
       ...settings,
-      postponedDates: prevPostponed.filter((d) => d !== dateKey),
+      nextTemplateId: nextQueue[0] ?? settings.nextTemplateId,
+      templateQueue: nextQueue,
+      hasCustomQueue: true,
+      weeklyOverride: {
+        weekKey: schedule.weekKey,
+        activeDates: currentOpenDateKeys,
+        dayTemplates: updatedMap,
+      },
     });
   };
 
-  const handleForceTrainingDate = async (dateKey: string) => {
-    const prevPostponed = settings.postponedDates ?? [];
-    const prevForced = settings.forcedTrainingDates ?? [];
+  const handleAutoBalanceWeek = async () => {
+    const balancedMap = buildAutoBalancedDayTemplates({
+      openDateKeys: currentOpenDateKeys,
+      completedTemplateIdsThisWeek,
+      queueIds: schedule.templateQueue,
+      templates: sortedTemplates,
+    });
+
+    const firstOpenDate = currentOpenDateKeys[0];
+    const nextQueue =
+      firstOpenDate && balancedMap[firstOpenDate]
+        ? reorderQueueForChoice(
+            sortedTemplates,
+            schedule.templateQueue,
+            balancedMap[firstOpenDate],
+            settings.nextTemplateId,
+          )
+        : schedule.templateQueue;
+
     await db.settings.put({
       ...settings,
-      postponedDates: prevPostponed.filter((d) => d !== dateKey),
-      forcedTrainingDates: prevForced.includes(dateKey)
-        ? prevForced
-        : [...prevForced.slice(-14), dateKey],
+      nextTemplateId: nextQueue[0] ?? settings.nextTemplateId,
+      templateQueue: nextQueue,
+      weeklyOverride: {
+        weekKey: schedule.weekKey,
+        activeDates: currentOpenDateKeys,
+        dayTemplates: balancedMap,
+      },
     });
   };
 
-  const handleRemoveForcedDate = async (dateKey: string) => {
-    const prevForced = settings.forcedTrainingDates ?? [];
+  const handleDominoShiftToday = async () => {
+    const shiftedDates = applyDominoShiftInWeek({
+      fromDateKey: todayKey,
+      days: schedule.days,
+      currentOpenDateKeys,
+    });
+
+    const balancedMap = buildAutoBalancedDayTemplates({
+      openDateKeys: shiftedDates,
+      completedTemplateIdsThisWeek,
+      queueIds: schedule.templateQueue,
+      templates: sortedTemplates,
+    });
+
     await db.settings.put({
       ...settings,
-      forcedTrainingDates: prevForced.filter((d) => d !== dateKey),
+      weeklyOverride: {
+        weekKey: schedule.weekKey,
+        activeDates: shiftedDates,
+        dayTemplates: balancedMap,
+      },
+      postponedDates: [],
+      forcedTrainingDates: [],
     });
+    setForcePullForward(false);
   };
 
-  const handlePostponeToday = async () => {
-    await handlePostponeDate(todayKey);
-  };
-
-  const handleUndoPostponeToday = async () => {
-    await handleUndoPostponeDate(todayKey);
+  const handleResetWeekToDefault = async () => {
+    await db.settings.put({
+      ...settings,
+      weeklyOverride: undefined,
+      postponedDates: [],
+      forcedTrainingDates: [],
+    });
+    setForcePullForward(false);
   };
 
   const handleSaveBodyMetric = async (field: 'weight' | 'waist', val: number) => {
@@ -387,8 +518,8 @@ export const HomeView: React.FC<HomeViewProps> = ({
               <button
                 key={day.dateKey}
                 type="button"
-                onClick={() => setSelectedDayKey(day.dateKey)}
-                aria-label={`${day.longLabel} planen oder prüfen`}
+                onClick={() => setWeekPlannerOpen(true)}
+                aria-label={`${day.longLabel} in der Wochenplanung öffnen`}
                 className={`flex flex-col items-center py-1.5 rounded-2xl transition-colors active:scale-95 ${
                   day.isToday
                     ? 'bg-white/[0.09]'
@@ -431,7 +562,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
           })}
         </div>
 
-        {/* Smart Daily Status + Postpone / Undo */}
+        {/* Smart Daily Status + Permanent "Woche planen" Pill */}
         <div className="border-t border-white/[0.06] pt-3 flex items-start justify-between gap-3">
           <div className="min-w-0">
             <p className="text-[15px] font-semibold text-white">
@@ -442,27 +573,14 @@ export const HomeView: React.FC<HomeViewProps> = ({
             </p>
           </div>
 
-          {schedule.canPostponeToday && (
-            <button
-              type="button"
-              onClick={handlePostponeToday}
-              className="shrink-0 inline-flex items-center gap-1 rounded-full bg-white/[0.08] px-3 py-1.5 text-[12px] font-medium text-white active:bg-white/[0.14]"
-            >
-              <CalendarClock className="h-3.5 w-3.5 text-ink-secondary" />
-              Verschieben
-            </button>
-          )}
-
-          {schedule.isPostponedToday && (
-            <button
-              type="button"
-              onClick={handleUndoPostponeToday}
-              className="shrink-0 inline-flex items-center gap-1 rounded-full bg-white/[0.08] px-3 py-1.5 text-[12px] font-medium text-accent-blue active:bg-white/[0.14]"
-            >
-              <RotateCcw className="h-3 w-3" />
-              Doch heute
-            </button>
-          )}
+          <button
+            type="button"
+            onClick={() => setWeekPlannerOpen(true)}
+            className="shrink-0 inline-flex items-center gap-1.5 rounded-full bg-white/[0.08] px-3 py-1.5 text-[12px] font-medium text-white active:bg-white/[0.14]"
+          >
+            <SlidersHorizontal className="h-3.5 w-3.5 text-ink-secondary" />
+            Woche planen
+          </button>
         </div>
       </section>
 
@@ -891,126 +1009,205 @@ export const HomeView: React.FC<HomeViewProps> = ({
         </div>
       </ModalSheet>
 
-      {/* Interactive Day Tap-to-Plan Sheet */}
+      {/* Unified Apple "Diese Woche planen" Sheet (iPhone-Alarm Day Toggles + Per-Day Workout Selector + Auto-Balance) */}
       <ModalSheet
-        open={selectedDay !== null}
-        onClose={() => setSelectedDayKey(null)}
-        title={
-          selectedDay
-            ? `${selectedDay.longLabel}, ${selectedDay.dayOfMonth}.`
-            : ''
-        }
-        subtitle={
-          selectedDay?.status === 'completed'
-            ? 'Abgeschlossene Einheit'
-            : selectedDay?.status === 'due_today'
-              ? 'Heute fälliges Training'
-              : selectedDay?.status === 'planned'
-                ? 'Eingeplantes Training dieser Woche'
-                : selectedDay?.status === 'postponed'
-                  ? 'Als frei markiert / verschoben'
-                  : 'Ruhetag / Freier Tag'
-        }
+        open={weekPlannerOpen}
+        onClose={() => setWeekPlannerOpen(false)}
+        title="Diese Woche planen"
+        subtitle="Tippe Tage an oder aus – die App balanciert Ober- & Unterkörper automatisch aus."
       >
-        {selectedDay && (
-          <div className="space-y-3 pb-2">
-            {selectedDay.status === 'completed' ? (
-              <div className="rounded-2xl bg-accent-green/12 p-3.5 space-y-1">
-                <p className="text-[15px] font-semibold text-white">
-                  {selectedDay.completedTitle ?? selectedDay.templateCode ?? 'Training erledigt'}
+        <div className="space-y-4 pb-2">
+          {/* 7-Day iPhone-Alarm style toggles */}
+          <div className="space-y-2">
+            <div className="grid grid-cols-7 gap-1.5">
+              {schedule.days.map((day) => {
+                const isCompleted = day.status === 'completed';
+                const isActive =
+                  day.status === 'due_today' || day.status === 'planned';
+                const disabled = day.isPast || isCompleted;
+
+                return (
+                  <button
+                    key={day.dateKey}
+                    type="button"
+                    disabled={disabled}
+                    onClick={() => void handleToggleDayInWeek(day.dateKey)}
+                    className={`flex flex-col items-center justify-center rounded-2xl py-2.5 transition-all ${
+                      isCompleted
+                        ? 'bg-accent-green/20 text-accent-green'
+                        : isActive
+                          ? 'bg-white text-black shadow-sm active:scale-95'
+                          : disabled
+                            ? 'bg-white/[0.03] text-ink-tertiary opacity-45'
+                            : 'bg-white/[0.07] text-ink-secondary active:bg-white/[0.14]'
+                    }`}
+                  >
+                    <span className="text-[12px] font-semibold">
+                      {day.shortLabel}
+                    </span>
+                    <span className="mt-0.5 text-[10px] font-medium tabular-nums opacity-75">
+                      {isCompleted ? '✓' : day.dayOfMonth}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+
+            {/* Live Smart Balance Indicator */}
+            <div
+              className={`rounded-2xl px-3.5 py-2.5 flex items-center justify-between gap-2 ${
+                schedule.balance.isBalanced
+                  ? 'bg-accent-green/10'
+                  : 'bg-accent-amber/12'
+              }`}
+            >
+              <div className="min-w-0">
+                <p
+                  className={`text-[12px] font-semibold ${
+                    schedule.balance.isBalanced
+                      ? 'text-accent-green'
+                      : 'text-accent-amber'
+                  }`}
+                >
+                  {schedule.balance.label}
                 </p>
-                {selectedDay.completedVolumeKg !== undefined && (
-                  <p className="text-[12px] text-accent-green tabular-nums">
-                    {selectedDay.completedVolumeKg.toLocaleString('de-DE')} kg bewegt
-                  </p>
-                )}
+                <p className="text-[11px] text-ink-secondary leading-snug mt-0.5">
+                  {schedule.balance.hint}
+                </p>
               </div>
-            ) : selectedDay.status === 'due_today' || selectedDay.status === 'planned' ? (
-              <>
-                <div className="rounded-2xl bg-white/[0.06] p-3.5">
-                  <p className="text-[15px] font-semibold text-white">
-                    {selectedDay.templateCode ?? 'Training'}
-                  </p>
-                  <p className="text-[12px] text-ink-secondary mt-0.5">
-                    {selectedDay.templateId
-                      ? sortedTemplates.find((t) => t.id === selectedDay.templateId)?.title
-                      : ''}
-                  </p>
-                </div>
+              {!schedule.balance.isBalanced && currentOpenDateKeys.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => void handleAutoBalanceWeek()}
+                  className="shrink-0 rounded-full bg-accent-amber px-3 py-1.5 text-[11px] font-semibold text-black active:scale-95"
+                >
+                  Ausbalancieren
+                </button>
+              )}
+            </div>
+          </div>
 
-                {!selectedDay.isToday &&
-                  schedule.todayMode !== 'completed_today' &&
-                  selectedDay.templateId && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        void handleSelectTemplateForToday(
-                          selectedDay.templateId!,
-                          true,
-                        );
-                        setSelectedDayKey(null);
-                      }}
-                      className="w-full h-12 rounded-full bg-white text-[15px] font-semibold text-black"
-                    >
-                      {selectedDay.templateCode} auf heute vorziehen
-                    </button>
-                  )}
-
-                {selectedDay.isForced ? (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      void handleRemoveForcedDate(selectedDay.dateKey);
-                      setSelectedDayKey(null);
-                    }}
-                    className="w-full h-12 rounded-full bg-white/[0.08] text-[14px] font-medium text-white"
-                  >
-                    Extra-Training wieder entfernen
-                  </button>
-                ) : (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      void handlePostponeDate(selectedDay.dateKey);
-                      setSelectedDayKey(null);
-                    }}
-                    className="w-full h-12 rounded-full bg-white/[0.08] text-[14px] font-medium text-white"
-                  >
-                    {selectedDay.isToday
-                      ? 'Heute freihalten (Domino-Verschieben)'
-                      : `${selectedDay.longLabel} freihalten (rutscht weiter)`}
-                  </button>
-                )}
-              </>
-            ) : selectedDay.isPast ? (
-              <p className="text-[13px] text-ink-secondary">
-                Dieser Tag liegt in der Vergangenheit und hatte kein geloggtes Training.
-              </p>
-            ) : selectedDay.status === 'postponed' ? (
-              <button
-                type="button"
-                onClick={() => {
-                  void handleUndoPostponeDate(selectedDay.dateKey);
-                  setSelectedDayKey(null);
-                }}
-                className="w-full h-12 rounded-full bg-white text-[15px] font-semibold text-black"
-              >
-                Verschiebung rückgängig (wieder einplanen)
-              </button>
+          {/* Per-day workout assignment list */}
+          <div className="space-y-2">
+            <p className="text-[12px] font-semibold text-ink-secondary">
+              Einheiten je Tag anpassen
+            </p>
+            {schedule.days.filter(
+              (d) =>
+                d.status === 'completed' ||
+                d.status === 'due_today' ||
+                d.status === 'planned',
+            ).length === 0 ? (
+              <div className="rounded-2xl bg-white/[0.05] px-4 py-4 text-center text-[13px] text-ink-secondary">
+                Tippe oben einen oder mehrere Tage an, um Einheiten einzuplanen.
+              </div>
             ) : (
+              <div className="rounded-2xl bg-white/[0.05] divide-y divide-white/[0.06]">
+                {schedule.days
+                  .filter(
+                    (d) =>
+                      d.status === 'completed' ||
+                      d.status === 'due_today' ||
+                      d.status === 'planned',
+                  )
+                  .map((day) => {
+                    const isCompleted = day.status === 'completed';
+                    const tpl = day.templateId
+                      ? sortedTemplates.find((t) => t.id === day.templateId)
+                      : undefined;
+
+                    return (
+                      <div
+                        key={day.dateKey}
+                        className="px-3.5 py-3 flex items-center justify-between gap-2"
+                      >
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-1.5">
+                            <span className="text-[14px] font-semibold text-white">
+                              {day.longLabel}
+                            </span>
+                            {day.isToday && (
+                              <span className="rounded-full bg-accent-blue/20 px-1.5 py-0.5 text-[10px] font-semibold text-accent-blue">
+                                Heute
+                              </span>
+                            )}
+                          </div>
+                          <p className="text-[11px] text-ink-secondary truncate">
+                            {isCompleted
+                              ? `${day.templateCode ?? 'Erledigt'} · abgeschlossen`
+                              : tpl?.title ?? ''}
+                          </p>
+                        </div>
+
+                        {isCompleted ? (
+                          <span className="inline-flex items-center gap-1 rounded-full bg-accent-green/15 px-2.5 py-1 text-[11px] font-semibold text-accent-green shrink-0">
+                            <Check className="h-3 w-3" strokeWidth={2.5} />
+                            Fertig
+                          </span>
+                        ) : (
+                          <div className="flex items-center gap-1 shrink-0">
+                            {sortedTemplates.map((opt) => {
+                              const codeShort = opt.code
+                                .replace('TORSO ', 'T')
+                                .replace('LIMBS ', 'L');
+                              const isChosen = day.templateId === opt.id;
+                              return (
+                                <button
+                                  key={opt.id}
+                                  type="button"
+                                  onClick={() =>
+                                    void handleSetDayTemplateInWeek(
+                                      day.dateKey,
+                                      opt.id,
+                                    )
+                                  }
+                                  className={`h-8 min-w-[34px] px-2 rounded-xl text-[11px] font-semibold tabular-nums transition-colors ${
+                                    isChosen
+                                      ? 'bg-accent-blue text-white'
+                                      : 'bg-white/[0.07] text-ink-secondary active:bg-white/[0.15]'
+                                  }`}
+                                >
+                                  {codeShort}
+                                </button>
+                              );
+                            })}
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+              </div>
+            )}
+          </div>
+
+          {/* Quick Helpers: Domino Shift Today & Reset Week */}
+          <div className="flex items-center gap-2 pt-1">
+            {currentOpenDateKeys.includes(todayKey) && (
               <button
                 type="button"
-                onClick={() => {
-                  void handleForceTrainingDate(selectedDay.dateKey);
-                  setSelectedDayKey(null);
-                }}
-                className="w-full h-12 rounded-full bg-white text-[15px] font-semibold text-black"
+                onClick={() => void handleDominoShiftToday()}
+                className="flex-1 h-11 rounded-full bg-white/[0.08] px-3 text-[13px] font-medium text-white flex items-center justify-center gap-1.5 active:bg-white/[0.14]"
               >
-                Training auf {selectedDay.longLabel} legen
+                <CalendarClock className="h-3.5 w-3.5 text-ink-secondary" />
+                Heute → Morgen
+              </button>
+            )}
+            {schedule.hasCustomWeekOverride && (
+              <button
+                type="button"
+                onClick={() => void handleResetWeekToDefault()}
+                className="flex-1 h-11 rounded-full bg-white/[0.06] px-3 text-[13px] font-medium text-ink-secondary flex items-center justify-center gap-1.5 active:bg-white/[0.12]"
+              >
+                <RotateCcw className="h-3.5 w-3.5" />
+                Standard
               </button>
             )}
           </div>
-        )}
+
+          <p className="text-center text-[11px] text-ink-tertiary">
+            Gilt nur für diese Woche · Ab Montag startet automatisch dein Standard-Rhythmus.
+          </p>
+        </div>
       </ModalSheet>
 
       <NumberPadSheet
