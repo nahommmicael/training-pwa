@@ -3,9 +3,13 @@ import { useLiveQuery } from 'dexie-react-hooks';
 import { DEFAULT_SETTINGS, db, ensureSeeded } from './db/database';
 import {
   finishActiveWorkout,
+  getHistoryForExercise,
   getLatestUserBodyweightKg,
 } from './engine/workoutActions';
-import { compareWithPreviousTemplateSession } from './engine/standards';
+import {
+  calculateWeeklyStreak,
+  compareWithPreviousTemplateSession,
+} from './engine/standards';
 import type { Exercise } from './types/training';
 import { BottomTabBar, type AppTab } from './components/layout/BottomTabBar';
 import { FloatingRestTimer } from './components/layout/FloatingRestTimer';
@@ -99,10 +103,37 @@ export function App() {
         previousLogs: logs,
         exercisesMap,
       });
+
+      // Count how many completed sets beat the corresponding set from the last session (Ghost-Pacer)
+      let ghostWinsCount = 0;
+      for (const entry of res.log.entries) {
+        const ex = exercisesMap.get(entry.exerciseId);
+        const prevEntry = getHistoryForExercise(entry.exerciseId, logs)[0];
+        if (!prevEntry) continue;
+        const isAssisted = ex?.weightUnit === 'assisted';
+
+        entry.sets.forEach((s, idx) => {
+          const prevSet = prevEntry.sets[idx];
+          if (!prevSet) return;
+          const loadBetter = isAssisted
+            ? s.weightKg < prevSet.weightKg
+            : s.weightKg > prevSet.weightKg;
+          const sameLoadMoreReps =
+            s.weightKg === prevSet.weightKg && s.reps > prevSet.reps;
+          if (loadBetter || sameLoadMoreReps) {
+            ghostWinsCount += 1;
+          }
+        });
+      }
+
+      const weekStats = calculateWeeklyStreak([...logs, res.log]);
+
       setSummary({
         log: res.log,
         prs: res.prs,
         comparison,
+        weekCompletedCount: weekStats.currentWeekCount,
+        ghostWinsCount,
       });
     }
   }, [activeWorkout, exercisesMap, logs, templates, settings, userBodyweightKg]);
@@ -121,7 +152,7 @@ export function App() {
 
   return (
     <div className="min-h-dvh bg-base text-white">
-      {/* #1 Solid OLED black top shield over iPhone 16 Pro Dynamic Island safe area */}
+      {/* Solid OLED black top shield over iPhone 16 Pro Dynamic Island safe area */}
       <div
         aria-hidden="true"
         className="fixed top-0 left-0 right-0 z-40 bg-black pointer-events-none"
@@ -156,6 +187,7 @@ export function App() {
           bodyMetrics={bodyMetrics}
           exercises={exercises}
           exercisesMap={exercisesMap}
+          templates={templates}
         />
       )}
 

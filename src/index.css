@@ -48,6 +48,19 @@ button {
   scrollbar-width: none;
 }
 
+/* Apple Inset-Grouped Borderless Surface with Specular Top Edge */
+.apple-surface {
+  background-color: #151517;
+  box-shadow: inset 0 1px 0 0 rgba(255, 255, 255, 0.065);
+}
+
+/* Frosted Blur Glass Surface */
+.frosted-bar {
+  background-color: rgba(18, 18, 20, 0.78);
+  -webkit-backdrop-filter: blur(26px) saturate(180%);
+  backdrop-filter: blur(26px) saturate(180%);
+}
+
 /* #15 Federnde iOS Bottom-Sheets & Backdrop */
 @keyframes backdropFadeIn {
   from {
@@ -78,7 +91,7 @@ button {
   will-change: transform, opacity;
 }
 
-/* #16 Dynamic-Island Rest Timer entrance & breathing completion glow */
+/* Dynamic-Island Rest Timer entrance & breathing completion glow */
 @keyframes timerSlideUp {
   from {
     opacity: 0;
@@ -93,10 +106,10 @@ button {
 @keyframes breathingGreenGlow {
   0%,
   100% {
-    box-shadow: 0 12px 32px rgba(48, 209, 88, 0.16), 0 0 0 1px rgba(48, 209, 88, 0.35);
+    box-shadow: 0 14px 36px rgba(48, 209, 88, 0.18), 0 0 0 1px rgba(48, 209, 88, 0.38);
   }
   50% {
-    box-shadow: 0 12px 38px rgba(48, 209, 88, 0.38), 0 0 0 2px rgba(48, 209, 88, 0.72);
+    box-shadow: 0 14px 42px rgba(48, 209, 88, 0.42), 0 0 0 2px rgba(48, 209, 88, 0.75);
   }
 }
 
@@ -108,13 +121,39 @@ button {
   animation: breathingGreenGlow 1.3s ease-in-out 2;
 }
 
-/* #11 Tactile Set-Check (visuelle Haptik auf iOS) */
+/* Tactile Set-Check + Concentric Ripple + Pill Bounce */
 @keyframes checkPop {
   0% {
-    transform: scale(0.86);
+    transform: scale(0.84);
   }
   55% {
-    transform: scale(1.07);
+    transform: scale(1.09);
+  }
+  100% {
+    transform: scale(1);
+  }
+}
+
+@keyframes checkRipple {
+  0% {
+    transform: scale(0.85);
+    opacity: 0.78;
+  }
+  100% {
+    transform: scale(1.85);
+    opacity: 0;
+  }
+}
+
+@keyframes pillCelebrate {
+  0% {
+    transform: scale(1);
+  }
+  38% {
+    transform: scale(1.22);
+  }
+  70% {
+    transform: scale(0.94);
   }
   100% {
     transform: scale(1);
@@ -142,7 +181,15 @@ button {
 }
 
 .animate-check-pop {
-  animation: checkPop 260ms var(--apple-bounce) both;
+  animation: checkPop 270ms var(--apple-bounce) both;
+}
+
+.animate-check-ripple {
+  animation: checkRipple 480ms var(--apple-spring) both;
+}
+
+.animate-pill-celebrate {
+  animation: pillCelebrate 400ms var(--apple-bounce) both;
 }
 
 .animate-stroke-draw {
@@ -154,7 +201,59 @@ button {
   animation: setSweepGlow 520ms var(--apple-spring) both;
 }
 
-/* #17 Edler Metallic-Shimmer NUR bei Level-Up / PR */
+/* Mechanical Number Bump (+ / -) */
+@keyframes bumpUp {
+  0% {
+    transform: translateY(5px) scale(0.92);
+  }
+  55% {
+    transform: translateY(-2.5px) scale(1.08);
+  }
+  100% {
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes bumpDown {
+  0% {
+    transform: translateY(-5px) scale(0.92);
+  }
+  55% {
+    transform: translateY(2.5px) scale(1.08);
+  }
+  100% {
+    transform: translateY(0) scale(1);
+  }
+}
+
+.animate-bump-up {
+  animation: bumpUp 220ms var(--apple-bounce) both;
+}
+
+.animate-bump-down {
+  animation: bumpDown 220ms var(--apple-bounce) both;
+}
+
+/* Award Sparkle Burst around PR / Level-Up badges */
+@keyframes sparkleBurst {
+  0% {
+    transform: translate(0, 0) scale(0.4);
+    opacity: 1;
+  }
+  65% {
+    opacity: 0.95;
+  }
+  100% {
+    transform: translate(var(--sx), var(--sy)) scale(1);
+    opacity: 0;
+  }
+}
+
+.animate-sparkle-dot {
+  animation: sparkleBurst 600ms var(--apple-spring) both;
+}
+
+/* Metallic Shimmer */
 @keyframes metallicShimmer {
   0% {
     transform: translateX(-140%) skewX(-18deg);
@@ -184,11 +283,11 @@ button {
   pointer-events: none;
 }
 
-/* Smooth fade-in for tab switches */
-@keyframes viewFadeIn {
+/* Staggered Card Cascade */
+@keyframes cardCascadeIn {
   from {
     opacity: 0;
-    transform: translate3d(0, 6px, 0);
+    transform: translate3d(0, 10px, 0);
   }
   to {
     opacity: 1;
@@ -197,7 +296,20 @@ button {
 }
 
 .animate-view-in {
-  animation: viewFadeIn 220ms var(--apple-spring) both;
+  animation: cardCascadeIn 220ms var(--apple-spring) both;
+}
+
+.cascade-1 {
+  animation: cardCascadeIn 260ms var(--apple-spring) 0ms both;
+}
+.cascade-2 {
+  animation: cardCascadeIn 260ms var(--apple-spring) 35ms both;
+}
+.cascade-3 {
+  animation: cardCascadeIn 260ms var(--apple-spring) 70ms both;
+}
+.cascade-4 {
+  animation: cardCascadeIn 260ms var(--apple-spring) 105ms both;
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -206,9 +318,18 @@ button {
   .animate-timer-in,
   .animate-timer-done,
   .animate-check-pop,
+  .animate-check-ripple,
+  .animate-pill-celebrate,
   .animate-stroke-draw,
   .animate-set-sweep,
+  .animate-bump-up,
+  .animate-bump-down,
+  .animate-sparkle-dot,
   .animate-view-in,
+  .cascade-1,
+  .cascade-2,
+  .cascade-3,
+  .cascade-4,
   .shimmer-badge::after {
     animation: none !important;
   }

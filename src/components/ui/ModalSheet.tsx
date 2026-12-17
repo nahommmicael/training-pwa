@@ -1,4 +1,5 @@
 import React, { useEffect } from 'react';
+import { createPortal } from 'react-dom';
 import { X } from 'lucide-react';
 
 interface ModalSheetProps {
@@ -27,7 +28,7 @@ export const ModalSheet: React.FC<ModalSheetProps> = ({
 
   if (!open) return null;
 
-  return (
+  return createPortal(
     <div
       className="fixed inset-0 z-50 flex items-end justify-center bg-black/70 backdrop-blur-sm animate-backdrop"
       onClick={onClose}
@@ -57,6 +58,7 @@ export const ModalSheet: React.FC<ModalSheetProps> = ({
         </div>
         <div className="overflow-y-auto pt-3 pb-2">{children}</div>
       </div>
-    </div>
+    </div>,
+    document.body,
   );
 };

@@ -180,19 +180,19 @@ export const PlanAndDataView: React.FC<PlanAndDataViewProps> = ({
 
   return (
     <div className="mx-auto max-w-md px-4 pt-safe pb-28 space-y-4">
-      <header className="pt-2 flex items-end justify-between">
+      <header className="pt-1 flex items-end justify-between cascade-1">
         <div>
-          <p className="text-[12px] font-medium uppercase tracking-wider text-ink-secondary">
-            Aesthetic Torso / Limbs
+          <p className="text-[13px] font-medium text-ink-secondary">
+            Trainingswoche & Datensicherung
           </p>
-          <h1 className="text-[28px] font-bold tracking-tight text-white">
+          <h1 className="text-[34px] font-bold tracking-tight text-white leading-tight">
             Plan & Daten
           </h1>
         </div>
         <button
           type="button"
           onClick={() => setNewExOpen(true)}
-          className="rounded-xl bg-surface-2 px-3 py-2 text-[13px] font-medium text-white flex items-center gap-1 active:bg-surface-3"
+          className="rounded-full bg-[#1C1C1E] px-3.5 py-2 text-[13px] font-semibold text-white flex items-center gap-1 active:bg-surface-3"
         >
           <Plus className="h-4 w-4 text-accent-blue" />
           Übung
@@ -200,35 +200,35 @@ export const PlanAndDataView: React.FC<PlanAndDataViewProps> = ({
       </header>
 
       {statusMessage && (
-        <div className="rounded-2xl border border-accent-blue/30 bg-accent-blue/10 px-3.5 py-2.5 text-[13px] text-white flex items-center justify-between">
+        <div className="rounded-2xl bg-accent-blue/15 px-4 py-3 text-[13px] text-white flex items-center justify-between">
           <span>{statusMessage}</span>
           <button
             type="button"
             onClick={() => setStatusMessage(null)}
-            className="text-[12px] text-ink-secondary ml-2"
+            className="text-[12px] font-semibold text-accent-blue ml-2"
           >
             OK
           </button>
         </div>
       )}
 
-      {/* 4-Day Plan V2 Accordion */}
-      <section className="space-y-2.5">
+      {/* Apple Inset-Grouped 4-Day Plan V2 Accordion (no boxes inside boxes!) */}
+      <section className="space-y-2.5 cascade-2">
         {sortedTemplates.map((tpl) => {
           const isOpen = expandedId === tpl.id;
           return (
             <div
               key={tpl.id}
-              className="rounded-[22px] border border-white/[0.08] bg-surface-1 overflow-hidden"
+              className="apple-surface rounded-[24px] overflow-hidden"
             >
               <button
                 type="button"
                 onClick={() => setExpandedId(isOpen ? '' : tpl.id)}
-                className="w-full p-4 flex items-center justify-between text-left"
+                className="w-full p-4 flex items-center justify-between text-left active:bg-white/[0.03]"
               >
                 <div>
                   <div className="flex items-center gap-2">
-                    <span className="text-[15px] font-bold text-white">
+                    <span className="text-[16px] font-bold text-white">
                       {tpl.code}
                     </span>
                     <span className="text-[12px] text-ink-secondary tabular-nums">
@@ -247,18 +247,18 @@ export const PlanAndDataView: React.FC<PlanAndDataViewProps> = ({
               </button>
 
               {isOpen && (
-                <div className="border-t border-white/[0.06] px-3 pb-3 pt-2 space-y-2">
+                <div className="border-t border-white/[0.06] divide-y divide-white/[0.06]">
                   {tpl.slots.map((slot, idx) => {
                     const ex = exercisesMap.get(slot.primaryExerciseId);
                     return (
                       <div
                         key={slot.slotId}
-                        className="rounded-xl bg-black/40 border border-white/[0.05] px-3 py-2.5 flex items-center justify-between gap-2"
+                        className="px-4 py-3 flex items-center justify-between gap-2"
                       >
                         <button
                           type="button"
                           onClick={() => openSlotEditor(tpl, slot)}
-                          className="flex-1 text-left min-w-0"
+                          className="flex-1 text-left min-w-0 active:opacity-75"
                         >
                           <p className="text-[14px] font-medium text-white truncate">
                             {idx + 1}. {ex?.name ?? slot.primaryExerciseId}
@@ -277,7 +277,7 @@ export const PlanAndDataView: React.FC<PlanAndDataViewProps> = ({
                             disabled={idx === 0}
                             onClick={() => moveSlot(tpl, idx, -1)}
                             aria-label="Nach oben"
-                            className="h-8 w-8 rounded-lg bg-surface-2 flex items-center justify-center text-ink-secondary disabled:opacity-30"
+                            className="h-8 w-8 rounded-full bg-white/[0.06] flex items-center justify-center text-ink-secondary disabled:opacity-25"
                           >
                             <ArrowUp className="h-3.5 w-3.5" />
                           </button>
@@ -286,7 +286,7 @@ export const PlanAndDataView: React.FC<PlanAndDataViewProps> = ({
                             disabled={idx === tpl.slots.length - 1}
                             onClick={() => moveSlot(tpl, idx, 1)}
                             aria-label="Nach unten"
-                            className="h-8 w-8 rounded-lg bg-surface-2 flex items-center justify-center text-ink-secondary disabled:opacity-30"
+                            className="h-8 w-8 rounded-full bg-white/[0.06] flex items-center justify-center text-ink-secondary disabled:opacity-25"
                           >
                             <ArrowDown className="h-3.5 w-3.5" />
                           </button>
@@ -302,12 +302,12 @@ export const PlanAndDataView: React.FC<PlanAndDataViewProps> = ({
       </section>
 
       {/* Audio & Backup Settings */}
-      <section className="rounded-[24px] border border-white/[0.08] bg-surface-1 p-4 space-y-3">
-        <h2 className="text-[16px] font-semibold text-white">
-          Einstellungen & Datensicherung
+      <section className="apple-surface rounded-[24px] p-4 space-y-3 cascade-3">
+        <h2 className="text-[17px] font-semibold text-white">
+          Einstellungen & Backup
         </h2>
 
-        <div className="rounded-2xl bg-surface-2 px-3.5 py-3 flex items-center justify-between gap-2">
+        <div className="rounded-2xl bg-black/40 px-3.5 py-3 flex items-center justify-between gap-2">
           <div className="flex items-center gap-2.5">
             <Volume2 className="h-4 w-4 text-ink-secondary" />
             <div>
@@ -326,7 +326,7 @@ export const PlanAndDataView: React.FC<PlanAndDataViewProps> = ({
                 unlockAudio();
                 playTimerChime(true);
               }}
-              className="rounded-lg bg-surface-3 px-2.5 py-1 text-[12px] font-medium text-white"
+              className="rounded-full bg-white/[0.1] px-2.5 py-1 text-[12px] font-medium text-white"
             >
               Test
             </button>
@@ -354,7 +354,7 @@ export const PlanAndDataView: React.FC<PlanAndDataViewProps> = ({
           <button
             type="button"
             onClick={handleBackupExport}
-            className="h-12 rounded-2xl bg-accent-blue text-[14px] font-semibold text-white flex items-center justify-center gap-2 active:opacity-90"
+            className="h-12 rounded-full bg-white text-[14px] font-semibold text-black flex items-center justify-center gap-2 active:scale-[0.98] transition-transform"
           >
             <Download className="h-4 w-4" />
             Backup sichern
@@ -363,7 +363,7 @@ export const PlanAndDataView: React.FC<PlanAndDataViewProps> = ({
           <button
             type="button"
             onClick={() => fileInputRef.current?.click()}
-            className="h-12 rounded-2xl bg-surface-2 text-[14px] font-medium text-white flex items-center justify-center gap-2 active:bg-surface-3"
+            className="h-12 rounded-full bg-white/[0.09] text-[14px] font-medium text-white flex items-center justify-center gap-2 active:bg-white/[0.15]"
           >
             <Upload className="h-4 w-4" />
             Wiederherstellen
@@ -380,7 +380,7 @@ export const PlanAndDataView: React.FC<PlanAndDataViewProps> = ({
         <button
           type="button"
           onClick={() => setResetConfirmOpen(true)}
-          className="w-full h-11 rounded-2xl bg-surface-2/60 text-[13px] font-medium text-ink-secondary flex items-center justify-center gap-1.5"
+          className="w-full h-11 rounded-full bg-black/35 text-[13px] font-medium text-ink-secondary flex items-center justify-center gap-1.5"
         >
           <RotateCcw className="h-3.5 w-3.5" />
           Plan V2 Standardwerte wiederherstellen
@@ -516,7 +516,7 @@ export const PlanAndDataView: React.FC<PlanAndDataViewProps> = ({
             <button
               type="button"
               onClick={saveSlotEdit}
-              className="w-full h-12 rounded-2xl bg-accent-blue text-[16px] font-semibold text-white mt-2"
+              className="w-full h-12 rounded-full bg-white text-[16px] font-semibold text-black mt-2"
             >
               Änderung speichern
             </button>
@@ -613,7 +613,7 @@ export const PlanAndDataView: React.FC<PlanAndDataViewProps> = ({
           <button
             type="button"
             onClick={createCustomExercise}
-            className="w-full h-12 rounded-2xl bg-accent-blue text-[16px] font-semibold text-white"
+            className="w-full h-12 rounded-full bg-white text-[16px] font-semibold text-black"
           >
             Übung speichern
           </button>
@@ -631,14 +631,14 @@ export const PlanAndDataView: React.FC<PlanAndDataViewProps> = ({
           <button
             type="button"
             onClick={handleResetPlanOnly}
-            className="w-full h-12 rounded-2xl bg-accent-red text-[15px] font-semibold text-white"
+            className="w-full h-12 rounded-full bg-accent-red text-[15px] font-semibold text-white"
           >
             Ja, Plan V2 auf Standard setzen
           </button>
           <button
             type="button"
             onClick={() => setResetConfirmOpen(false)}
-            className="w-full h-12 rounded-2xl bg-surface-2 text-[15px] font-medium text-white"
+            className="w-full h-12 rounded-full bg-white/[0.08] text-[15px] font-medium text-white"
           >
             Abbrechen
           </button>

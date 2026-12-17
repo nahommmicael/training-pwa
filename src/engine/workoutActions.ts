@@ -3,6 +3,7 @@ import {
   calculateE1Rm,
   calculateEffectiveLoadKg,
   computeProgressionTarget,
+  roundToStep,
 } from './progression';
 import type {
   ActiveExerciseState,
@@ -12,6 +13,7 @@ import type {
   BodyMetric,
   Exercise,
   LoggedExerciseEntry,
+  SessionMode,
   WorkoutLog,
   WorkoutTemplate,
 } from '../types/training';
@@ -46,6 +48,7 @@ export function buildActiveSetsForExercise(params: {
   maxReps: number;
   historyNewestFirst: LoggedExerciseEntry[];
   userBodyweightKg?: number;
+  comebackMode?: boolean;
 }): ActiveSet[] {
   const {
     exercise,
@@ -54,6 +57,7 @@ export function buildActiveSetsForExercise(params: {
     maxReps,
     historyNewestFirst,
     userBodyweightKg = 80,
+    comebackMode = false,
   } = params;
   const prog = computeProgressionTarget({
     historyNewestFirst,
@@ -66,11 +70,23 @@ export function buildActiveSetsForExercise(params: {
     userBodyweightKg,
   });
 
+  let startWeight = prog.suggestedWeightKg;
+  if (comebackMode && historyNewestFirst.length > 0) {
+    if (exercise.weightUnit === 'assisted') {
+      startWeight = roundToStep(startWeight + exercise.stepKg, exercise.stepKg);
+    } else if (startWeight > 0) {
+      startWeight = Math.max(
+        exercise.stepKg,
+        roundToStep(startWeight * 0.9, exercise.stepKg),
+      );
+    }
+  }
+
   const sets: ActiveSet[] = [];
   for (let i = 0; i < targetSets; i++) {
     sets.push({
       id: `s_${Date.now()}_${i}_${Math.random().toString(36).slice(2, 6)}`,
-      weightKg: prog.suggestedWeightKg,
+      weightKg: startWeight,
       reps: prog.suggestedReps,
       completed: false,
       rir: 'optimal',
@@ -81,14 +97,16 @@ export function buildActiveSetsForExercise(params: {
 
 export async function startWorkoutFromTemplate(params: {
   template: WorkoutTemplate;
-  lowSleepMode: boolean;
+  sessionMode?: SessionMode;
+  comebackMode?: boolean;
   exercisesMap: Map<string, Exercise>;
   logs: WorkoutLog[];
   userBodyweightKg?: number;
 }): Promise<ActiveWorkout> {
   const {
     template,
-    lowSleepMode,
+    sessionMode = 'normal',
+    comebackMode = false,
     exercisesMap,
     logs,
     userBodyweightKg = 80,
@@ -96,9 +114,18 @@ export async function startWorkoutFromTemplate(params: {
 
   const activeExercises: ActiveExerciseState[] = template.slots.map((slot) => {
     const exercise = exercisesMap.get(slot.primaryExerciseId);
-    const effectiveSets = lowSleepMode
-      ? Math.max(1, slot.targetSets - 1)
-      : slot.targetSets;
+    let effectiveSets = slot.targetSets;
+    let effectiveRest = slot.restSeconds;
+
+    if (sessionMode === 'low_sleep') {
+      effectiveSets = Math.max(1, slot.targetSets - 1);
+    } else if (sessionMode === 'express') {
+      effectiveSets = slot.warmupEnabled
+        ? Math.min(3, slot.targetSets)
+        : Math.max(2, slot.targetSets - 1);
+      effectiveRest = slot.restSeconds >= 120 ? 90 : 60;
+    }
+
     const historyNewestFirst = getHistoryForExercise(slot.primaryExerciseId, logs);
 
     const sets: ActiveSet[] = exercise
@@ -109,6 +136,7 @@ export async function startWorkoutFromTemplate(params: {
           maxReps: slot.maxReps,
           historyNewestFirst,
           userBodyweightKg,
+          comebackMode,
         })
       : Array.from({ length: effectiveSets }, (_, i) => ({
           id: `s_${Date.now()}_${i}`,
@@ -124,7 +152,7 @@ export async function startWorkoutFromTemplate(params: {
       targetSets: effectiveSets,
       minReps: slot.minReps,
       maxReps: slot.maxReps,
-      restSeconds: slot.restSeconds,
+      restSeconds: effectiveRest,
       warmupEnabled: slot.warmupEnabled,
       warmupDismissed: false,
       supersetWithNext: slot.supersetWithNext,
@@ -138,7 +166,9 @@ export async function startWorkoutFromTemplate(params: {
     templateId: template.id,
     templateTitle: `${template.code} · ${template.title}`,
     startedAt: Date.now(),
-    lowSleepMode,
+    lowSleepMode: sessionMode === 'low_sleep',
+    sessionMode,
+    comebackMode,
     currentExerciseIndex: 0,
     exercises: activeExercises,
     restTimer: null,
@@ -282,6 +312,7 @@ export async function finishActiveWorkout(params: {
     finishedAt,
     durationSec,
     lowSleepMode: active.lowSleepMode,
+    sessionMode: active.sessionMode,
     totalVolumeKg: Math.round(totalVolumeKg),
     totalSets,
     entries,

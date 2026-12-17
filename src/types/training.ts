@@ -68,6 +68,7 @@ export interface WorkoutTemplate {
 }
 
 export type RirFeedback = 'too_easy' | 'optimal' | 'limit';
+export type SessionMode = 'normal' | 'low_sleep' | 'express';
 
 export interface ActiveSet {
   id: string;
@@ -105,6 +106,8 @@ export interface ActiveWorkout {
   templateTitle: string;
   startedAt: number;
   lowSleepMode: boolean;
+  sessionMode?: SessionMode;
+  comebackMode?: boolean;
   currentExerciseIndex: number;
   exercises: ActiveExerciseState[];
   restTimer: RestTimerState | null;
@@ -133,6 +136,7 @@ export interface WorkoutLog {
   finishedAt: number;
   durationSec: number;
   lowSleepMode: boolean;
+  sessionMode?: SessionMode;
   totalVolumeKg: number;
   totalSets: number;
   entries: LoggedExerciseEntry[];
@@ -156,6 +160,8 @@ export interface AppSettings {
   lastBackupAt?: number;
   installHintDismissed: boolean;
   creatineStartDate?: string;
+  trainingWeekdays?: number[];
+  postponedDates?: string[];
 }
 
 export const MUSCLE_LABELS: Record<MuscleGroup, string> = {

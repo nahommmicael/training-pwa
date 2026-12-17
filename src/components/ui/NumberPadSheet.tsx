@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { Delete } from 'lucide-react';
 
 interface NumberPadSheetProps {
@@ -91,7 +92,7 @@ export const NumberPadSheet: React.FC<NumberPadSheetProps> = ({
 
   const keys = ['1', '2', '3', '4', '5', '6', '7', '8', '9', allowDecimal ? ',' : 'C', '0', 'BACK'];
 
-  return (
+  return createPortal(
     <div
       className="fixed inset-0 z-50 flex items-end justify-center bg-black/70 backdrop-blur-sm animate-backdrop"
       onClick={onClose}
@@ -200,6 +201,7 @@ export const NumberPadSheet: React.FC<NumberPadSheetProps> = ({
           </button>
         </div>
       </div>
-    </div>
+    </div>,
+    document.body,
   );
 };

@@ -25,7 +25,7 @@ export const BottomTabBar: React.FC<BottomTabBarProps> = ({
   ];
 
   return (
-    <nav className="fixed bottom-0 left-0 right-0 z-30 border-t border-white/[0.08] bg-black/85 backdrop-blur-xl pb-safe">
+    <nav className="fixed bottom-0 left-0 right-0 z-30 frosted-bar border-t border-white/[0.06] pb-safe">
       <div className="mx-auto grid max-w-md grid-cols-3 h-[56px]">
         {tabs.map((tab) => {
           const Icon = tab.icon;
@@ -35,17 +35,28 @@ export const BottomTabBar: React.FC<BottomTabBarProps> = ({
               key={tab.id}
               type="button"
               onClick={() => onChange(tab.id)}
-              className={`relative flex flex-col items-center justify-center gap-0.5 transition-colors ${
-                isActive ? 'text-accent-blue' : 'text-ink-secondary'
+              className={`relative flex flex-col items-center justify-center gap-0.5 transition-all active:scale-95 ${
+                isActive ? 'text-white' : 'text-ink-secondary'
               }`}
             >
               <div className="relative">
-                <Icon className="h-[21px] w-[21px]" strokeWidth={isActive ? 2.1 : 1.75} />
+                <Icon
+                  className={`h-[21px] w-[21px] transition-colors ${
+                    isActive ? 'text-accent-blue' : ''
+                  }`}
+                  strokeWidth={isActive ? 2.15 : 1.75}
+                />
                 {tab.id === 'training' && hasActiveWorkout && (
-                  <span className="absolute -top-0.5 -right-1.5 h-2 w-2 rounded-full bg-accent-green" />
+                  <span className="absolute -top-0.5 -right-1.5 h-2 w-2 rounded-full bg-accent-green shadow-[0_0_8px_#30D158]" />
                 )}
               </div>
-              <span className="text-[11px] font-medium tracking-tight">{tab.label}</span>
+              <span
+                className={`text-[11px] font-medium tracking-tight ${
+                  isActive ? 'text-accent-blue' : ''
+                }`}
+              >
+                {tab.label}
+              </span>
             </button>
           );
         })}
