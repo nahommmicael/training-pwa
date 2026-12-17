@@ -155,6 +155,12 @@ export interface BodyMetric {
 export interface AppSettings {
   id: 'app';
   nextTemplateId: string;
+  /** Rotating 4-workout queue (e.g. ['torso_a', 'limbs_a', 'torso_b', 'limbs_b']) */
+  templateQueue?: string[];
+  /** Local date key (YYYY-MM-DD) when the user started the plan */
+  planStartDateKey?: string;
+  /** Non-destructive schema calibration stamp for template sets/reps updates */
+  planCalibrationVersion?: number;
   soundEnabled: boolean;
   workoutsSinceBackup: number;
   lastBackupAt?: number;
@@ -162,6 +168,7 @@ export interface AppSettings {
   creatineStartDate?: string;
   trainingWeekdays?: number[];
   postponedDates?: string[];
+  forcedTrainingDates?: string[];
 }
 
 export const MUSCLE_LABELS: Record<MuscleGroup, string> = {

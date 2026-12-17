@@ -149,6 +149,9 @@ export const FloatingRestTimer: React.FC<FloatingRestTimerProps> = ({
               type="button"
               onClick={() => {
                 unlockAudio();
+                if (!soundEnabled) {
+                  playTimerChime(true);
+                }
                 onToggleSound();
               }}
               aria-label={soundEnabled ? 'Ton aus' : 'Ton an'}

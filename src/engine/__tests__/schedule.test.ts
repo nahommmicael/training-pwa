@@ -1,9 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import { SEED_TEMPLATES } from '../../db/seedPlanV2';
 import {
+  advanceQueueAfterCompletion,
   checkComebackBreak,
   checkMuscleRecoveryGuard,
   computeWeeklySchedule,
+  reorderQueueForChoice,
   toLocalDateKey,
 } from '../schedule';
 import type { WorkoutLog } from '../../types/training';
@@ -98,10 +100,90 @@ describe('smart weekly schedule & recovery engine', () => {
 
     expect(res.todayMode).toBe('rest_day');
     expect(res.isPostponedToday).toBe(true);
-    expect(res.headline).toBe('Auf morgen verschoben');
+    expect(res.headline).toBe('Auf Mittwoch verschoben');
     expect(res.days[1].status).toBe('postponed');
     expect(res.days[2].status).toBe('planned');
     expect(res.days[2].templateId).toBe('limbs_a');
+  });
+
+  it('counts only realistic remaining sessions (2, not 4) when starting mid-week on Thursday', () => {
+    const thu = new Date('2026-12-17T18:00:00');
+    const res = computeWeeklySchedule({
+      now: thu,
+      logs: [],
+      templates: SEED_TEMPLATES,
+      nextTemplateId: 'torso_a',
+      planStartDateKey: '2026-12-17',
+    });
+
+    expect(res.todayMode).toBe('training_due');
+    expect(res.remainingThisWeek).toBe(2);
+    expect(res.weekTarget).toBe(2);
+    expect(res.subline).toContain('Noch 2 Einheiten');
+    expect(res.days[3].status).toBe('due_today');
+    expect(res.days[3].templateId).toBe('torso_a');
+    expect(res.days[4].status).toBe('planned');
+    expect(res.days[4].templateId).toBe('limbs_a');
+    expect(res.days[5].status).toBe('rest');
+  });
+
+  it('cascades Domino-shift on Thursday onto Friday AND pushes Friday onto Saturday (never overwriting!)', () => {
+    const thu = new Date('2026-12-17T18:00:00');
+    const res = computeWeeklySchedule({
+      now: thu,
+      logs: [],
+      templates: SEED_TEMPLATES,
+      nextTemplateId: 'torso_a',
+      planStartDateKey: '2026-12-17',
+      postponedDates: ['2026-12-17'],
+    });
+
+    expect(res.days[3].status).toBe('postponed');
+    expect(res.days[4].status).toBe('planned');
+    expect(res.days[4].templateId).toBe('torso_a');
+    expect(res.days[5].status).toBe('planned');
+    expect(res.days[5].templateId).toBe('limbs_a');
+    expect(res.remainingThisWeek).toBe(2);
+
+    // Double postpone (Thu + Fri) cascades cleanly onto Saturday + Sunday!
+    const resDouble = computeWeeklySchedule({
+      now: thu,
+      logs: [],
+      templates: SEED_TEMPLATES,
+      nextTemplateId: 'torso_a',
+      planStartDateKey: '2026-12-17',
+      postponedDates: ['2026-12-17', '2026-12-18'],
+    });
+    expect(resDouble.days[5].templateId).toBe('torso_a');
+    expect(resDouble.days[6].templateId).toBe('limbs_a');
+  });
+
+  it('reorders queue with split-healing so choosing Oberkörper today pushes displaced Unterkörper to tomorrow', () => {
+    const initialQueue = ['limbs_a', 'torso_b', 'limbs_b', 'torso_a'];
+    // User wants TORSO B today instead of LIMBS A
+    const swapped = reorderQueueForChoice(SEED_TEMPLATES, initialQueue, 'torso_b');
+    expect(swapped).toEqual(['torso_b', 'limbs_a', 'torso_a', 'limbs_b']);
+
+    // Verify calendar reflects TORSO B on Thu and displaced LIMBS A on Fri immediately
+    const thu = new Date('2026-12-17T18:00:00');
+    const sched = computeWeeklySchedule({
+      now: thu,
+      logs: [],
+      templates: SEED_TEMPLATES,
+      nextTemplateId: swapped[0],
+      templateQueue: swapped,
+      planStartDateKey: '2026-12-17',
+    });
+    expect(sched.days[3].templateId).toBe('torso_b');
+    expect(sched.days[4].templateId).toBe('limbs_a');
+
+    // After finishing TORSO B, LIMBS A becomes index 0 (next day) and nothing is lost!
+    const afterFinish = advanceQueueAfterCompletion(
+      SEED_TEMPLATES,
+      swapped,
+      'torso_b',
+    );
+    expect(afterFinish).toEqual(['limbs_a', 'torso_a', 'limbs_b', 'torso_b']);
   });
 
   it('shows completed_today after training today, detects 42h recovery conflict & >10d comeback', () => {

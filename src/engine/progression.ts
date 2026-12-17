@@ -97,11 +97,7 @@ export function calibrateStartWeight(params: {
     userBodyweightKg = 80,
   } = params;
 
-  if (
-    defaultStartKg === undefined ||
-    defaultStartKg <= 0 ||
-    weightUnit === 'bodyweight_plus'
-  ) {
+  if (defaultStartKg === undefined || defaultStartKg <= 0) {
     return 0;
   }
 
@@ -197,6 +193,17 @@ export function computeProgressionTarget(params: {
     });
 
     if (weightUnit === 'bodyweight_plus') {
+      if (startKg > 0) {
+        return {
+          status: 'first_time',
+          suggestedWeightKg: startKg,
+          suggestedReps: minReps,
+          badgeText: 'Richtwert Tag 1',
+          headline: `Richtwert: +${formatWeight(startKg)} kg Zusatzlast (oder 0 kg frei) × ${minReps}–${maxReps}`,
+          isPlateau: false,
+          isLargeJump: false,
+        };
+      }
       return {
         status: 'first_time',
         suggestedWeightKg: 0,

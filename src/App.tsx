@@ -39,6 +39,13 @@ export function App() {
   const settings =
     useLiveQuery(() => db.settings.get('app'), [seeded]) ?? DEFAULT_SETTINGS;
 
+  const hasActiveWorkout = Boolean(activeWorkout);
+
+  // Always reset scroll position to top on tab switch or workout start/finish
+  useEffect(() => {
+    window.scrollTo({ top: 0, left: 0, behavior: 'auto' });
+  }, [activeTab, hasActiveWorkout]);
+
   const exercisesMap = useMemo(() => {
     const map = new Map<string, Exercise>();
     for (const ex of exercises) map.set(ex.id, ex);

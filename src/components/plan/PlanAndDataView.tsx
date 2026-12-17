@@ -315,7 +315,7 @@ export const PlanAndDataView: React.FC<PlanAndDataViewProps> = ({
                 Pausen-Signalton (Spotify-sicher)
               </p>
               <p className="text-[11px] text-ink-secondary">
-                Sanftes Chime über laufender Musik
+                Klarer Dreiklang über Musik · iPhone-Stummmodus (Glocke) muss aus sein
               </p>
             </div>
           </div>

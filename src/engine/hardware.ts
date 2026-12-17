@@ -1,13 +1,32 @@
 import { useEffect, useRef } from 'react';
 
 let audioCtx: AudioContext | null = null;
+let listenersBound = false;
 
 function getAudioContext(): AudioContext | null {
   if (typeof window === 'undefined') return null;
-  const Ctx = window.AudioContext || (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+  const Ctx =
+    window.AudioContext ||
+    (window as unknown as { webkitAudioContext?: typeof AudioContext })
+      .webkitAudioContext;
   if (!Ctx) return null;
-  if (!audioCtx) {
+  if (!audioCtx || audioCtx.state === 'closed') {
     audioCtx = new Ctx();
+  }
+  if (!listenersBound) {
+    listenersBound = true;
+    const resumeIfNeeded = () => {
+      if (audioCtx && audioCtx.state !== 'running') {
+        void audioCtx.resume().catch(() => {});
+      }
+    };
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'visible') {
+        resumeIfNeeded();
+      }
+    });
+    window.addEventListener('pointerdown', resumeIfNeeded, { passive: true });
+    window.addEventListener('touchstart', resumeIfNeeded, { passive: true });
   }
   return audioCtx;
 }
@@ -15,15 +34,15 @@ function getAudioContext(): AudioContext | null {
 /**
  * Unlocks Web Audio inside a user gesture on iPhone Safari without touching
  * HTMLAudioElement, so Spotify / Apple Music playback is never interrupted.
+ * Handles both 'suspended' and iOS WebKit's non-standard 'interrupted' state.
  */
 export function unlockAudio(): void {
   try {
     const ctx = getAudioContext();
     if (!ctx) return;
-    if (ctx.state === 'suspended') {
-      void ctx.resume();
+    if (ctx.state !== 'running') {
+      void ctx.resume().catch(() => {});
     }
-    // Silent 1-sample buffer to ensure iOS WebKit unlocks output route cleanly
     const buffer = ctx.createBuffer(1, 1, 22050);
     const source = ctx.createBufferSource();
     source.buffer = buffer;
@@ -35,40 +54,66 @@ export function unlockAudio(): void {
 }
 
 /**
- * Soft dual-tone harmonic chime mixed quietly over running music.
+ * Clear, resonant Apple-style harmonic triad chime audible over gym music
+ * without pausing Spotify/Apple Music. Awaits AudioContext resume on iOS Safari
+ * (including after screen-lock 'interrupted' state).
  */
 export function playTimerChime(soundEnabled: boolean): void {
   if (!soundEnabled) return;
-  try {
-    const ctx = getAudioContext();
-    if (!ctx) return;
-    if (ctx.state === 'suspended') {
-      void ctx.resume();
+  void (async () => {
+    try {
+      const ctx = getAudioContext();
+      if (!ctx) return;
+
+      if (ctx.state !== 'running') {
+        await ctx.resume();
+      }
+
+      const now = ctx.currentTime + 0.02;
+      // Rising clear A-major bell triad (A5 -> C#6 -> E6) with warm triangle + sine overtone
+      const notes = [
+        { freq: 880, delay: 0, duration: 0.26, peak: 0.44 },
+        { freq: 1108.73, delay: 0.13, duration: 0.26, peak: 0.48 },
+        { freq: 1318.51, delay: 0.27, duration: 0.42, peak: 0.52 },
+      ];
+
+      notes.forEach(({ freq, delay, duration, peak }) => {
+        const start = now + delay;
+
+        // Primary bell tone (triangle cuts cleanly through music)
+        const oscMain = ctx.createOscillator();
+        const gainMain = ctx.createGain();
+        oscMain.type = 'triangle';
+        oscMain.frequency.setValueAtTime(freq, start);
+
+        gainMain.gain.setValueAtTime(0.0001, start);
+        gainMain.gain.exponentialRampToValueAtTime(peak, start + 0.012);
+        gainMain.gain.exponentialRampToValueAtTime(0.0001, start + duration);
+
+        oscMain.connect(gainMain);
+        gainMain.connect(ctx.destination);
+        oscMain.start(start);
+        oscMain.stop(start + duration + 0.02);
+
+        // Soft upper octave shimmer (sine)
+        const oscOver = ctx.createOscillator();
+        const gainOver = ctx.createGain();
+        oscOver.type = 'sine';
+        oscOver.frequency.setValueAtTime(freq * 2, start);
+
+        gainOver.gain.setValueAtTime(0.0001, start);
+        gainOver.gain.exponentialRampToValueAtTime(peak * 0.22, start + 0.01);
+        gainOver.gain.exponentialRampToValueAtTime(0.0001, start + duration * 0.7);
+
+        oscOver.connect(gainOver);
+        gainOver.connect(ctx.destination);
+        oscOver.start(start);
+        oscOver.stop(start + duration * 0.72 + 0.02);
+      });
+    } catch {
+      // Ignore Web Audio errors if blocked by browser policy
     }
-
-    const now = ctx.currentTime;
-    const notes = [880, 1174.66]; // A5 -> D6 clean Apple-like soft chime
-
-    notes.forEach((freq, idx) => {
-      const start = now + idx * 0.11;
-      const osc = ctx.createOscillator();
-      const gain = ctx.createGain();
-      osc.type = 'sine';
-      osc.frequency.setValueAtTime(freq, start);
-
-      gain.gain.setValueAtTime(0.0001, start);
-      gain.gain.exponentialRampToValueAtTime(0.14, start + 0.015);
-      gain.gain.exponentialRampToValueAtTime(0.0001, start + 0.24);
-
-      osc.connect(gain);
-      gain.connect(ctx.destination);
-
-      osc.start(start);
-      osc.stop(start + 0.25);
-    });
-  } catch {
-    // Ignore
-  }
+  })();
 }
 
 /**
@@ -79,7 +124,11 @@ export function useScreenWakeLock(enabled: boolean): void {
   const sentinelRef = useRef<WakeLockSentinel | null>(null);
 
   useEffect(() => {
-    if (!enabled || typeof navigator === 'undefined' || !('wakeLock' in navigator)) {
+    if (
+      !enabled ||
+      typeof navigator === 'undefined' ||
+      !('wakeLock' in navigator)
+    ) {
       return;
     }
 

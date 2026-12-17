@@ -13,24 +13,23 @@ import type { WorkoutLog } from '../../types/training';
 const exMap = new Map(SEED_EXERCISES.map((e) => [e.id, e]));
 
 describe('80-kg strength standards & motivation engine', () => {
-  it('classifies incline chest press across tiers and computes concrete next-tier distance', () => {
+  it('classifies incline chest press honestly across tiers and computes concrete next-tier distance', () => {
     const incline = exMap.get('incline_chest_press')!;
 
-    // 35 kg x 8 = 44.3 e1RM (< 45 average -> Einsteiger, very close to Durchschnitt!)
+    // Day-1 starter 35 kg x 10 = 46.7 e1RM (< 57 average -> honestly Einsteiger!)
     const beg = evaluateStrengthLevel({
       exercise: incline,
       weightKg: 35,
-      reps: 8,
+      reps: 10,
       userBodyweightKg: 80,
     });
     expect(beg.tier.id).toBe('beginner');
     expect(beg.nextTier?.id).toBe('average');
-    expect(beg.deltaReps).toBe(1);
 
-    // 55 kg x 10 = 73.3 e1RM (between 65 and 85 -> Fortgeschritten)
+    // 60 kg x 10 = 80.0 e1RM (between 76 and 96 -> Fortgeschritten)
     const inter = evaluateStrengthLevel({
       exercise: incline,
-      weightKg: 55,
+      weightKg: 60,
       reps: 10,
       userBodyweightKg: 80,
     });
@@ -39,32 +38,77 @@ describe('80-kg strength standards & motivation engine', () => {
     expect(inter.progressPct).toBeGreaterThan(40);
     expect(inter.progressPct).toBeLessThan(60);
 
-    // 70 kg x 10 = 93.3 e1RM (between 85 and 110 -> Athletisch)
+    // 75 kg x 10 = 100.0 e1RM (between 96 and 120 -> Athletisch)
     const ath = evaluateStrengthLevel({
       exercise: incline,
-      weightKg: 70,
+      weightKg: 75,
       reps: 10,
       userBodyweightKg: 80,
     });
     expect(ath.tier.id).toBe('athletic');
   });
 
-  it('evaluates assisted pull-ups inversely (less assistance = higher tier)', () => {
+  it('evaluates assisted pull-ups inversely and lets 0 kg assistance reach Elite cleanly', () => {
     const pullup = exMap.get('assisted_pullup')!;
     const heavyHelp = evaluateStrengthLevel({
       exercise: pullup,
-      weightKg: 35, // 45 kg effective load
+      weightKg: 35, // 45 kg effective load -> 57 e1RM (< 66 Einsteiger)
       reps: 8,
       userBodyweightKg: 80,
     });
     const lightHelp = evaluateStrengthLevel({
       exercise: pullup,
-      weightKg: 10, // 70 kg effective load -> 93 e1RM
+      weightKg: 10, // 70 kg effective load -> 93.3 e1RM (Athletisch)
       reps: 10,
       userBodyweightKg: 80,
     });
+    const freeElite = evaluateStrengthLevel({
+      exercise: pullup,
+      weightKg: 0, // 80 kg free pull-ups x 10 -> 106.7 e1RM (>= 105 Elite!)
+      reps: 10,
+      userBodyweightKg: 80,
+    });
+    const freeEight = evaluateStrengthLevel({
+      exercise: pullup,
+      weightKg: 0, // 80 kg x 8 -> 101.3 e1RM (Athletisch, never negative kg Hilfe!)
+      reps: 8,
+      userBodyweightKg: 80,
+    });
+
     expect(lightHelp.tier.index).toBeGreaterThan(heavyHelp.tier.index);
     expect(heavyHelp.distanceText).toContain('-10 kg Hilfe');
+    expect(freeElite.tier.id).toBe('elite');
+    expect(freeEight.distanceText).not.toContain('kg Hilfe');
+    expect(freeEight.distanceText).toContain('freie Wdh.');
+  });
+
+  it('includes bodyweight for Bulgarian Split Squats and realistic bodyweight rep tiers for leg raises', () => {
+    const bss = exMap.get('bulgarian_split_squat')!;
+    const bwOnly = evaluateStrengthLevel({
+      exercise: bss,
+      weightKg: 0, // 60 kg effective load on front leg x 10 = 80 e1RM (Einsteiger, NOT 0!)
+      reps: 10,
+      userBodyweightKg: 80,
+    });
+    const with8 = evaluateStrengthLevel({
+      exercise: bss,
+      weightKg: 8, // 68 kg effective load x 10 = 90.7 e1RM (Durchschnitt!)
+      reps: 10,
+      userBodyweightKg: 80,
+    });
+    expect(bwOnly.e1Rm).toBe(80);
+    expect(bwOnly.tier.id).toBe('beginner');
+    expect(with8.tier.id).toBe('average');
+
+    const legRaise = exMap.get('captain_chair_leg_raise')!;
+    const lr15 = evaluateStrengthLevel({
+      exercise: legRaise,
+      weightKg: 0, // 28 kg x 15 = 42 e1RM -> Fortgeschritten (NOT stuck in Durchschnitt!)
+      reps: 15,
+      userBodyweightKg: 80,
+    });
+    expect(lr15.tier.id).toBe('intermediate');
+    expect(lr15.distanceText).toContain('saubere Wdh.');
   });
 
   it('computes fair weekly streak (3+ workouts/week) without breaking mid-week', () => {
@@ -154,11 +198,11 @@ describe('80-kg strength standards & motivation engine', () => {
           exerciseName: 'Schräg-Brustpresse am Gerät',
           primaryMuscle: 'chest_upper',
           sets: [
-            { weightKg: 45, reps: 10, rir: 'optimal' },
-            { weightKg: 45, reps: 10, rir: 'optimal' },
-            { weightKg: 45, reps: 10, rir: 'optimal' },
+            { weightKg: 45, reps: 12, rir: 'optimal' },
+            { weightKg: 45, reps: 12, rir: 'optimal' },
+            { weightKg: 45, reps: 12, rir: 'optimal' },
           ],
-          bestE1Rm: 60,
+          bestE1Rm: 63,
           isPr: true,
         },
         {

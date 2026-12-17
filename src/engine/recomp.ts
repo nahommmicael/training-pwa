@@ -47,7 +47,7 @@ const FOCUS_BUCKETS: Array<{
     id: 'legs_glutes',
     label: 'Beine & Gesäß',
     muscles: ['quads', 'glutes', 'hamstrings', 'adductors'],
-    targetSets: 23,
+    targetSets: 20,
   },
   {
     id: 'calves_abs',

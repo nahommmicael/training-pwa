@@ -1,10 +1,11 @@
-import { db, getNextTemplateIdInQueue } from '../db/database';
+import { db } from '../db/database';
 import {
   calculateE1Rm,
   calculateEffectiveLoadKg,
   computeProgressionTarget,
   roundToStep,
 } from './progression';
+import { advanceQueueAfterCompletion } from './schedule';
 import type {
   ActiveExerciseState,
   ActiveSet,
@@ -318,7 +319,13 @@ export async function finishActiveWorkout(params: {
     entries,
   };
 
-  const nextTemplateId = getNextTemplateIdInQueue(active.templateId, templates);
+  const nextQueue = advanceQueueAfterCompletion(
+    templates,
+    settings.templateQueue,
+    active.templateId,
+    settings.nextTemplateId,
+  );
+  const nextTemplateId = nextQueue[0] ?? settings.nextTemplateId;
 
   await db.transaction(
     'rw',
@@ -331,6 +338,7 @@ export async function finishActiveWorkout(params: {
       await db.settings.put({
         ...settings,
         nextTemplateId: entries.length > 0 ? nextTemplateId : settings.nextTemplateId,
+        templateQueue: entries.length > 0 ? nextQueue : settings.templateQueue,
         workoutsSinceBackup:
           entries.length > 0
             ? settings.workoutsSinceBackup + 1

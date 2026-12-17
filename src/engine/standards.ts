@@ -87,64 +87,64 @@ export const STRENGTH_TIERS: StrengthTierMeta[] = [
 type TierThresholds = [number, number, number, number];
 
 const EXERCISE_STANDARDS_80KG: Record<string, TierThresholds> = {
-  // TORSO A
-  incline_chest_press: [45, 65, 85, 110],
-  db_incline_press: [18, 26, 36, 46],
-  lat_pulldown_wide: [52, 70, 90, 115],
-  lat_machine: [52, 72, 92, 115],
-  assisted_pullup: [65, 85, 105, 128],
-  cable_lateral_raise: [7, 11, 15, 21],
-  machine_lateral_raise: [20, 30, 42, 56],
-  incline_db_lateral_raise: [7, 11, 16, 22],
-  chest_supported_db_row: [18, 26, 35, 46],
-  chest_supported_machine_row: [45, 65, 85, 110],
-  pec_deck_butterfly: [38, 56, 76, 98],
-  cable_fly_mid: [10, 15, 22, 30],
+  // TORSO A (honest 80-kg commercial-gym population calibration: Day-1 weights start honestly in upper Einsteiger)
+  incline_chest_press: [57, 76, 96, 120],
+  db_incline_press: [22, 31, 40, 50],
+  lat_pulldown_wide: [63, 82, 102, 123],
+  lat_machine: [64, 84, 104, 125],
+  assisted_pullup: [66, 80, 93, 105],
+  cable_lateral_raise: [7, 11, 15.5, 21],
+  machine_lateral_raise: [22, 33, 45, 58],
+  incline_db_lateral_raise: [7, 10.5, 14.5, 19],
+  chest_supported_db_row: [20, 29, 38, 48],
+  chest_supported_machine_row: [55, 74, 94, 116],
+  pec_deck_butterfly: [48, 66, 86, 108],
+  cable_fly_mid: [11, 16.5, 23, 31],
 
   // LIMBS A
-  leg_press_mid: [105, 145, 195, 250],
-  hack_squat: [55, 85, 120, 160],
-  leg_press_calf_raise: [85, 120, 160, 210],
-  standing_calf_raise: [55, 80, 110, 145],
-  db_rdl: [20, 28, 38, 50],
-  glute_hyperextension: [42, 56, 72, 90],
-  seated_leg_curl: [45, 62, 82, 105],
-  lying_leg_curl: [38, 54, 72, 92],
-  leg_extension: [45, 65, 88, 115],
-  goblet_squat: [20, 30, 42, 56],
-  overhead_cable_triceps: [20, 30, 42, 55],
-  incline_skullcrusher: [10, 15, 21, 28],
-  preacher_curl: [26, 36, 48, 62],
-  incline_db_curl: [11, 16, 22, 29],
-  ab_crunch_machine: [32, 48, 66, 86],
-  kneeling_cable_crunch: [32, 48, 66, 86],
+  leg_press_mid: [120, 165, 215, 268],
+  hack_squat: [60, 92, 128, 170],
+  leg_press_calf_raise: [95, 132, 175, 225],
+  standing_calf_raise: [60, 88, 120, 155],
+  db_rdl: [24, 34, 45, 58],
+  glute_hyperextension: [47, 58, 72, 88],
+  seated_leg_curl: [50, 68, 88, 110],
+  lying_leg_curl: [42, 58, 76, 96],
+  leg_extension: [52, 72, 95, 122],
+  goblet_squat: [99, 112, 123, 136],
+  overhead_cable_triceps: [21, 30, 41, 54],
+  incline_skullcrusher: [11, 15.5, 21, 28],
+  preacher_curl: [30, 40, 52, 65],
+  incline_db_curl: [11.5, 16.5, 22.5, 29],
+  ab_crunch_machine: [36, 52, 70, 90],
+  kneeling_cable_crunch: [38, 54, 72, 92],
 
   // TORSO B
-  horizontal_chest_press: [52, 74, 96, 122],
-  flat_db_press: [20, 28, 38, 48],
-  assisted_dips: [65, 85, 105, 128],
-  seated_cable_row_close: [52, 72, 92, 115],
-  one_arm_db_row: [22, 32, 42, 55],
-  shoulder_press_machine: [34, 50, 68, 88],
-  seated_db_shoulder_press: [15, 22, 30, 40],
-  close_grip_pulldown: [54, 72, 92, 115],
-  assisted_chinup: [65, 85, 105, 128],
-  low_to_high_cable_fly: [8, 13, 19, 26],
-  reverse_pec_deck: [26, 38, 52, 68],
-  face_pulls: [22, 32, 44, 58],
+  horizontal_chest_press: [64, 86, 108, 132],
+  flat_db_press: [24, 34, 44, 54],
+  assisted_dips: [68, 82, 95, 106],
+  seated_cable_row_close: [62, 82, 102, 125],
+  one_arm_db_row: [26, 36, 47, 60],
+  shoulder_press_machine: [38, 54, 72, 92],
+  seated_db_shoulder_press: [18, 25, 33, 42],
+  close_grip_pulldown: [65, 85, 106, 128],
+  assisted_chinup: [68, 82, 95, 106],
+  low_to_high_cable_fly: [9, 14, 20, 27],
+  reverse_pec_deck: [30, 42, 56, 72],
+  face_pulls: [18, 26, 35, 45],
 
   // LIMBS B
-  leg_press_high: [105, 145, 195, 250],
-  smith_squat: [55, 80, 110, 145],
-  bulgarian_split_squat: [10, 18, 28, 40],
-  single_leg_press: [52, 72, 98, 128],
-  hip_adduction_machine: [45, 65, 88, 115],
-  cable_triceps_pushdown_rope: [22, 32, 44, 58],
-  cable_triceps_vbar: [28, 40, 54, 70],
-  bayesian_cable_curl: [8, 13, 19, 26],
-  cable_rope_hammer_curl: [22, 32, 44, 58],
-  captain_chair_leg_raise: [34, 44, 56, 70],
-  reverse_crunch: [34, 44, 56, 70],
+  leg_press_high: [120, 165, 215, 268],
+  smith_squat: [68, 96, 130, 170],
+  bulgarian_split_squat: [90, 104, 120, 138],
+  single_leg_press: [58, 80, 106, 134],
+  hip_adduction_machine: [54, 74, 96, 120],
+  cable_triceps_pushdown_rope: [24, 34, 46, 60],
+  cable_triceps_vbar: [30, 42, 56, 72],
+  bayesian_cable_curl: [8.5, 13, 19, 26],
+  cable_rope_hammer_curl: [24, 34, 46, 60],
+  captain_chair_leg_raise: [36, 39.5, 43.5, 48.5],
+  reverse_crunch: [36, 39.5, 43.5, 48.5],
 };
 
 function getThresholdsForExercise(
@@ -274,17 +274,49 @@ export function evaluateStrengthLevel(params: {
 
       const neededReps = Math.ceil(30 * (targetE1Rm / effectiveLoad - 1));
       const repGap = neededReps - safeReps;
-      if (repGap >= 1 && repGap <= 8) {
+      if (repGap >= 1 && repGap <= 10) {
         deltaReps = repGap;
       }
 
-      const sign = exercise.weightUnit === 'assisted' ? '-' : '+';
-      const unitHint = exercise.weightUnit === 'assisted' ? ' kg Hilfe' : ' kg';
-
-      if (deltaReps !== null) {
-        distanceText = `noch ${sign}${formatWeight(deltaWeightKg)}${unitHint} oder +${deltaReps} Wdh. bis ${nextTier.label}`;
+      if (exercise.weightUnit === 'assisted' && weightKg <= 0) {
+        // Already at 0 kg assistance (free bodyweight) — never suggest negative assistance!
+        deltaWeightKg = null;
+        distanceText =
+          deltaReps !== null
+            ? `noch +${deltaReps} freie Wdh. bis ${nextTier.label}`
+            : `freie Wiederholungen ausbauen bis ${nextTier.label}`;
+      } else if (
+        exercise.weightUnit === 'assisted' &&
+        deltaWeightKg !== null &&
+        deltaWeightKg > weightKg
+      ) {
+        // Can reach 0 kg assistance, plus extra free reps if needed
+        const toZero = roundToStep(weightKg, step);
+        deltaWeightKg = toZero > 0 ? toZero : null;
+        distanceText =
+          deltaReps !== null
+            ? `auf 0 kg Hilfe (frei!) oder +${deltaReps} Wdh. bis ${nextTier.label}`
+            : `auf 0 kg Hilfe (freies Körpergewicht) bis ${nextTier.label}`;
+      } else if (
+        exercise.weightUnit === 'bodyweight_plus' &&
+        weightKg === 0 &&
+        (exercise.defaultStartKg ?? 0) === 0
+      ) {
+        // Pure bodyweight core/leg-raise: emphasize rep mastery over clamping dumbbells
+        if (deltaReps !== null) {
+          distanceText = `noch +${deltaReps} saubere Wdh. bis ${nextTier.label}`;
+        } else {
+          distanceText = `noch +${formatWeight(deltaWeightKg)} kg Zusatz oder mehr Wdh. bis ${nextTier.label}`;
+        }
       } else {
-        distanceText = `noch ${sign}${formatWeight(deltaWeightKg)}${unitHint} bis ${nextTier.label}`;
+        const sign = exercise.weightUnit === 'assisted' ? '-' : '+';
+        const unitHint = exercise.weightUnit === 'assisted' ? ' kg Hilfe' : ' kg';
+
+        if (deltaReps !== null) {
+          distanceText = `noch ${sign}${formatWeight(deltaWeightKg)}${unitHint} oder +${deltaReps} Wdh. bis ${nextTier.label}`;
+        } else {
+          distanceText = `noch ${sign}${formatWeight(deltaWeightKg)}${unitHint} bis ${nextTier.label}`;
+        }
       }
     } else {
       distanceText = `Ziel ${nextTier.label}: ${formatWeight(targetE1Rm)} kg e1RM`;
