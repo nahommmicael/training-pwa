@@ -7,6 +7,7 @@ import {
   buildAutoBalancedDayTemplates,
   checkComebackBreak,
   checkMuscleRecoveryGuard,
+  checkTimeRecoveryStatus,
   computeWeeklySchedule,
   reorderQueueForChoice,
   toLocalDateKey,
@@ -298,5 +299,46 @@ describe('smart weekly schedule & recovery engine', () => {
     );
     expect(comeback.isComeback).toBe(true);
     expect(comeback.daysPaused).toBe(11);
+  });
+
+  it('respects real clock time: late evening workout warns gently next morning (<18h) without blocking', () => {
+    const thuLateTs = new Date('2026-12-17T21:15:00').getTime();
+    const thuLateLog: WorkoutLog = {
+      ...makeLog('late1', 'torso_b', '2026-12-17'),
+      startedAt: thuLateTs - 3000000,
+      finishedAt: thuLateTs,
+    };
+
+    // Completed Thursday at 21:15 -> subline proactively mentions tomorrow optimal window (~15:15)
+    const thuAfter = computeWeeklySchedule({
+      now: new Date('2026-12-17T21:20:00'),
+      logs: [thuLateLog],
+      templates: SEED_TEMPLATES,
+      nextTemplateId: 'limbs_b',
+      hasCustomQueue: true,
+      planStartDateKey: '2026-12-17',
+    });
+    expect(thuAfter.todayMode).toBe('completed_today');
+    expect(thuAfter.subline).toContain('15:15 Uhr');
+
+    // Friday morning at 09:00 (only ~11.75h after 21:15!) even for opposite split LIMBS B:
+    const friMorning = checkTimeRecoveryStatus({
+      nowMs: new Date('2026-12-18T09:00:00').getTime(),
+      logs: [thuLateLog],
+      templates: SEED_TEMPLATES,
+      candidateTemplate: SEED_TEMPLATES[3], // limbs_b
+    });
+    expect(friMorning.kind).toBe('too_soon_after_session');
+    expect(friMorning.optimalReadyClock).toBe('15:15');
+    expect(friMorning.headline).toContain('15:15 Uhr');
+
+    // Friday afternoon at 16:00 (>18h later) -> fully ready!
+    const friAfternoon = checkTimeRecoveryStatus({
+      nowMs: new Date('2026-12-18T16:00:00').getTime(),
+      logs: [thuLateLog],
+      templates: SEED_TEMPLATES,
+      candidateTemplate: SEED_TEMPLATES[3], // limbs_b
+    });
+    expect(friAfternoon.kind).toBe('ready');
   });
 });

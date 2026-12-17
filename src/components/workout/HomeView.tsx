@@ -5,6 +5,7 @@ import {
   Check,
   CheckCircle2,
   ChevronDown,
+  Clock,
   Download,
   Flame,
   Moon,
@@ -12,7 +13,6 @@ import {
   RotateCcw,
   Scale,
   Share,
-  ShieldAlert,
   SlidersHorizontal,
   Sparkles,
   Target,
@@ -28,7 +28,7 @@ import {
   applyDominoShiftInWeek,
   buildAutoBalancedDayTemplates,
   checkComebackBreak,
-  checkMuscleRecoveryGuard,
+  checkTimeRecoveryStatus,
   computeWeeklySchedule,
   formatGermanFullDate,
   reorderQueueForChoice,
@@ -143,14 +143,15 @@ export const HomeView: React.FC<HomeViewProps> = ({
   const streakStats = useMemo(() => calculateWeeklyStreak(logs), [logs]);
   const weekCount = streakStats.currentWeekCount;
 
-  const recoveryGuard = useMemo(() => {
-    if (!activeTemplate) return { shouldSuggestSwap: false };
-    return checkMuscleRecoveryGuard({
+  const timeRecovery = useMemo(() => {
+    if (!activeTemplate) return { kind: 'ready' as const };
+    return checkTimeRecoveryStatus({
+      nowMs: now.getTime(),
       logs,
       templates: sortedTemplates,
       candidateTemplate: activeTemplate,
     });
-  }, [activeTemplate, logs, sortedTemplates]);
+  }, [activeTemplate, logs, now, sortedTemplates]);
 
   const comebackInfo = useMemo(() => checkComebackBreak(logs), [logs]);
   const isComebackActive =
@@ -635,19 +636,19 @@ export const HomeView: React.FC<HomeViewProps> = ({
         </button>
       )}
 
-      {/* 42-Hour Muscle Recovery Guard */}
+      {/* Same-Muscle < 42h Swap Suggestion (calm Apple surface) */}
       {!isRestOrDoneMode &&
-        recoveryGuard.shouldSuggestSwap &&
-        recoveryGuard.suggestedTemplate && (
-          <div className="apple-surface rounded-[22px] p-3.5 flex items-center justify-between gap-3 bg-accent-amber/[0.08]">
+        timeRecovery.kind === 'same_muscle_soon' &&
+        timeRecovery.suggestedTemplate && (
+          <div className="apple-surface rounded-[22px] p-3.5 flex items-center justify-between gap-3">
             <div className="flex items-start gap-2.5 min-w-0">
-              <ShieldAlert className="h-4 w-4 text-accent-amber shrink-0 mt-0.5" />
+              <Clock className="h-4 w-4 text-accent-amber shrink-0 mt-0.5" />
               <div className="min-w-0">
                 <p className="text-[13px] font-semibold text-white">
-                  Erholungs-Hinweis
+                  {timeRecovery.headline}
                 </p>
-                <p className="text-[12px] text-ink-secondary leading-snug">
-                  {recoveryGuard.reason}
+                <p className="text-[12px] text-ink-secondary leading-snug mt-0.5">
+                  {timeRecovery.detail}
                 </p>
               </div>
             </div>
@@ -655,11 +656,11 @@ export const HomeView: React.FC<HomeViewProps> = ({
               type="button"
               onClick={() =>
                 void handleSelectTemplateForToday(
-                  recoveryGuard.suggestedTemplate!.id,
+                  timeRecovery.suggestedTemplate!.id,
                   false,
                 )
               }
-              className="shrink-0 rounded-full bg-accent-amber px-3 py-1.5 text-[12px] font-semibold text-black active:scale-95"
+              className="shrink-0 rounded-full bg-white/[0.1] px-3 py-1.5 text-[12px] font-semibold text-white active:bg-white/[0.16]"
             >
               Tauschen
             </button>
@@ -897,6 +898,21 @@ export const HomeView: React.FC<HomeViewProps> = ({
               </button>
             )}
 
+            {/* Time-Aware Systemic Recovery Note (< 18h since last session, non-blocking) */}
+            {timeRecovery.kind === 'too_soon_after_session' && (
+              <div className="rounded-2xl bg-black/40 px-3.5 py-2.5 flex items-start gap-2.5">
+                <Clock className="h-4 w-4 text-accent-amber shrink-0 mt-0.5" />
+                <div className="min-w-0">
+                  <p className="text-[13px] font-medium text-white">
+                    {timeRecovery.headline}
+                  </p>
+                  <p className="text-[11px] text-ink-secondary leading-snug mt-0.5">
+                    {timeRecovery.detail}
+                  </p>
+                </div>
+              </div>
+            )}
+
             {/* High-Contrast Apple White Pill Start CTA */}
             <button
               type="button"
@@ -1009,17 +1025,16 @@ export const HomeView: React.FC<HomeViewProps> = ({
         </div>
       </ModalSheet>
 
-      {/* Unified Apple "Diese Woche planen" Sheet (iPhone-Alarm Day Toggles + Per-Day Workout Selector + Auto-Balance) */}
+      {/* Minimal Native-Apple "Woche planen" Sheet */}
       <ModalSheet
         open={weekPlannerOpen}
         onClose={() => setWeekPlannerOpen(false)}
-        title="Diese Woche planen"
-        subtitle="Tippe Tage an oder aus – die App balanciert Ober- & Unterkörper automatisch aus."
+        title="Woche planen"
       >
-        <div className="space-y-4 pb-2">
-          {/* 7-Day iPhone-Alarm style toggles */}
-          <div className="space-y-2">
-            <div className="grid grid-cols-7 gap-1.5">
+        <div className="space-y-5 pb-1">
+          {/* 7 Circular Apple Clock-Style Day Toggles */}
+          <div className="space-y-3">
+            <div className="grid grid-cols-7 gap-1">
               {schedule.days.map((day) => {
                 const isCompleted = day.status === 'completed';
                 const isActive =
@@ -1032,181 +1047,177 @@ export const HomeView: React.FC<HomeViewProps> = ({
                     type="button"
                     disabled={disabled}
                     onClick={() => void handleToggleDayInWeek(day.dateKey)}
-                    className={`flex flex-col items-center justify-center rounded-2xl py-2.5 transition-all ${
-                      isCompleted
-                        ? 'bg-accent-green/20 text-accent-green'
-                        : isActive
-                          ? 'bg-white text-black shadow-sm active:scale-95'
-                          : disabled
-                            ? 'bg-white/[0.03] text-ink-tertiary opacity-45'
-                            : 'bg-white/[0.07] text-ink-secondary active:bg-white/[0.14]'
-                    }`}
+                    className="flex flex-col items-center gap-1.5 py-0.5 active:scale-95 transition-transform disabled:active:scale-100"
                   >
-                    <span className="text-[12px] font-semibold">
+                    <span
+                      className={`text-[11px] font-medium ${
+                        day.isToday
+                          ? 'text-white'
+                          : disabled
+                            ? 'text-ink-tertiary/60'
+                            : 'text-ink-secondary'
+                      }`}
+                    >
                       {day.shortLabel}
                     </span>
-                    <span className="mt-0.5 text-[10px] font-medium tabular-nums opacity-75">
-                      {isCompleted ? '✓' : day.dayOfMonth}
+                    <span
+                      className={`flex h-9 w-9 items-center justify-center rounded-full text-[13px] font-semibold tabular-nums transition-colors ${
+                        isCompleted
+                          ? 'bg-accent-green/20 text-accent-green'
+                          : isActive
+                            ? 'bg-white text-black'
+                            : disabled
+                              ? 'text-ink-tertiary/45'
+                              : 'bg-white/[0.07] text-white/75'
+                      }`}
+                    >
+                      {isCompleted ? (
+                        <Check className="h-4 w-4" strokeWidth={2.5} />
+                      ) : (
+                        day.dayOfMonth
+                      )}
                     </span>
                   </button>
                 );
               })}
             </div>
 
-            {/* Live Smart Balance Indicator */}
-            <div
-              className={`rounded-2xl px-3.5 py-2.5 flex items-center justify-between gap-2 ${
-                schedule.balance.isBalanced
-                  ? 'bg-accent-green/10'
-                  : 'bg-accent-amber/12'
-              }`}
-            >
-              <div className="min-w-0">
-                <p
-                  className={`text-[12px] font-semibold ${
-                    schedule.balance.isBalanced
-                      ? 'text-accent-green'
-                      : 'text-accent-amber'
-                  }`}
-                >
-                  {schedule.balance.label}
+            {/* Quiet Typographic Balance Line (only surfaces action if unbalanced) */}
+            {schedule.balance.isBalanced ? (
+              <p className="text-center text-[12px] text-ink-secondary tabular-nums">
+                {schedule.balance.totalSessions === 0
+                  ? 'Keine Einheiten geplant · Tage oben antippen'
+                  : `${schedule.balance.totalSessions} ${
+                      schedule.balance.totalSessions === 1
+                        ? 'Einheit'
+                        : 'Einheiten'
+                    } · ${schedule.balance.torsoCount}× Oberkörper, ${
+                      schedule.balance.limbsCount
+                    }× Unterkörper`}
+              </p>
+            ) : (
+              <div className="flex items-center justify-between gap-3 rounded-2xl bg-black/40 px-3.5 py-2.5">
+                <p className="text-[12px] text-accent-amber leading-snug">
+                  {schedule.balance.hasBackToBackSameCategory
+                    ? 'Gleiche Muskelgruppe an 2 Tagen in Folge'
+                    : `${schedule.balance.torsoCount}× Oberkörper vs. ${schedule.balance.limbsCount}× Unterkörper`}
                 </p>
-                <p className="text-[11px] text-ink-secondary leading-snug mt-0.5">
-                  {schedule.balance.hint}
-                </p>
+                {currentOpenDateKeys.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => void handleAutoBalanceWeek()}
+                    className="shrink-0 text-[12px] font-semibold text-white active:opacity-70"
+                  >
+                    Ausbalancieren
+                  </button>
+                )}
               </div>
-              {!schedule.balance.isBalanced && currentOpenDateKeys.length > 0 && (
+            )}
+          </div>
+
+          {/* Clean Apple Inset-Grouped Day List with Segmented Controls */}
+          {schedule.days.some(
+            (d) =>
+              d.status === 'completed' ||
+              d.status === 'due_today' ||
+              d.status === 'planned',
+          ) && (
+            <div className="rounded-[20px] bg-[#1C1C1F] divide-y divide-white/[0.06]">
+              {schedule.days
+                .filter(
+                  (d) =>
+                    d.status === 'completed' ||
+                    d.status === 'due_today' ||
+                    d.status === 'planned',
+                )
+                .map((day) => {
+                  const isCompleted = day.status === 'completed';
+
+                  return (
+                    <div
+                      key={day.dateKey}
+                      className="px-3.5 py-3 flex items-center justify-between gap-2"
+                    >
+                      <div className="min-w-0">
+                        <p className="text-[14px] font-medium text-white truncate">
+                          {day.longLabel}
+                          {day.isToday && (
+                            <span className="text-[12px] font-normal text-ink-secondary">
+                              {' '}
+                              · Heute
+                            </span>
+                          )}
+                        </p>
+                      </div>
+
+                      {isCompleted ? (
+                        <span className="text-[12px] font-medium text-accent-green shrink-0">
+                          {day.templateCode ?? 'Erledigt'} ✓
+                        </span>
+                      ) : (
+                        <div className="flex items-center rounded-full bg-black/50 p-0.5 shrink-0">
+                          {sortedTemplates.map((opt) => {
+                            const codeShort = opt.code
+                              .replace('TORSO ', 'T')
+                              .replace('LIMBS ', 'L');
+                            const isChosen = day.templateId === opt.id;
+                            return (
+                              <button
+                                key={opt.id}
+                                type="button"
+                                onClick={() =>
+                                  void handleSetDayTemplateInWeek(
+                                    day.dateKey,
+                                    opt.id,
+                                  )
+                                }
+                                className={`h-7 min-w-[34px] px-2 rounded-full text-[11px] font-semibold tabular-nums transition-colors ${
+                                  isChosen
+                                    ? 'bg-[#323236] text-white shadow-sm'
+                                    : 'text-ink-secondary active:text-white'
+                                }`}
+                              >
+                                {codeShort}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+            </div>
+          )}
+
+          {/* Subtle Apple Sheet Footer Actions */}
+          {(currentOpenDateKeys.includes(todayKey) ||
+            schedule.hasCustomWeekOverride) && (
+            <div className="flex items-center justify-between px-1 pt-0.5">
+              {currentOpenDateKeys.includes(todayKey) ? (
                 <button
                   type="button"
-                  onClick={() => void handleAutoBalanceWeek()}
-                  className="shrink-0 rounded-full bg-accent-amber px-3 py-1.5 text-[11px] font-semibold text-black active:scale-95"
+                  onClick={() => void handleDominoShiftToday()}
+                  className="inline-flex items-center gap-1.5 text-[13px] font-medium text-accent-blue active:opacity-70"
                 >
-                  Ausbalancieren
+                  <CalendarClock className="h-3.5 w-3.5" />
+                  Heute auf morgen schieben
+                </button>
+              ) : (
+                <span />
+              )}
+
+              {schedule.hasCustomWeekOverride && (
+                <button
+                  type="button"
+                  onClick={() => void handleResetWeekToDefault()}
+                  className="inline-flex items-center gap-1 text-[13px] font-medium text-ink-secondary active:text-white"
+                >
+                  <RotateCcw className="h-3.5 w-3.5" />
+                  Zurücksetzen
                 </button>
               )}
             </div>
-          </div>
-
-          {/* Per-day workout assignment list */}
-          <div className="space-y-2">
-            <p className="text-[12px] font-semibold text-ink-secondary">
-              Einheiten je Tag anpassen
-            </p>
-            {schedule.days.filter(
-              (d) =>
-                d.status === 'completed' ||
-                d.status === 'due_today' ||
-                d.status === 'planned',
-            ).length === 0 ? (
-              <div className="rounded-2xl bg-white/[0.05] px-4 py-4 text-center text-[13px] text-ink-secondary">
-                Tippe oben einen oder mehrere Tage an, um Einheiten einzuplanen.
-              </div>
-            ) : (
-              <div className="rounded-2xl bg-white/[0.05] divide-y divide-white/[0.06]">
-                {schedule.days
-                  .filter(
-                    (d) =>
-                      d.status === 'completed' ||
-                      d.status === 'due_today' ||
-                      d.status === 'planned',
-                  )
-                  .map((day) => {
-                    const isCompleted = day.status === 'completed';
-                    const tpl = day.templateId
-                      ? sortedTemplates.find((t) => t.id === day.templateId)
-                      : undefined;
-
-                    return (
-                      <div
-                        key={day.dateKey}
-                        className="px-3.5 py-3 flex items-center justify-between gap-2"
-                      >
-                        <div className="min-w-0">
-                          <div className="flex items-center gap-1.5">
-                            <span className="text-[14px] font-semibold text-white">
-                              {day.longLabel}
-                            </span>
-                            {day.isToday && (
-                              <span className="rounded-full bg-accent-blue/20 px-1.5 py-0.5 text-[10px] font-semibold text-accent-blue">
-                                Heute
-                              </span>
-                            )}
-                          </div>
-                          <p className="text-[11px] text-ink-secondary truncate">
-                            {isCompleted
-                              ? `${day.templateCode ?? 'Erledigt'} · abgeschlossen`
-                              : tpl?.title ?? ''}
-                          </p>
-                        </div>
-
-                        {isCompleted ? (
-                          <span className="inline-flex items-center gap-1 rounded-full bg-accent-green/15 px-2.5 py-1 text-[11px] font-semibold text-accent-green shrink-0">
-                            <Check className="h-3 w-3" strokeWidth={2.5} />
-                            Fertig
-                          </span>
-                        ) : (
-                          <div className="flex items-center gap-1 shrink-0">
-                            {sortedTemplates.map((opt) => {
-                              const codeShort = opt.code
-                                .replace('TORSO ', 'T')
-                                .replace('LIMBS ', 'L');
-                              const isChosen = day.templateId === opt.id;
-                              return (
-                                <button
-                                  key={opt.id}
-                                  type="button"
-                                  onClick={() =>
-                                    void handleSetDayTemplateInWeek(
-                                      day.dateKey,
-                                      opt.id,
-                                    )
-                                  }
-                                  className={`h-8 min-w-[34px] px-2 rounded-xl text-[11px] font-semibold tabular-nums transition-colors ${
-                                    isChosen
-                                      ? 'bg-accent-blue text-white'
-                                      : 'bg-white/[0.07] text-ink-secondary active:bg-white/[0.15]'
-                                  }`}
-                                >
-                                  {codeShort}
-                                </button>
-                              );
-                            })}
-                          </div>
-                        )}
-                      </div>
-                    );
-                  })}
-              </div>
-            )}
-          </div>
-
-          {/* Quick Helpers: Domino Shift Today & Reset Week */}
-          <div className="flex items-center gap-2 pt-1">
-            {currentOpenDateKeys.includes(todayKey) && (
-              <button
-                type="button"
-                onClick={() => void handleDominoShiftToday()}
-                className="flex-1 h-11 rounded-full bg-white/[0.08] px-3 text-[13px] font-medium text-white flex items-center justify-center gap-1.5 active:bg-white/[0.14]"
-              >
-                <CalendarClock className="h-3.5 w-3.5 text-ink-secondary" />
-                Heute → Morgen
-              </button>
-            )}
-            {schedule.hasCustomWeekOverride && (
-              <button
-                type="button"
-                onClick={() => void handleResetWeekToDefault()}
-                className="flex-1 h-11 rounded-full bg-white/[0.06] px-3 text-[13px] font-medium text-ink-secondary flex items-center justify-center gap-1.5 active:bg-white/[0.12]"
-              >
-                <RotateCcw className="h-3.5 w-3.5" />
-                Standard
-              </button>
-            )}
-          </div>
-
-          <p className="text-center text-[11px] text-ink-tertiary">
-            Gilt nur für diese Woche · Ab Montag startet automatisch dein Standard-Rhythmus.
-          </p>
+          )}
         </div>
       </ModalSheet>
 

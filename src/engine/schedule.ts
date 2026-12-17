@@ -105,6 +105,19 @@ export function formatGermanFullDate(date: Date): string {
   });
 }
 
+export function formatLocalClock(ts: number): string {
+  const d = new Date(ts);
+  const hh = String(d.getHours()).padStart(2, '0');
+  const mm = String(d.getMinutes()).padStart(2, '0');
+  return `${hh}:${mm}`;
+}
+
+export function formatRoundedReadyClock(ts: number): string {
+  const stepMs = 15 * 60 * 1000;
+  const rounded = Math.ceil(ts / stepMs) * stepMs;
+  return formatLocalClock(rounded);
+}
+
 export function getSplitCategory(templateId: string): 'torso' | 'limbs' {
   return templateId.startsWith('limbs') ? 'limbs' : 'torso';
 }
@@ -707,10 +720,29 @@ export function computeWeeklySchedule(params: {
   if (completedToday) {
     todayMode = 'completed_today';
     headline = 'Heute erledigt';
+    const latestTodayLog = logsByDate
+      .get(todayKey)
+      ?.slice()
+      .sort((a, b) => b.finishedAt - a.finishedAt)[0];
+    const finishedHour = latestTodayLog
+      ? new Date(latestTodayLog.finishedAt).getHours()
+      : 12;
+    const readyTomorrowClock =
+      latestTodayLog &&
+      nextFutureDay &&
+      nextFutureDay.dayIndex === todayIdx + 1 &&
+      finishedHour >= 18
+        ? formatRoundedReadyClock(latestTodayLog.finishedAt + 18 * 60 * 60 * 1000)
+        : null;
+
     if (remainingThisWeek === 0) {
       subline = `Wochensoll ${completedThisWeek}/${Math.max(1, weekTarget)} geschafft – nächste Woche geht’s am Montag mit ${
         templatesById.get(effectiveQueueIds[0])?.code ?? 'dem nächsten Tag'
       } weiter.`;
+    } else if (nextFutureDay && readyTomorrowClock) {
+      subline = `Stark durchgezogen – morgen ab ca. ${readyTomorrowClock} Uhr steht ${
+        nextFutureDay.templateCode ?? ''
+      } an.`;
     } else if (nextFutureDay) {
       subline = `Stark durchgezogen – am ${nextFutureDay.longLabel} steht ${
         nextFutureDay.templateCode ?? ''
@@ -808,6 +840,101 @@ export function computeWeeklySchedule(params: {
   };
 }
 
+export interface TimeRecoveryAdvice {
+  kind: 'ready' | 'same_muscle_soon' | 'too_soon_after_session';
+  hoursSinceLast?: number;
+  lastFinishedClock?: string;
+  lastFinishedDayLabel?: string;
+  optimalReadyClock?: string;
+  headline?: string;
+  detail?: string;
+  suggestedTemplate?: WorkoutTemplate;
+}
+
+/**
+ * Evaluates real clock-time recovery since the last completed workout:
+ * - Same split category < 42h -> suggests swapping to opposite split (non-blocking)
+ * - Any workout < 18h (e.g. trained late evening at 21:00, opening next morning at 09:00)
+ *   -> gently indicates optimal time window (finishedAt + 18h) without blocking!
+ */
+export function checkTimeRecoveryStatus(params: {
+  nowMs?: number;
+  logs: WorkoutLog[];
+  templates: WorkoutTemplate[];
+  candidateTemplate: WorkoutTemplate;
+}): TimeRecoveryAdvice {
+  const { nowMs = Date.now(), logs, templates, candidateTemplate } = params;
+  if (logs.length === 0) return { kind: 'ready' };
+
+  const latest = [...logs].sort((a, b) => b.finishedAt - a.finishedAt)[0];
+  const hoursSinceLast = (nowMs - latest.finishedAt) / (1000 * 60 * 60);
+
+  if (hoursSinceLast < 2) {
+    return { kind: 'ready' };
+  }
+
+  const nowDate = new Date(nowMs);
+  const lastDate = new Date(latest.finishedAt);
+  const todayKey = toLocalDateKey(nowDate);
+  const yesterday = new Date(nowDate);
+  yesterday.setDate(nowDate.getDate() - 1);
+  const yesterdayKey = toLocalDateKey(yesterday);
+  const lastKey = toLocalDateKey(lastDate);
+
+  const lastFinishedClock = formatLocalClock(latest.finishedAt);
+  const lastFinishedDayLabel =
+    lastKey === todayKey
+      ? 'heute'
+      : lastKey === yesterdayKey
+        ? 'gestern'
+        : lastDate.toLocaleDateString('de-DE', { weekday: 'long' });
+  const roundedHours = Math.max(1, Math.round(hoursSinceLast));
+
+  const lastCat = getSplitCategory(latest.templateId);
+  const candCat = getSplitCategory(candidateTemplate.id);
+
+  // 1. Same muscle group < 42h
+  if (hoursSinceLast < 42 && lastCat === candCat) {
+    const oppositeCat = candCat === 'torso' ? 'limbs' : 'torso';
+    const sorted = [...templates].sort((a, b) => a.order - b.order);
+    const suggestedTemplate = sorted.find(
+      (t) => getSplitCategory(t.id) === oppositeCat,
+    );
+    const area = candCat === 'torso' ? 'Oberkörper' : 'Unterkörper';
+    return {
+      kind: 'same_muscle_soon',
+      hoursSinceLast: roundedHours,
+      lastFinishedClock,
+      lastFinishedDayLabel,
+      headline: `${area} noch in Erholung`,
+      detail: `Letztes ${area}-Training war ${lastFinishedDayLabel} um ${lastFinishedClock} Uhr (vor ${roundedHours} Std.).${
+        suggestedTemplate
+          ? ` ${suggestedTemplate.code} wäre heute frischer.`
+          : ''
+      }`,
+      suggestedTemplate,
+    };
+  }
+
+  // 2. Systemic / CNS recovery < 18h (e.g. evening workout -> early next morning)
+  if (hoursSinceLast < 18) {
+    const optimalReadyClock = formatRoundedReadyClock(
+      latest.finishedAt + 18 * 60 * 60 * 1000,
+    );
+    return {
+      kind: 'too_soon_after_session',
+      hoursSinceLast: roundedHours,
+      lastFinishedClock,
+      lastFinishedDayLabel,
+      optimalReadyClock,
+      headline: `Optimal erholt ab ca. ${optimalReadyClock} Uhr`,
+      detail: `Letztes Training war ${lastFinishedDayLabel} um ${lastFinishedClock} Uhr (vor ${roundedHours} Std.) – du kannst aber trotzdem jetzt starten.`,
+    };
+  }
+
+  return { kind: 'ready' };
+}
+
 export function checkMuscleRecoveryGuard(params: {
   nowMs?: number;
   logs: WorkoutLog[];
@@ -819,37 +946,16 @@ export function checkMuscleRecoveryGuard(params: {
   suggestedTemplate?: WorkoutTemplate;
   reason?: string;
 } {
-  const { nowMs = Date.now(), logs, templates, candidateTemplate } = params;
-  if (logs.length === 0) return { shouldSuggestSwap: false };
-
-  const latest = [...logs].sort((a, b) => b.finishedAt - a.finishedAt)[0];
-  const hoursSinceLast = (nowMs - latest.finishedAt) / (1000 * 60 * 60);
-
-  if (hoursSinceLast < 6 || hoursSinceLast >= 42) {
-    return { shouldSuggestSwap: false };
+  const status = checkTimeRecoveryStatus(params);
+  if (status.kind === 'same_muscle_soon' && status.suggestedTemplate) {
+    return {
+      shouldSuggestSwap: true,
+      hoursSinceLast: status.hoursSinceLast,
+      suggestedTemplate: status.suggestedTemplate,
+      reason: status.detail,
+    };
   }
-
-  const lastCat = getSplitCategory(latest.templateId);
-  const candCat = getSplitCategory(candidateTemplate.id);
-  if (lastCat !== candCat) {
-    return { shouldSuggestSwap: false };
-  }
-
-  const oppositeCat = candCat === 'torso' ? 'limbs' : 'torso';
-  const sorted = [...templates].sort((a, b) => a.order - b.order);
-  const suggestedTemplate = sorted.find(
-    (t) => getSplitCategory(t.id) === oppositeCat,
-  );
-  if (!suggestedTemplate) return { shouldSuggestSwap: false };
-
-  const roundedHours = Math.max(1, Math.round(hoursSinceLast));
-  const area = candCat === 'torso' ? 'Oberkörper' : 'Unterkörper';
-  return {
-    shouldSuggestSwap: true,
-    hoursSinceLast: roundedHours,
-    suggestedTemplate,
-    reason: `Dein letztes ${area}-Training ist erst ${roundedHours} Std. her. ${suggestedTemplate.code} lässt den ${area} voll erholen.`,
-  };
+  return { shouldSuggestSwap: false };
 }
 
 export function checkComebackBreak(
