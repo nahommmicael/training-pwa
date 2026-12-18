@@ -428,52 +428,73 @@ const OpticalGlassCard: React.FC<{
     </>
   );
 
-  // iPhone / iOS Safari Path (plain pre-refracted image inside rounded clip-path -> zero SVG bleed!)
+  // iPhone / iOS Safari Path:
+  // Note: iOS WebKit ignores `clip-path` on `position: fixed` descendants!
+  // Using `overflow: hidden` + `position: absolute` synced synchronously in `scroll`
+  // guarantees 100% hard-clipped rounded borders with zero bleed outside the card!
+  const cardRef = useRef<HTMLDivElement | null>(null);
+  const innerImgWrapRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!isWebKitFallback) return;
+
+    const syncOffset = () => {
+      const card = cardRef.current;
+      const wrap = innerImgWrapRef.current;
+      if (!card || !wrap) return;
+      const rect = card.getBoundingClientRect();
+      wrap.style.width = `${window.innerWidth}px`;
+      wrap.style.height = `${window.innerHeight}px`;
+      wrap.style.transform = `translate3d(${-rect.left}px, ${-rect.top}px, 0)`;
+    };
+
+    syncOffset();
+    window.addEventListener('scroll', syncOffset, { passive: true });
+    window.addEventListener('touchmove', syncOffset, { passive: true });
+    window.addEventListener('resize', syncOffset);
+    return () => {
+      window.removeEventListener('scroll', syncOffset);
+      window.removeEventListener('touchmove', syncOffset);
+      window.removeEventListener('resize', syncOffset);
+    };
+  }, [isWebKitFallback, webkitRefractedUrl]);
+
   if (isWebKitFallback) {
-    const clipVal = `inset(0 round ${radiusPx}px)`;
     return (
       <div
-        className="relative shadow-[0_20px_48px_rgba(0,0,0,0.62)]"
-        style={{ borderRadius: `${radiusPx}px` }}
+        ref={cardRef}
+        className={`relative overflow-hidden border border-white/[0.08] shadow-[0_20px_48px_rgba(0,0,0,0.62)] ${className}`}
+        style={{
+          borderRadius: `${radiusPx}px`,
+          isolation: 'isolate',
+          // Classic WebKit GPU layer mask fix so `translate3d` children strictly respect `border-radius`
+          WebkitMaskImage: '-webkit-radial-gradient(white, black)',
+        }}
       >
+        {webkitRefractedUrl && (
+          <div
+            ref={innerImgWrapRef}
+            aria-hidden="true"
+            className="pointer-events-none absolute top-0 left-0 z-0 bg-[#040406] will-change-transform"
+          >
+            <img
+              src={webkitRefractedUrl}
+              alt=""
+              className="h-full w-full object-cover select-none"
+              style={{ opacity: bgMarbleOpacity / 100 }}
+            />
+          </div>
+        )}
+
         <div
-          className={`relative z-0 ${className}`}
-          style={{
-            borderRadius: `${radiusPx}px`,
-            WebkitClipPath: clipVal,
-            clipPath: clipVal,
-          }}
-        >
-          {webkitRefractedUrl && (
-            <div
-              aria-hidden="true"
-              className="pointer-events-none fixed inset-0 z-0 bg-[#040406]"
-            >
-              <img
-                src={webkitRefractedUrl}
-                alt=""
-                className="h-full w-full object-cover select-none"
-                style={{ opacity: bgMarbleOpacity / 100 }}
-              />
-            </div>
-          )}
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-0 z-[1]"
+          style={{ backgroundColor: `rgba(8, 8, 11, ${dimAlpha})` }}
+        />
 
-          <div
-            aria-hidden="true"
-            className="pointer-events-none absolute inset-0 z-[1]"
-            style={{ backgroundColor: `rgba(8, 8, 11, ${dimAlpha})` }}
-          />
+        {flutedOverlays}
 
-          {flutedOverlays}
-
-          <div
-            aria-hidden="true"
-            className="pointer-events-none absolute inset-0 z-[3] border border-white/[0.08]"
-            style={{ borderRadius: `${radiusPx}px` }}
-          />
-
-          <div className="relative z-10">{children}</div>
-        </div>
+        <div className="relative z-10">{children}</div>
       </div>
     );
   }
