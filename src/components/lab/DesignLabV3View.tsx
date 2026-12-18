@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   ArrowLeft,
   Check,
@@ -37,221 +37,248 @@ interface DesignLabV3ViewProps {
 }
 
 type LabTab = 'training' | 'progress' | 'plan';
+type GlassStyleId = 'fluted' | 'liquid' | 'antique' | 'etched';
+
+const GLASS_PRESETS: Array<{
+  id: GlassStyleId;
+  label: string;
+  desc: string;
+  defaultBlur: number;
+  defaultDim: number;
+  defaultRefraction: number;
+}> = [
+  {
+    id: 'fluted',
+    label: 'Riffelglas',
+    desc: 'Vertikale Architektur-Glaszylinder mit gerichteter Lichtbrechung (wie V3)',
+    defaultBlur: 2,
+    defaultDim: 58,
+    defaultRefraction: 26,
+  },
+  {
+    id: 'liquid',
+    label: 'Liquid Lens',
+    desc: 'Weiche, dicke Kristallglas-Wölbung – biegt die Marmorader beim Scrollen flüssig',
+    defaultBlur: 3,
+    defaultDim: 56,
+    defaultRefraction: 34,
+  },
+  {
+    id: 'antique',
+    label: 'Antikglas',
+    desc: 'Organisch gegossenes Wellenglas mit lebendiger Verzerrung beim Scrollen',
+    defaultBlur: 2,
+    defaultDim: 60,
+    defaultRefraction: 28,
+  },
+  {
+    id: 'etched',
+    label: 'Matt-Kristall',
+    desc: 'Fein geätztes Satin-Rauchglas (wie mattiertes Apple Pro-Glas auf der Rückseite)',
+    defaultBlur: 8,
+    defaultDim: 64,
+    defaultRefraction: 12,
+  },
+];
+
+function hash2d(x: number, y: number): number {
+  const n = Math.sin(x * 127.1 + y * 311.7) * 43758.5453123;
+  return n - Math.floor(n);
+}
+
+function valueNoise(x: number, y: number): number {
+  const xi = Math.floor(x);
+  const yi = Math.floor(y);
+  const xf = x - xi;
+  const yf = y - yi;
+  const u = xf * xf * (3 - 2 * xf);
+  const v = yf * yf * (3 - 2 * yf);
+  const a = hash2d(xi, yi);
+  const b = hash2d(xi + 1, yi);
+  const c = hash2d(xi, yi + 1);
+  const d = hash2d(xi + 1, yi + 1);
+  return (a * (1 - u) + b * u) * (1 - v) + (c * (1 - u) + d * u) * v;
+}
+
+function fbm(x: number, y: number, octaves = 5): number {
+  let val = 0;
+  let amp = 0.5;
+  let freq = 1;
+  for (let i = 0; i < octaves; i++) {
+    val += amp * valueNoise(x * freq, y * freq);
+    freq *= 2.04;
+    amp *= 0.5;
+  }
+  return val;
+}
 
 /**
- * Shared Fixed SVG Marble Artwork (0 crisscross lines!):
- * One bold, natural diagonal mineral master vein sweeping from bottom-left to top-right
- * in cool platinum/silver-grey with a subtle champagne-sand shimmer segment,
- * plus ultra-faint parallel geological wisps.
+ * Generates an Apple-grade, authentic metamorphic dark marble stone texture (Inigo Quilez
+ * double domain-warped geological strata):
+ * - Soft, deep charcoal/obsidian stone clouds (not flat void + electric lightning bolt!)
+ * - Natural asymmetric mineral seams in muted platinum-smoke & subtle warm champagne-quartz
+ *   that organically taper into the stone without overloading the screen.
  */
-const MarbleStoneArtwork: React.FC<{ intensity: number }> = ({ intensity }) => (
-  <svg
-    viewBox="0 0 430 932"
-    preserveAspectRatio="xMidYMid slice"
-    className="h-full w-full select-none pointer-events-none"
-    style={{ opacity: intensity }}
-  >
-    <defs>
-      {/* Subtle organic mineral roughness for the master vein */}
-      <filter id="lab-mineral-edge" x="-10%" y="-10%" width="120%" height="120%">
-        <feTurbulence
-          type="fractalNoise"
-          baseFrequency="0.018 0.024"
-          numOctaves="4"
-          seed="11"
-          result="noise"
-        />
-        <feDisplacementMap
-          in="SourceGraphic"
-          in2="noise"
-          scale="26"
-          xChannelSelector="R"
-          yChannelSelector="G"
-        />
-      </filter>
+function generateCrispMarbleUrl(vw: number, vh: number): string {
+  const dpr = Math.min(2, window.devicePixelRatio || 2);
+  const w = Math.max(380, Math.round(Math.min(vw, 600) * dpr));
+  const h = Math.max(680, Math.round(vh * dpr));
 
-      {/* Platinum -> subtle Champagne -> Platinum gradient along the main vein */}
-      <linearGradient id="lab-vein-main" x1="8%" y1="88%" x2="94%" y2="12%">
-        <stop offset="0%" stopColor="#8E939E" stopOpacity="0.18" />
-        <stop offset="26%" stopColor="#D6DAE2" stopOpacity="0.62" />
-        <stop offset="48%" stopColor="#D8C39E" stopOpacity="0.52" />
-        <stop offset="72%" stopColor="#CFD4DC" stopOpacity="0.58" />
-        <stop offset="100%" stopColor="#7C828D" stopOpacity="0.15" />
-      </linearGradient>
+  const canvas = document.createElement('canvas');
+  canvas.width = w;
+  canvas.height = h;
+  const ctx = canvas.getContext('2d')!;
+  const img = ctx.createImageData(w, h);
+  const data = img.data;
 
-      {/* Soft ambient mineral halo around the main vein */}
-      <linearGradient id="lab-vein-halo" x1="5%" y1="90%" x2="95%" y2="10%">
-        <stop offset="0%" stopColor="#6E737D" stopOpacity="0.05" />
-        <stop offset="45%" stopColor="#C7B28E" stopOpacity="0.16" />
-        <stop offset="75%" stopColor="#9DA3AE" stopOpacity="0.14" />
-        <stop offset="100%" stopColor="#5C6069" stopOpacity="0.04" />
-      </linearGradient>
-    </defs>
+  const aspect = h / w;
 
-    {/* Deep obsidian stone base */}
-    <rect width="430" height="932" fill="#040406" />
+  for (let py = 0; py < h; py++) {
+    const ny = (py / h) * aspect;
+    const vNorm = py / h;
+    for (let px = 0; px < w; px++) {
+      const nx = px / w;
 
-    {/* Very soft cool top-right ambient studio wash (no blobs, no glare) */}
-    <radialGradient id="lab-ambient-top" cx="78%" cy="10%" r="65%">
-      <stop offset="0%" stopColor="#1A1D24" stopOpacity="0.55" />
-      <stop offset="100%" stopColor="#040406" stopOpacity="0" />
-    </radialGradient>
-    <rect width="430" height="932" fill="url(#lab-ambient-top)" />
+      // Rotated gentle geological flow coordinates (flowing softly bottom-left -> top-right)
+      const u = nx * 1.45 + ny * 0.75;
+      const v = -nx * 0.65 + ny * 1.25;
 
-    <g filter="url(#lab-mineral-edge)">
-      {/* Broad soft mineral halo behind the main diagonal vein */}
-      <path
-        d="M -35 760 C 65 655, 130 560, 218 452 C 295 358, 360 250, 465 135"
-        fill="none"
-        stroke="url(#lab-vein-halo)"
-        strokeWidth="44"
-        strokeLinecap="round"
-        style={{ filter: 'blur(10px)' }}
-      />
+      // Pass 1 & Pass 2 Domain Warping -> authentic folded metamorphic stone clouds
+      const qx = fbm(u * 1.35 + 0.4, v * 1.35 + 0.9, 4);
+      const qy = fbm(u * 1.35 + 5.2, v * 1.35 + 1.3, 4);
 
-      {/* Secondary soft quartz bed right along the master vein */}
-      <path
-        d="M -30 756 C 72 650, 135 556, 222 448 C 300 352, 362 246, 462 132"
-        fill="none"
-        stroke="url(#lab-vein-main)"
-        strokeWidth="13"
-        strokeLinecap="round"
-        opacity="0.42"
-        style={{ filter: 'blur(2.5px)' }}
-      />
+      const rx = fbm(u * 1.5 + 2.4 * qx + 1.7, v * 1.5 + 2.4 * qy + 9.2, 5);
+      const ry = fbm(u * 1.5 + 2.4 * qx + 8.3, v * 1.5 + 2.4 * qy + 2.8, 5);
 
-      {/* Crisp primary diagonal platinum/champagne mineral core */}
-      <path
-        d="M -28 754 C 74 648, 136 553, 224 446 C 302 350, 364 244, 460 130"
-        fill="none"
-        stroke="url(#lab-vein-main)"
-        strokeWidth="3.6"
-        strokeLinecap="round"
-      />
+      const strata = fbm(u * 1.4 + 2.1 * rx, v * 1.4 + 2.1 * ry, 5);
+      const microStone = fbm(nx * 18, ny * 18, 3);
 
-      {/* Fine parallel branching mineral filament (flows WITH the main vein, never crosses!) */}
-      <path
-        d="M 110 582 C 165 528, 210 482, 276 410 C 325 356, 372 285, 442 198"
-        fill="none"
-        stroke="#DCDEE4"
-        strokeOpacity="0.34"
-        strokeWidth="1.4"
-        strokeLinecap="round"
-      />
-      <path
-        d="M -18 712 C 48 640, 102 586, 168 502"
-        fill="none"
-        stroke="#D7C39F"
-        strokeOpacity="0.28"
-        strokeWidth="1.2"
-        strokeLinecap="round"
-      />
+      // 1. Rich, serene dark polished stone base (#050507 .. #15161B cloudy depth)
+      const cloudShade = Math.pow(Math.max(0, strata), 1.45);
+      let r = 5 + cloudShade * 18 + microStone * 2.2;
+      let g = 5 + cloudShade * 18.5 + microStone * 2.2;
+      let b = 7 + cloudShade * 21 + microStone * 2.6;
 
-      {/* Ultra-subtle distant parallel wisp near top-left (barely visible depth) */}
-      <path
-        d="M -20 310 C 60 238, 128 175, 225 78"
-        fill="none"
-        stroke="#9EA4B0"
-        strokeOpacity="0.13"
-        strokeWidth="2.2"
-        strokeLinecap="round"
-        style={{ filter: 'blur(1.2px)' }}
-      />
+      // Regional calm mask: keeps center restful and lets natural stone seams emerge gently
+      const regionMask =
+        0.35 +
+        0.65 *
+          Math.max(
+            0,
+            Math.min(1, Math.sin(nx * 2.6 + vNorm * 2.1) * 0.5 + 0.55),
+          );
 
-      {/* Ultra-subtle distant parallel wisp near bottom-right */}
-      <path
-        d="M 190 890 C 275 802, 345 726, 455 612"
-        fill="none"
-        stroke="#C9B592"
-        strokeOpacity="0.12"
-        strokeWidth="2"
-        strokeLinecap="round"
-        style={{ filter: 'blur(1.5px)' }}
-      />
-    </g>
-  </svg>
-);
+      // 2. Soft smoky quartz strata shelf (asymmetric geological fold, NOT a glowing lightning line!)
+      const foldField = strata * 0.68 + rx * 0.32;
+      const d1 = foldField - 0.545;
+      // Asymmetric falloff: crisp mineral edge on one side, soft cloudy bleed on the other
+      const asymmetricShelf =
+        d1 > 0
+          ? Math.exp(-d1 * 28) * Math.min(1, d1 * 190)
+          : Math.exp(d1 * 75) * 0.5;
+
+      // Second calm delicate mineral seam in a neighboring stratum
+      const d2 = rx * 0.6 + qy * 0.4 - 0.585;
+      const fineSeam =
+        Math.exp(-Math.abs(d2) * 95) *
+        Math.max(0, Math.min(1, (strata - 0.38) * 3.2)) *
+        0.52;
+
+      // Internal natural stone breaks so seams taper and breathe organically
+      const seamBreak = Math.pow(
+        Math.max(0, fbm(u * 6.5 + 3.1, v * 6.5 + 7.4, 4)),
+        1.15,
+      );
+
+      const veinStrength =
+        Math.min(1, (asymmetricShelf * 0.85 + fineSeam) * (0.35 + 0.95 * seamBreak)) *
+        regionMask;
+
+      // Muted architectural palette: cool platinum-slate with subtle warm champagne-travertine pockets
+      const warmHint = Math.max(
+        0,
+        Math.min(1, (qy - 0.47) * 3.2),
+      );
+      const vr = 128 + warmHint * 36; // 128..164 (restrained luxury stone, never blinding 255!)
+      const vg = 131 + warmHint * 20; // 131..151
+      const vb = 139 - warmHint * 18; // 139..121
+
+      r = r * (1 - veinStrength * 0.72) + vr * veinStrength * 0.72;
+      g = g * (1 - veinStrength * 0.72) + vg * veinStrength * 0.72;
+      b = b * (1 - veinStrength * 0.72) + vb * veinStrength * 0.72;
+
+      // Subtle Apple studio top-to-bottom vignette for calm depth
+      const vignette = 1 - Math.pow(Math.hypot(nx - 0.5, vNorm - 0.42) * 0.78, 2) * 0.28;
+      const idx = (py * w + px) * 4;
+      data[idx] = Math.min(255, Math.max(0, r * vignette));
+      data[idx + 1] = Math.min(255, Math.max(0, g * vignette));
+      data[idx + 2] = Math.min(255, Math.max(0, b * vignette));
+      data[idx + 3] = 255;
+    }
+  }
+  ctx.putImageData(img, 0, 0);
+  return canvas.toDataURL('image/jpeg', 0.94);
+}
 
 /**
- * Optical Fluted Glass Card (100% iOS 16 Pro Safari/WebKit compatible):
- * Renders a viewport-aligned refracted layer inside each card that passes the stationary
- * diagonal marble vein through a real vertical fluted-rib refraction + dark smoked glass tint.
- * ZERO shiny top glare!
+ * Real-time GPU-composited Glass Card:
+ * Uses native `backdrop-filter: url(#lab-active-glass)` (0ms scroll lag, live refraction of the fixed
+ * marble background!) + controllable dark dimming layer + crisp cylindrical rib ridges for Riffelglas.
  */
-const FlutedGlassCard: React.FC<{
+const OpticalGlassCard: React.FC<{
   children: React.ReactNode;
   className?: string;
-  refractionPx: number;
-  marbleOpacity: number;
-}> = ({ children, className = '', refractionPx, marbleOpacity }) => {
-  const cardRef = useRef<HTMLDivElement | null>(null);
-  const innerBgRef = useRef<HTMLDivElement | null>(null);
-
-  useEffect(() => {
-    let rafId = 0;
-
-    const syncViewportOffset = () => {
-      const card = cardRef.current;
-      const bg = innerBgRef.current;
-      if (!card || !bg) return;
-      const rect = card.getBoundingClientRect();
-      bg.style.width = `${window.innerWidth}px`;
-      bg.style.height = `${window.innerHeight}px`;
-      bg.style.transform = `translate3d(${-rect.left}px, ${-rect.top}px, 0)`;
-    };
-
-    const onScrollOrResize = () => {
-      cancelAnimationFrame(rafId);
-      rafId = requestAnimationFrame(syncViewportOffset);
-    };
-
-    syncViewportOffset();
-    window.addEventListener('scroll', onScrollOrResize, { passive: true });
-    window.addEventListener('resize', onScrollOrResize);
-    return () => {
-      cancelAnimationFrame(rafId);
-      window.removeEventListener('scroll', onScrollOrResize);
-      window.removeEventListener('resize', onScrollOrResize);
-    };
-  }, []);
+  glassStyle: GlassStyleId;
+  blurPx: number;
+  dimPct: number;
+  ribWidthPx: number;
+}> = ({ children, className = '', glassStyle, blurPx, dimPct, ribWidthPx }) => {
+  const dimAlpha = Math.max(0.1, Math.min(0.92, dimPct / 100));
 
   return (
     <div
-      ref={cardRef}
-      className={`relative overflow-hidden border border-white/[0.06] bg-[#0B0B0E]/75 shadow-[0_18px_42px_rgba(0,0,0,0.55)] ${className}`}
+      className={`relative overflow-hidden border border-white/[0.08] shadow-[0_20px_48px_rgba(0,0,0,0.62)] ${className}`}
+      style={{
+        backgroundColor: `rgba(8, 8, 11, ${dimAlpha})`,
+        // Safari fallback first, then live SVG optical refraction + blur pipeline for Chromium/Webview
+        WebkitBackdropFilter: `blur(${blurPx}px) saturate(130%)`,
+        backdropFilter: `url(#lab-active-glass) saturate(130%)`,
+      }}
     >
-      {/* True Optical Fluted Refraction of the Stationary Background Marble */}
-      <div
-        aria-hidden="true"
-        className="pointer-events-none absolute inset-0 overflow-hidden"
-      >
+      {/* Physical 3D cylindrical glass grooves for Riffelglas (no top glare!) */}
+      {glassStyle === 'fluted' && (
         <div
-          ref={innerBgRef}
-          className="absolute top-0 left-0 will-change-transform"
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-0"
           style={{
-            filter:
-              refractionPx > 0
-                ? 'url(#lab-fluted-refraction) blur(2.2px)'
-                : 'blur(3px)',
-          }}
-        >
-          <MarbleStoneArtwork intensity={Math.min(1, marbleOpacity * 1.18)} />
-        </div>
-
-        {/* Smoked dark glass tint for 10/10 Apple typography legibility */}
-        <div className="absolute inset-0 bg-[#0A0A0D]/68" />
-
-        {/* Subtle vertical architectural fluted glass micro-grooves (no top glare!) */}
-        <div
-          className="absolute inset-0 opacity-[0.22]"
-          style={{
-            backgroundImage:
-              'repeating-linear-gradient(90deg, rgba(255,255,255,0.09) 0px, rgba(255,255,255,0.02) 3px, rgba(0,0,0,0.28) 7px, rgba(255,255,255,0.05) 11px)',
+            backgroundImage: `repeating-linear-gradient(90deg,
+              rgba(255,255,255,0.09) 0px,
+              rgba(255,255,255,0.03) ${Math.max(1, Math.round(ribWidthPx * 0.25))}px,
+              rgba(0,0,0,0.04) ${Math.max(2, Math.round(ribWidthPx * 0.65))}px,
+              rgba(0,0,0,0.42) ${Math.max(3, ribWidthPx - 1)}px,
+              rgba(255,255,255,0.07) ${ribWidthPx}px
+            )`,
+            mixBlendMode: 'overlay',
           }}
         />
-      </div>
+      )}
 
-      {/* Crisp Foreground Content */}
+      {/* Subtle crisp dark seam lines for Riffelglas so the vertical ribs stay razor-sharp even at high blur */}
+      {glassStyle === 'fluted' && (
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-0 opacity-75"
+          style={{
+            backgroundImage: `repeating-linear-gradient(90deg,
+              rgba(255,255,255,0.045) 0px,
+              rgba(255,255,255,0) 1px,
+              rgba(0,0,0,0) ${Math.max(2, ribWidthPx - 1)}px,
+              rgba(0,0,0,0.36) ${ribWidthPx}px
+            )`,
+          }}
+        />
+      )}
+
       <div className="relative z-10">{children}</div>
     </div>
   );
@@ -271,13 +298,33 @@ export const DesignLabV3View: React.FC<DesignLabV3ViewProps> = ({
   );
 
   const [labTab, setLabTab] = useState<LabTab>('training');
-  const [motionDirection, setMotionDirection] = useState<'right' | 'left'>('right');
-  const [motionKey, setMotionKey] = useState(0);
+  const [animClass, setAnimClass] = useState<string>('');
   const [sessionMode, setSessionMode] = useState<SessionMode>('normal');
-  const [controlsOpen, setControlsOpen] = useState(false);
-  const [refractionScale, setRefractionScale] = useState<number>(16);
-  const [marbleOpacity, setMarbleOpacity] = useState<number>(0.58);
+  const [controlsOpen, setControlsOpen] = useState(true);
+
+  const [glassStyle, setGlassStyle] = useState<GlassStyleId>('fluted');
+  const [blurPx, setBlurPx] = useState<number>(2);
+  const [dimPct, setDimPct] = useState<number>(58);
+  const [refractionScale, setRefractionScale] = useState<number>(26);
+  const [ribWidthPx, setRibWidthPx] = useState<number>(9);
+  const [bgMarbleOpacity, setBgMarbleOpacity] = useState<number>(85);
+
   const [previewTemplateIdx, setPreviewTemplateIdx] = useState<number | null>(null);
+  const [marbleUrl, setMarbleUrl] = useState<string>('');
+
+  useEffect(() => {
+    setMarbleUrl(generateCrispMarbleUrl(window.innerWidth, window.innerHeight));
+  }, []);
+
+  const selectGlassPreset = (id: GlassStyleId) => {
+    const preset = GLASS_PRESETS.find((p) => p.id === id);
+    setGlassStyle(id);
+    if (preset) {
+      setBlurPx(preset.defaultBlur);
+      setDimPct(preset.defaultDim);
+      setRefractionScale(preset.defaultRefraction);
+    }
+  };
 
   const now = useMemo(() => new Date(), []);
   const todayFullDate = useMemo(() => formatGermanFullDate(now), [now]);
@@ -323,30 +370,16 @@ export const DesignLabV3View: React.FC<DesignLabV3ViewProps> = ({
     [bodyMetrics],
   );
 
-  // Build horizontal periodic vertical-rib displacement map data URI for true fluted refraction
-  const flutedMapDataUri = useMemo(() => {
-    // 12px vertical rib cycle: smooth optical cylinder normal map in Red channel
-    const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="12" height="12" viewBox="0 0 12 12">
-      <defs>
-        <linearGradient id="rib" x1="0" y1="0" x2="1" y2="0">
-          <stop offset="0%" stop-color="rgb(28,128,128)"/>
-          <stop offset="50%" stop-color="rgb(228,128,128)"/>
-          <stop offset="100%" stop-color="rgb(28,128,128)"/>
-        </linearGradient>
-      </defs>
-      <rect width="12" height="12" fill="url(#rib)"/>
-    </svg>`;
-    return `data:image/svg+xml;utf8,${encodeURIComponent(svg)}`;
-  }, []);
+  const triggerKineticTransition = (dir: 'right' | 'left') => {
+    setAnimClass(dir === 'right' ? 'lab-kinetic-right' : 'lab-kinetic-left');
+  };
 
   const switchLabTab = (next: LabTab) => {
     if (next === labTab) return;
     const order: LabTab[] = ['training', 'progress', 'plan'];
-    setMotionDirection(
-      order.indexOf(next) > order.indexOf(labTab) ? 'right' : 'left',
-    );
+    const dir = order.indexOf(next) > order.indexOf(labTab) ? 'right' : 'left';
     setLabTab(next);
-    setMotionKey((k) => k + 1);
+    triggerKineticTransition(dir);
     window.scrollTo({ top: 0, behavior: 'auto' });
   };
 
@@ -354,12 +387,10 @@ export const DesignLabV3View: React.FC<DesignLabV3ViewProps> = ({
     if (sortedTemplates.length === 0) return;
     const curIdx = sortedTemplates.findIndex((t) => t.id === activeTemplate?.id);
     const nextIdx = (curIdx + 1) % sortedTemplates.length;
-    setMotionDirection('right');
     setPreviewTemplateIdx(nextIdx);
-    setMotionKey((k) => k + 1);
+    triggerKineticTransition('right');
   };
 
-  // Realistic 8-12 min/exercise estimation preview (excluding Reverse Butterfly!)
   const filteredSlots = useMemo(
     () =>
       (activeTemplate?.slots ?? []).filter(
@@ -386,99 +417,176 @@ export const DesignLabV3View: React.FC<DesignLabV3ViewProps> = ({
     return Math.round(mins / 5) * 5;
   }, [filteredSlots, sessionMode]);
 
+  // Compute live SVG filter parameters per chosen glass mode
+  const fluteFreqX = (1 / Math.max(4, ribWidthPx * 1.45)).toFixed(4);
+  const currentPreset = GLASS_PRESETS.find((p) => p.id === glassStyle)!;
+
   return (
-    <div className="relative min-h-dvh text-white overflow-x-hidden">
-      {/* Hidden SVG Filter Definition for True Vertical Fluted Glass Refraction */}
+    <div className="relative min-h-dvh bg-[#040406] text-white overflow-x-hidden">
+      {/* Native GPU-Composited SVG Backdrop Refraction Filter (0ms scroll lag!) */}
       <svg
         aria-hidden="true"
-        className="pointer-events-none fixed h-0 w-0 opacity-0"
+        width="0"
+        height="0"
+        className="pointer-events-none fixed opacity-0"
       >
         <defs>
           <filter
-            id="lab-fluted-refraction"
-            x="-5%"
-            y="-5%"
-            width="110%"
-            height="110%"
+            id="lab-active-glass"
+            x="-12%"
+            y="-12%"
+            width="124%"
+            height="124%"
             colorInterpolationFilters="sRGB"
           >
-            <feImage
-              href={flutedMapDataUri}
-              x="0"
-              y="0"
-              width="12"
-              height="12"
-              result="ribTile"
-            />
-            <feTile in="ribTile" result="ribPattern" />
-            <feDisplacementMap
-              in="SourceGraphic"
-              in2="ribPattern"
-              scale={refractionScale}
-              xChannelSelector="R"
-              yChannelSelector="G"
-            />
+            {glassStyle === 'fluted' && (
+              <>
+                {/* Straight vertical cylindrical columns (high X freq, near-zero Y freq) */}
+                <feTurbulence
+                  type="fractalNoise"
+                  baseFrequency={`${fluteFreqX} 0.00004`}
+                  numOctaves={1}
+                  seed={4}
+                  result="ribs"
+                />
+                <feDisplacementMap
+                  in="SourceGraphic"
+                  in2="ribs"
+                  scale={refractionScale}
+                  xChannelSelector="R"
+                  yChannelSelector="G"
+                  result="refracted"
+                />
+                {/* Anisotropic vertical caustic stretch (sharp horizontal X, vertical needle streak Y + user blur!) */}
+                <feGaussianBlur
+                  in="refracted"
+                  stdDeviation={`${(blurPx * 0.45).toFixed(2)} ${(
+                    blurPx +
+                    refractionScale * 0.62
+                  ).toFixed(2)}`}
+                />
+              </>
+            )}
+
+            {glassStyle === 'liquid' && (
+              <>
+                {/* Smooth wide curved crystal lens */}
+                <feTurbulence
+                  type="fractalNoise"
+                  baseFrequency="0.0045 0.0065"
+                  numOctaves={1}
+                  seed={9}
+                  result="wave"
+                />
+                <feGaussianBlur in="wave" stdDeviation="6" result="smoothWave" />
+                <feDisplacementMap
+                  in="SourceGraphic"
+                  in2="smoothWave"
+                  scale={refractionScale * 1.5}
+                  xChannelSelector="R"
+                  yChannelSelector="G"
+                  result="refracted"
+                />
+                <feGaussianBlur in="refracted" stdDeviation={blurPx} />
+              </>
+            )}
+
+            {glassStyle === 'antique' && (
+              <>
+                {/* Handmade wavy architectural cast glass */}
+                <feTurbulence
+                  type="fractalNoise"
+                  baseFrequency="0.014 0.019"
+                  numOctaves={2}
+                  seed={12}
+                  result="cast"
+                />
+                <feGaussianBlur in="cast" stdDeviation="3.2" result="smoothCast" />
+                <feDisplacementMap
+                  in="SourceGraphic"
+                  in2="smoothCast"
+                  scale={refractionScale * 1.25}
+                  xChannelSelector="R"
+                  yChannelSelector="G"
+                  result="refracted"
+                />
+                <feGaussianBlur in="refracted" stdDeviation={blurPx} />
+              </>
+            )}
+
+            {glassStyle === 'etched' && (
+              <>
+                {/* Fine frosted micro-crystal matte glass */}
+                <feTurbulence
+                  type="fractalNoise"
+                  baseFrequency="0.45 0.45"
+                  numOctaves={2}
+                  seed={3}
+                  result="grain"
+                />
+                <feDisplacementMap
+                  in="SourceGraphic"
+                  in2="grain"
+                  scale={refractionScale * 0.5}
+                  xChannelSelector="R"
+                  yChannelSelector="G"
+                  result="refracted"
+                />
+                <feGaussianBlur in="refracted" stdDeviation={blurPx} />
+              </>
+            )}
           </filter>
         </defs>
       </svg>
 
-      {/* Kinetic Directional Stretch + Motion-Smear Keyframes (isolated to Lab) */}
+      {/* IMPORTANT: Animation clears after finishing (no `both` fill-mode) so no `transform` ever breaks backdrop-filter! */}
       <style>{`
         @keyframes labKineticInRight {
           0% {
-            opacity: 0;
-            transform: translate3d(26px, 0, 0) scaleX(1.045) scaleY(0.988) skewX(-1.4deg);
-            filter: blur(5px);
-          }
-          55% {
-            opacity: 1;
-            transform: translate3d(-2px, 0, 0) scaleX(0.996) scaleY(1.002) skewX(0.2deg);
-            filter: blur(0px);
+            opacity: 0.25;
+            transform: translate3d(22px, 0, 0) scaleX(1.035) skewX(-1deg);
           }
           100% {
             opacity: 1;
-            transform: translate3d(0, 0, 0) scaleX(1) scaleY(1) skewX(0deg);
-            filter: blur(0px);
+            transform: none;
           }
         }
         @keyframes labKineticInLeft {
           0% {
-            opacity: 0;
-            transform: translate3d(-26px, 0, 0) scaleX(1.045) scaleY(0.988) skewX(1.4deg);
-            filter: blur(5px);
-          }
-          55% {
-            opacity: 1;
-            transform: translate3d(2px, 0, 0) scaleX(0.996) scaleY(1.002) skewX(-0.2deg);
-            filter: blur(0px);
+            opacity: 0.25;
+            transform: translate3d(-22px, 0, 0) scaleX(1.035) skewX(1deg);
           }
           100% {
             opacity: 1;
-            transform: translate3d(0, 0, 0) scaleX(1) scaleY(1) skewX(0deg);
-            filter: blur(0px);
+            transform: none;
           }
         }
         .lab-kinetic-right {
-          animation: labKineticInRight 340ms cubic-bezier(0.22, 1, 0.36, 1) both;
-          transform-origin: left center;
+          animation: labKineticInRight 260ms cubic-bezier(0.22, 1, 0.36, 1);
         }
         .lab-kinetic-left {
-          animation: labKineticInLeft 340ms cubic-bezier(0.22, 1, 0.36, 1) both;
-          transform-origin: right center;
+          animation: labKineticInLeft 260ms cubic-bezier(0.22, 1, 0.36, 1);
         }
       `}</style>
 
-      {/* Fixed Stationary Background Marble (never scrolls, so fluted glass refracts it live while scrolling!) */}
+      {/* Stationary Fixed Background Marble Layer (completely independent of scrolling!) */}
       <div
         aria-hidden="true"
-        className="fixed inset-0 z-0 pointer-events-none"
+        className="pointer-events-none fixed inset-0 z-0 flex items-center justify-center"
       >
-        <MarbleStoneArtwork intensity={marbleOpacity} />
+        {marbleUrl && (
+          <img
+            src={marbleUrl}
+            alt=""
+            className="h-full w-full object-cover select-none"
+            style={{ opacity: bgMarbleOpacity / 100 }}
+          />
+        )}
       </div>
 
-      {/* Discreet Lab Control Pill Bar at Top */}
+      {/* Top Lab Bar + Full Live Glass & Fine-Tuning Panel */}
       <div className="relative z-20 mx-auto max-w-md px-4 pt-safe">
-        <div className="mt-1 flex items-center justify-between gap-2 rounded-full border border-white/[0.08] bg-black/65 backdrop-blur-md px-2.5 py-1.5">
+        <div className="mt-1 flex items-center justify-between gap-2 rounded-full border border-white/[0.08] bg-black/75 backdrop-blur-md px-2.5 py-1.5">
           <button
             type="button"
             onClick={onExitLab}
@@ -489,7 +597,7 @@ export const DesignLabV3View: React.FC<DesignLabV3ViewProps> = ({
           </button>
 
           <span className="text-[11px] font-semibold tracking-wide text-ink-secondary">
-            V3 DESIGN-TEST
+            GLAS-LABOR
           </span>
 
           <button
@@ -506,60 +614,136 @@ export const DesignLabV3View: React.FC<DesignLabV3ViewProps> = ({
           </button>
         </div>
 
-        {/* Live Optical Tuning Drawer for testing on iPhone */}
         {controlsOpen && (
-          <div className="mt-2 rounded-2xl border border-white/[0.08] bg-[#111115]/90 backdrop-blur-xl p-3.5 space-y-3">
-            <div className="flex items-center justify-between gap-3">
-              <span className="text-[12px] text-ink-secondary">
-                Riffelglas-Brechung
-              </span>
-              <input
-                type="range"
-                min={0}
-                max={34}
-                step={2}
-                value={refractionScale}
-                onChange={(e) => setRefractionScale(Number(e.target.value))}
-                className="w-36 accent-white"
-              />
-              <span className="w-8 text-right text-[11px] font-semibold tabular-nums">
-                {refractionScale}px
-              </span>
+          <div className="mt-2 rounded-2xl border border-white/[0.09] bg-[#101014]/92 backdrop-blur-xl p-3.5 space-y-3">
+            {/* 4 Glass Material Switcher Pills */}
+            <div className="space-y-1.5">
+              <div className="grid grid-cols-4 gap-1 rounded-full bg-black/60 p-1">
+                {GLASS_PRESETS.map((p) => (
+                  <button
+                    key={p.id}
+                    type="button"
+                    onClick={() => selectGlassPreset(p.id)}
+                    className={`h-7 rounded-full text-[11px] font-semibold transition-colors ${
+                      glassStyle === p.id
+                        ? 'bg-white text-black'
+                        : 'text-ink-secondary active:text-white'
+                    }`}
+                  >
+                    {p.label}
+                  </button>
+                ))}
+              </div>
+              <p className="text-[11px] text-ink-secondary px-1">
+                {currentPreset.desc}
+              </p>
             </div>
-            <div className="flex items-center justify-between gap-3">
-              <span className="text-[12px] text-ink-secondary">
-                Marmor-Intensität
-              </span>
-              <input
-                type="range"
-                min={25}
-                max={100}
-                step={5}
-                value={Math.round(marbleOpacity * 100)}
-                onChange={(e) => setMarbleOpacity(Number(e.target.value) / 100)}
-                className="w-36 accent-white"
-              />
-              <span className="w-8 text-right text-[11px] font-semibold tabular-nums">
-                {Math.round(marbleOpacity * 100)}%
-              </span>
+
+            {/* Sliders: Blur, Card Dimming, Refraction, Rib Width / Marble Brightness */}
+            <div className="space-y-2 pt-1 border-t border-white/[0.07]">
+              <div className="flex items-center justify-between gap-2.5">
+                <span className="w-28 text-[12px] text-ink-secondary">
+                  Glas-Blur
+                </span>
+                <input
+                  type="range"
+                  min={0}
+                  max={22}
+                  step={0.5}
+                  value={blurPx}
+                  onChange={(e) => setBlurPx(Number(e.target.value))}
+                  className="flex-1 accent-white"
+                />
+                <span className="w-10 text-right text-[11px] font-semibold tabular-nums">
+                  {blurPx}px
+                </span>
+              </div>
+
+              <div className="flex items-center justify-between gap-2.5">
+                <span className="w-28 text-[12px] text-ink-secondary">
+                  Karten-Dimmung
+                </span>
+                <input
+                  type="range"
+                  min={15}
+                  max={90}
+                  step={3}
+                  value={dimPct}
+                  onChange={(e) => setDimPct(Number(e.target.value))}
+                  className="flex-1 accent-white"
+                />
+                <span className="w-10 text-right text-[11px] font-semibold tabular-nums">
+                  {dimPct}%
+                </span>
+              </div>
+
+              <div className="flex items-center justify-between gap-2.5">
+                <span className="w-28 text-[12px] text-ink-secondary">
+                  Verzerrung
+                </span>
+                <input
+                  type="range"
+                  min={0}
+                  max={55}
+                  step={2}
+                  value={refractionScale}
+                  onChange={(e) => setRefractionScale(Number(e.target.value))}
+                  className="flex-1 accent-white"
+                />
+                <span className="w-10 text-right text-[11px] font-semibold tabular-nums">
+                  {refractionScale}
+                </span>
+              </div>
+
+              {glassStyle === 'fluted' && (
+                <div className="flex items-center justify-between gap-2.5">
+                  <span className="w-28 text-[12px] text-ink-secondary">
+                    Rillen-Breite
+                  </span>
+                  <input
+                    type="range"
+                    min={5}
+                    max={18}
+                    step={1}
+                    value={ribWidthPx}
+                    onChange={(e) => setRibWidthPx(Number(e.target.value))}
+                    className="flex-1 accent-white"
+                  />
+                  <span className="w-10 text-right text-[11px] font-semibold tabular-nums">
+                    {ribWidthPx}px
+                  </span>
+                </div>
+              )}
+
+              <div className="flex items-center justify-between gap-2.5">
+                <span className="w-28 text-[12px] text-ink-secondary">
+                  Marmor-Helligkeit
+                </span>
+                <input
+                  type="range"
+                  min={25}
+                  max={100}
+                  step={5}
+                  value={bgMarbleOpacity}
+                  onChange={(e) => setBgMarbleOpacity(Number(e.target.value))}
+                  className="flex-1 accent-white"
+                />
+                <span className="w-10 text-right text-[11px] font-semibold tabular-nums">
+                  {bgMarbleOpacity}%
+                </span>
+              </div>
             </div>
-            <p className="text-[11px] text-ink-tertiary">
-              Scrolle hoch & runter, um die Lichtbrechung der Marmorader im Riffelglas live zu testen, oder tippe unten auf die Tabs für den Kinetic-Stretch-Übergang.
-            </p>
           </div>
         )}
       </div>
 
-      {/* Main Content with Kinetic Directional Stretch Transition */}
+      {/* Main Content (clears animClass onAnimationEnd so no transform persists!) */}
       <main
-        key={motionKey}
-        className={`relative z-10 mx-auto max-w-md px-4 pt-3 pb-32 space-y-4 ${
-          motionDirection === 'right' ? 'lab-kinetic-right' : 'lab-kinetic-left'
-        }`}
+        onAnimationEnd={() => setAnimClass('')}
+        className={`relative z-10 mx-auto max-w-md px-4 pt-3 pb-36 space-y-4 ${animClass}`}
       >
         {labTab === 'training' && (
           <>
-            {/* Exact Simple Apple Header (keeping our clean original ActivityRing!) */}
             <header className="pt-1 flex items-center justify-between gap-3">
               <div className="min-w-0">
                 <p className="text-[13px] font-medium text-ink-secondary capitalize">
@@ -584,11 +768,12 @@ export const DesignLabV3View: React.FC<DesignLabV3ViewProps> = ({
               />
             </header>
 
-            {/* Card 1: 7-Day Strip on Optical Fluted Glass (no top glare!) */}
-            <FlutedGlassCard
+            <OpticalGlassCard
               className="rounded-[24px] p-4 space-y-3.5"
-              refractionPx={refractionScale}
-              marbleOpacity={marbleOpacity}
+              glassStyle={glassStyle}
+              blurPx={blurPx}
+              dimPct={dimPct}
+              ribWidthPx={ribWidthPx}
             >
               <div className="grid grid-cols-7 gap-1">
                 {schedule.days.map((day) => {
@@ -637,7 +822,7 @@ export const DesignLabV3View: React.FC<DesignLabV3ViewProps> = ({
                 })}
               </div>
 
-              <div className="border-t border-white/[0.07] pt-3 flex items-start justify-between gap-3">
+              <div className="border-t border-white/[0.08] pt-3 flex items-start justify-between gap-3">
                 <div className="min-w-0">
                   <p className="text-[15px] font-semibold text-white">
                     {schedule.headline}
@@ -647,19 +832,20 @@ export const DesignLabV3View: React.FC<DesignLabV3ViewProps> = ({
                   </p>
                 </div>
 
-                <span className="shrink-0 inline-flex items-center gap-1.5 rounded-full bg-white/[0.08] px-3 py-1.5 text-[12px] font-medium text-white">
+                <span className="shrink-0 inline-flex items-center gap-1.5 rounded-full bg-black/45 border border-white/[0.08] px-3 py-1.5 text-[12px] font-medium text-white">
                   <SlidersHorizontal className="h-3.5 w-3.5 text-ink-secondary" />
                   Woche planen
                 </span>
               </div>
-            </FlutedGlassCard>
+            </OpticalGlassCard>
 
-            {/* Card 2: Hero Workout Card on Optical Fluted Glass */}
             {activeTemplate && (
-              <FlutedGlassCard
+              <OpticalGlassCard
                 className="rounded-[28px] p-4 space-y-4"
-                refractionPx={refractionScale}
-                marbleOpacity={marbleOpacity}
+                glassStyle={glassStyle}
+                blurPx={blurPx}
+                dimPct={dimPct}
+                ribWidthPx={ribWidthPx}
               >
                 <div className="flex items-start justify-between gap-2">
                   <div>
@@ -681,14 +867,14 @@ export const DesignLabV3View: React.FC<DesignLabV3ViewProps> = ({
                   <button
                     type="button"
                     onClick={cycleTemplateWithMotion}
-                    className="flex items-center gap-1 rounded-full bg-white/[0.08] px-3 py-1.5 text-[12px] font-medium text-white active:bg-white/[0.15]"
+                    className="flex items-center gap-1 rounded-full bg-black/45 border border-white/[0.08] px-3 py-1.5 text-[12px] font-medium text-white active:bg-white/[0.15]"
                   >
                     Wechseln
                     <ChevronDown className="h-3.5 w-3.5 text-ink-secondary" />
                   </button>
                 </div>
 
-                <div className="divide-y divide-white/[0.07]">
+                <div className="divide-y divide-white/[0.08]">
                   {filteredSlots.map((slot, idx) => {
                     const ex = exercisesMap.get(slot.primaryExerciseId);
                     const setsCount =
@@ -721,8 +907,7 @@ export const DesignLabV3View: React.FC<DesignLabV3ViewProps> = ({
                   })}
                 </div>
 
-                {/* Segmented Mode Control */}
-                <div className="grid grid-cols-3 rounded-full bg-black/50 p-1">
+                <div className="grid grid-cols-3 rounded-full bg-black/60 p-1">
                   <button
                     type="button"
                     onClick={() => setSessionMode('normal')}
@@ -760,7 +945,6 @@ export const DesignLabV3View: React.FC<DesignLabV3ViewProps> = ({
                   </button>
                 </div>
 
-                {/* Clean Apple White CTA */}
                 <button
                   type="button"
                   onClick={cycleTemplateWithMotion}
@@ -769,14 +953,15 @@ export const DesignLabV3View: React.FC<DesignLabV3ViewProps> = ({
                   <Play className="h-4 w-4 fill-current" />
                   Training starten
                 </button>
-              </FlutedGlassCard>
+              </OpticalGlassCard>
             )}
 
-            {/* Card 3: Körper-Check-In (extra scroll height so you can feel the marble refraction gliding behind the glass!) */}
-            <FlutedGlassCard
+            <OpticalGlassCard
               className="rounded-[24px] p-4 space-y-2.5"
-              refractionPx={refractionScale}
-              marbleOpacity={marbleOpacity}
+              glassStyle={glassStyle}
+              blurPx={blurPx}
+              dimPct={dimPct}
+              ribWidthPx={ribWidthPx}
             >
               <div className="flex items-center justify-between">
                 <div className="flex items-center gap-2">
@@ -786,12 +971,11 @@ export const DesignLabV3View: React.FC<DesignLabV3ViewProps> = ({
                   </h3>
                 </div>
                 <span className="text-[12px] text-ink-secondary tabular-nums">
-                  7-Tage-Ø{' '}
-                  {formatWeight(weightSummary.current7dAvg ?? 80)} kg
+                  7-Tage-Ø {formatWeight(weightSummary.current7dAvg ?? 80)} kg
                 </span>
               </div>
 
-              <div className="divide-y divide-white/[0.07]">
+              <div className="divide-y divide-white/[0.08]">
                 <div className="py-2.5 flex items-center justify-between">
                   <span className="text-[14px] text-ink-secondary">
                     Gewicht heute
@@ -813,7 +997,7 @@ export const DesignLabV3View: React.FC<DesignLabV3ViewProps> = ({
                   </span>
                 </div>
               </div>
-            </FlutedGlassCard>
+            </OpticalGlassCard>
           </>
         )}
 
@@ -827,18 +1011,20 @@ export const DesignLabV3View: React.FC<DesignLabV3ViewProps> = ({
                 Verlauf
               </h1>
             </header>
-            <FlutedGlassCard
+            <OpticalGlassCard
               className="rounded-[26px] p-5 space-y-3"
-              refractionPx={refractionScale}
-              marbleOpacity={marbleOpacity}
+              glassStyle={glassStyle}
+              blurPx={blurPx}
+              dimPct={dimPct}
+              ribWidthPx={ribWidthPx}
             >
               <p className="text-[15px] font-semibold text-white">
-                Übergangs-Test (Directional Stretch)
+                Live-Lichtbrechung beim Scrollen
               </p>
               <p className="text-[13px] leading-relaxed text-ink-secondary">
-                Wechsle unten zwischen den Tabs oder tippe auf „Training“ auf „Wechseln“, um die gerichtete Feder-Bewegung und die Lichtbrechung der Marmorader zu spüren.
+                Wechsle oben im Feintuning zwischen Riffelglas, Liquid Lens, Antikglas und Matt-Kristall.
               </p>
-            </FlutedGlassCard>
+            </OpticalGlassCard>
           </div>
         )}
 
@@ -852,24 +1038,25 @@ export const DesignLabV3View: React.FC<DesignLabV3ViewProps> = ({
                 Plan & Daten
               </h1>
             </header>
-            <FlutedGlassCard
+            <OpticalGlassCard
               className="rounded-[26px] p-5 space-y-3"
-              refractionPx={refractionScale}
-              marbleOpacity={marbleOpacity}
+              glassStyle={glassStyle}
+              blurPx={blurPx}
+              dimPct={dimPct}
+              ribWidthPx={ribWidthPx}
             >
               <p className="text-[15px] font-semibold text-white">
-                Deine laufende Haupt-App ist unverändert
+                Deine Haupt-App ist unverändert
               </p>
               <p className="text-[13px] leading-relaxed text-ink-secondary">
-                Tippe oben links auf „Haupt-App“, um jederzeit sofort zurück in deine normale Trainings-App zu wechseln.
+                Tippe oben links auf „Haupt-App“, um jederzeit zurückzukehren.
               </p>
-            </FlutedGlassCard>
+            </OpticalGlassCard>
           </div>
         )}
       </main>
 
-      {/* Matching Frosted Tab Bar for testing tab transitions inside the Lab */}
-      <nav className="fixed bottom-0 left-0 right-0 z-30 border-t border-white/[0.07] bg-[#08080A]/80 backdrop-blur-xl pb-safe">
+      <nav className="fixed bottom-0 left-0 right-0 z-30 border-t border-white/[0.08] bg-[#08080A]/85 backdrop-blur-xl pb-safe">
         <div className="mx-auto max-w-md grid grid-cols-3 h-[56px]">
           {(
             [
