@@ -7,6 +7,7 @@ import {
   Download,
   Plus,
   RotateCcw,
+  Sparkles,
   Upload,
   Volume2,
 } from 'lucide-react';
@@ -31,6 +32,7 @@ interface PlanAndDataViewProps {
   exercises: Exercise[];
   exercisesMap: Map<string, Exercise>;
   settings: AppSettings;
+  onOpenDesignLab?: () => void;
 }
 
 const STEP_OPTIONS = [1, 1.25, 2, 2.5, 5];
@@ -40,6 +42,7 @@ export const PlanAndDataView: React.FC<PlanAndDataViewProps> = ({
   exercises,
   exercisesMap,
   settings,
+  onOpenDesignLab,
 }) => {
   const sortedTemplates = useMemo(
     () => [...templates].sort((a, b) => a.order - b.order),
@@ -409,6 +412,17 @@ export const PlanAndDataView: React.FC<PlanAndDataViewProps> = ({
             className="hidden"
           />
         </div>
+
+        {onOpenDesignLab && (
+          <button
+            type="button"
+            onClick={onOpenDesignLab}
+            className="w-full h-11 rounded-full bg-white/[0.07] text-[13px] font-medium text-white flex items-center justify-center gap-1.5 active:bg-white/[0.14]"
+          >
+            <Sparkles className="h-3.5 w-3.5 text-ink-secondary" />
+            V3 Design-Test öffnen (Riffelglas & Marmor)
+          </button>
+        )}
 
         <button
           type="button"

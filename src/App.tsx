@@ -21,11 +21,16 @@ import {
 } from './components/workout/WorkoutSummaryModal';
 import { ProgressView } from './components/progress/ProgressView';
 import { PlanAndDataView } from './components/plan/PlanAndDataView';
+import { DesignLabV3View } from './components/lab/DesignLabV3View';
 
 export function App() {
   const [seeded, setSeeded] = useState(false);
   const [activeTab, setActiveTab] = useState<AppTab>('training');
   const [summary, setSummary] = useState<WorkoutSummaryData | null>(null);
+  const [designLabOpen, setDesignLabOpen] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return false;
+    return new URLSearchParams(window.location.search).get('lab') === 'v3';
+  });
 
   useEffect(() => {
     void ensureSeeded().then(() => setSeeded(true));
@@ -157,6 +162,26 @@ export function App() {
     );
   }
 
+  if (designLabOpen) {
+    return (
+      <DesignLabV3View
+        templates={templates}
+        exercisesMap={exercisesMap}
+        logs={logs}
+        bodyMetrics={bodyMetrics}
+        settings={settings}
+        onExitLab={() => {
+          if (typeof window !== 'undefined' && window.location.search.includes('lab=v3')) {
+            const url = new URL(window.location.href);
+            url.searchParams.delete('lab');
+            window.history.replaceState({}, '', url.toString());
+          }
+          setDesignLabOpen(false);
+        }}
+      />
+    );
+  }
+
   return (
     <div className="min-h-dvh bg-base text-white">
       {/* Solid OLED black top shield over iPhone 16 Pro Dynamic Island safe area */}
@@ -204,6 +229,7 @@ export function App() {
           exercises={exercises}
           exercisesMap={exercisesMap}
           settings={settings}
+          onOpenDesignLab={() => setDesignLabOpen(true)}
         />
       )}
 
