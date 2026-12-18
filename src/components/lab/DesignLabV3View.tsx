@@ -241,7 +241,7 @@ function generateBaseMarble(vw: number, vh: number, isWebKit: boolean): BaseMarb
  * (since iOS WebKit ignores SVG filters inside CSS `backdrop-filter`).
  * Produces zero edge bleed and zero coordinate shift!
  */
-function renderWebKitRefractedMarble(
+export function renderWebKitRefractedMarble(
   base: BaseMarbleData,
   glassStyle: GlassStyleId,
   blurPx: number,
@@ -366,6 +366,39 @@ function renderWebKitRefractedMarble(
 }
 
 /**
+ * iOS 1:1 Engine: Renders the EXACT same SVG filter chain as the PC `backdrop-filter`
+ * (feTurbulence + feDisplacementMap + feGaussianBlur + saturate 130%) inside an SVG image.
+ * WebKit fully supports SVG filters inside SVG images, so the result matches Chrome 1:1.
+ */
+function buildWebKitSvgRefractionUrl(opts: {
+  marbleUrl: string;
+  vw: number;
+  vh: number;
+  bgMarbleOpacity: number;
+  glassStyle: GlassStyleId;
+  blurPx: number;
+  refractionScale: number;
+  ribWidthPx: number;
+}): string {
+  const { marbleUrl, vw, vh, bgMarbleOpacity, glassStyle, blurPx, refractionScale, ribWidthPx } = opts;
+  const fluteFreqX = (1 / Math.max(4, ribWidthPx * 1.45)).toFixed(4);
+  let prims = '';
+  if (glassStyle === 'fluted') {
+    prims = `<feTurbulence type="fractalNoise" baseFrequency="${fluteFreqX} 0.00004" numOctaves="1" seed="4" result="ribs"/><feDisplacementMap in="SourceGraphic" in2="ribs" scale="${refractionScale}" xChannelSelector="R" yChannelSelector="G" result="refracted"/><feGaussianBlur in="refracted" stdDeviation="${(blurPx * 0.45).toFixed(2)} ${(blurPx + refractionScale * 0.62).toFixed(2)}" result="blurred"/>`;
+  } else if (glassStyle === 'liquid') {
+    prims = `<feTurbulence type="fractalNoise" baseFrequency="0.0045 0.0065" numOctaves="1" seed="9" result="wave"/><feGaussianBlur in="wave" stdDeviation="6" result="smoothWave"/><feDisplacementMap in="SourceGraphic" in2="smoothWave" scale="${refractionScale * 1.5}" xChannelSelector="R" yChannelSelector="G" result="refracted"/><feGaussianBlur in="refracted" stdDeviation="${blurPx}" result="blurred"/>`;
+  } else if (glassStyle === 'antique') {
+    prims = `<feTurbulence type="fractalNoise" baseFrequency="0.014 0.019" numOctaves="2" seed="12" result="cast"/><feGaussianBlur in="cast" stdDeviation="3.2" result="smoothCast"/><feDisplacementMap in="SourceGraphic" in2="smoothCast" scale="${refractionScale * 1.25}" xChannelSelector="R" yChannelSelector="G" result="refracted"/><feGaussianBlur in="refracted" stdDeviation="${blurPx}" result="blurred"/>`;
+  } else {
+    prims = `<feTurbulence type="fractalNoise" baseFrequency="0.45 0.45" numOctaves="2" seed="3" result="grain"/><feDisplacementMap in="SourceGraphic" in2="grain" scale="${refractionScale * 0.5}" xChannelSelector="R" yChannelSelector="G" result="refracted"/><feGaussianBlur in="refracted" stdDeviation="${blurPx}" result="blurred"/>`;
+  }
+  prims += `<feColorMatrix in="blurred" type="saturate" values="1.3"/>`;
+
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="${vw}" height="${vh}" viewBox="0 0 ${vw} ${vh}"><defs><filter id="g" filterUnits="userSpaceOnUse" x="0" y="0" width="${vw}" height="${vh}" color-interpolation-filters="sRGB">${prims}</filter></defs><g filter="url(#g)"><rect width="${vw}" height="${vh}" fill="#040406"/><image href="${marbleUrl}" xlink:href="${marbleUrl}" x="0" y="0" width="${vw}" height="${vh}" preserveAspectRatio="xMidYMid slice" opacity="${bgMarbleOpacity / 100}"/></g></svg>`;
+  return URL.createObjectURL(new Blob([svg], { type: 'image/svg+xml' }));
+}
+
+/**
  * Best-of-Both-Worlds Optical Glass Card:
  * - On Desktop Chrome / Electron: Uses native `overflow: hidden` + `backdrop-filter: url(#lab-active-glass)`
  *   (100% hard-clipped inside rounded borders, zero top/bottom edge bleed, live GPU refraction!).
@@ -480,8 +513,8 @@ const OpticalGlassCard: React.FC<{
             <img
               src={webkitRefractedUrl}
               alt=""
-              className="h-full w-full object-cover select-none"
-              style={{ opacity: bgMarbleOpacity / 100 }}
+              data-opacity={bgMarbleOpacity}
+              className="block h-full w-full select-none"
             />
           </div>
         )}
@@ -561,20 +594,29 @@ export const DesignLabV3View: React.FC<DesignLabV3ViewProps> = ({
   }, [isWebKitFallback]);
 
   useEffect(() => {
-    if (!isWebKitFallback || !baseMarbleRef.current) return;
+    if (!isWebKitFallback || !marbleUrl) return;
+    let createdUrl = '';
     const timer = window.setTimeout(() => {
-      if (!baseMarbleRef.current) return;
-      const url = renderWebKitRefractedMarble(
-        baseMarbleRef.current,
+      createdUrl = buildWebKitSvgRefractionUrl({
+        marbleUrl,
+        vw: window.innerWidth,
+        vh: window.innerHeight,
+        bgMarbleOpacity,
         glassStyle,
         blurPx,
         refractionScale,
         ribWidthPx,
-      );
-      setWebkitRefractedUrl(url);
-    }, 35);
-    return () => window.clearTimeout(timer);
-  }, [isWebKitFallback, marbleUrl, glassStyle, blurPx, refractionScale, ribWidthPx]);
+      });
+      setWebkitRefractedUrl(createdUrl);
+    }, 120);
+    return () => {
+      window.clearTimeout(timer);
+      if (createdUrl) {
+        const old = createdUrl;
+        window.setTimeout(() => URL.revokeObjectURL(old), 2000);
+      }
+    };
+  }, [isWebKitFallback, marbleUrl, bgMarbleOpacity, glassStyle, blurPx, refractionScale, ribWidthPx]);
 
   const selectGlassPreset = (id: GlassStyleId) => {
     const preset = GLASS_PRESETS.find((p) => p.id === id);
@@ -875,7 +917,7 @@ export const DesignLabV3View: React.FC<DesignLabV3ViewProps> = ({
           </button>
 
           <span className="text-[11px] font-semibold tracking-wide text-ink-secondary">
-            GLAS-LABOR
+            GLAS-LABOR · v6
           </span>
 
           <button
