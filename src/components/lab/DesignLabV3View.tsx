@@ -1,8 +1,9 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useId, useMemo, useState } from 'react';
 import {
   ArrowLeft,
   Check,
   ChevronDown,
+  Copy,
   Moon,
   Play,
   Scale,
@@ -221,65 +222,228 @@ function generateCrispMarbleUrl(vw: number, vh: number): string {
 }
 
 /**
- * Real-time GPU-composited Glass Card:
- * Uses native `backdrop-filter: url(#lab-active-glass)` (0ms scroll lag, live refraction of the fixed
- * marble background!) + controllable dark dimming layer + crisp cylindrical rib ridges for Riffelglas.
+ * Cross-Browser (iOS Safari + Desktop Chrome) Optical Glass Card:
+ * iOS WebKit ignores `url(#svg)` in CSS `backdrop-filter` and HTML `filter`,
+ * BUT 100% supports `<feDisplacementMap>` when referenced directly on an inline SVG `<image filter="url(#id)" />`!
+ * Using `clip-path: inset(0 round R)` (with `relative z-0` and NO transform/backdrop-filter on the wrapper)
+ * clips a `position: fixed; inset: 0` inline SVG to the scrolling card on the native GPU compositor (0ms lag!).
  */
 const OpticalGlassCard: React.FC<{
   children: React.ReactNode;
   className?: string;
+  radiusPx?: number;
+  marbleUrl: string;
+  bgMarbleOpacity: number;
   glassStyle: GlassStyleId;
   blurPx: number;
   dimPct: number;
+  refractionScale: number;
   ribWidthPx: number;
-}> = ({ children, className = '', glassStyle, blurPx, dimPct, ribWidthPx }) => {
+}> = ({
+  children,
+  className = '',
+  radiusPx = 24,
+  marbleUrl,
+  bgMarbleOpacity,
+  glassStyle,
+  blurPx,
+  dimPct,
+  refractionScale,
+  ribWidthPx,
+}) => {
+  const rawId = useId();
+  const filterId = `glass_${rawId.replace(/[^a-zA-Z0-9_-]/g, '')}`;
   const dimAlpha = Math.max(0.1, Math.min(0.92, dimPct / 100));
+  const fluteFreqX = (1 / Math.max(4, ribWidthPx * 1.45)).toFixed(4);
+  const clipValue = `inset(0 round ${radiusPx}px)`;
 
   return (
-    <div
-      className={`relative overflow-hidden border border-white/[0.08] shadow-[0_20px_48px_rgba(0,0,0,0.62)] ${className}`}
-      style={{
-        backgroundColor: `rgba(8, 8, 11, ${dimAlpha})`,
-        // Safari fallback first, then live SVG optical refraction + blur pipeline for Chromium/Webview
-        WebkitBackdropFilter: `blur(${blurPx}px) saturate(130%)`,
-        backdropFilter: `url(#lab-active-glass) saturate(130%)`,
-      }}
-    >
-      {/* Physical 3D cylindrical glass grooves for Riffelglas (no top glare!) */}
-      {glassStyle === 'fluted' && (
+    <div className="relative shadow-[0_20px_48px_rgba(0,0,0,0.62)]" style={{ borderRadius: `${radiusPx}px` }}>
+      <div
+        className={`relative z-0 ${className}`}
+        style={{
+          borderRadius: `${radiusPx}px`,
+          WebkitClipPath: clipValue,
+          clipPath: clipValue,
+        }}
+      >
+        {/* Fixed Viewport-Locked Inline SVG Refraction (works on BOTH iPhone Safari & Desktop Chrome with 0ms scroll lag!) */}
+        {marbleUrl && (
+          <div
+            aria-hidden="true"
+            className="pointer-events-none fixed inset-0 z-0 bg-[#040406]"
+          >
+            <svg
+              xmlns="http://www.w3.org/2000/svg"
+              width="100%"
+              height="100%"
+              className="h-full w-full block"
+              style={{ opacity: bgMarbleOpacity / 100 }}
+            >
+              <defs>
+                <filter
+                  id={filterId}
+                  x="-18%"
+                  y="-18%"
+                  width="136%"
+                  height="136%"
+                  colorInterpolationFilters="sRGB"
+                >
+                  {glassStyle === 'fluted' && (
+                    <>
+                      <feTurbulence
+                        type="fractalNoise"
+                        baseFrequency={`${fluteFreqX} 0.00004`}
+                        numOctaves={1}
+                        seed={4}
+                        result="ribs"
+                      />
+                      <feDisplacementMap
+                        in="SourceGraphic"
+                        in2="ribs"
+                        scale={refractionScale}
+                        xChannelSelector="R"
+                        yChannelSelector="G"
+                        result="refracted"
+                      />
+                      <feGaussianBlur
+                        in="refracted"
+                        stdDeviation={`${(blurPx * 0.45).toFixed(2)} ${(
+                          blurPx +
+                          refractionScale * 0.62
+                        ).toFixed(2)}`}
+                      />
+                    </>
+                  )}
+
+                  {glassStyle === 'liquid' && (
+                    <>
+                      <feTurbulence
+                        type="fractalNoise"
+                        baseFrequency="0.0045 0.0065"
+                        numOctaves={1}
+                        seed={9}
+                        result="wave"
+                      />
+                      <feGaussianBlur in="wave" stdDeviation="6" result="smoothWave" />
+                      <feDisplacementMap
+                        in="SourceGraphic"
+                        in2="smoothWave"
+                        scale={refractionScale * 1.5}
+                        xChannelSelector="R"
+                        yChannelSelector="G"
+                        result="refracted"
+                      />
+                      <feGaussianBlur in="refracted" stdDeviation={blurPx} />
+                    </>
+                  )}
+
+                  {glassStyle === 'antique' && (
+                    <>
+                      <feTurbulence
+                        type="fractalNoise"
+                        baseFrequency="0.014 0.019"
+                        numOctaves={2}
+                        seed={12}
+                        result="cast"
+                      />
+                      <feGaussianBlur in="cast" stdDeviation="3.2" result="smoothCast" />
+                      <feDisplacementMap
+                        in="SourceGraphic"
+                        in2="smoothCast"
+                        scale={refractionScale * 1.25}
+                        xChannelSelector="R"
+                        yChannelSelector="G"
+                        result="refracted"
+                      />
+                      <feGaussianBlur in="refracted" stdDeviation={blurPx} />
+                    </>
+                  )}
+
+                  {glassStyle === 'etched' && (
+                    <>
+                      <feTurbulence
+                        type="fractalNoise"
+                        baseFrequency="0.45 0.45"
+                        numOctaves={2}
+                        seed={3}
+                        result="grain"
+                      />
+                      <feDisplacementMap
+                        in="SourceGraphic"
+                        in2="grain"
+                        scale={refractionScale * 0.5}
+                        xChannelSelector="R"
+                        yChannelSelector="G"
+                        result="refracted"
+                      />
+                      <feGaussianBlur in="refracted" stdDeviation={blurPx} />
+                    </>
+                  )}
+                </filter>
+              </defs>
+
+              <image
+                href={marbleUrl}
+                x="0"
+                y="0"
+                width="100%"
+                height="100%"
+                preserveAspectRatio="xMidYMid slice"
+                filter={`url(#${filterId})`}
+              />
+            </svg>
+          </div>
+        )}
+
+        {/* Controllable dark dimming tint underneath ribs & content */}
         <div
           aria-hidden="true"
-          className="pointer-events-none absolute inset-0"
-          style={{
-            backgroundImage: `repeating-linear-gradient(90deg,
-              rgba(255,255,255,0.09) 0px,
-              rgba(255,255,255,0.03) ${Math.max(1, Math.round(ribWidthPx * 0.25))}px,
-              rgba(0,0,0,0.04) ${Math.max(2, Math.round(ribWidthPx * 0.65))}px,
-              rgba(0,0,0,0.42) ${Math.max(3, ribWidthPx - 1)}px,
-              rgba(255,255,255,0.07) ${ribWidthPx}px
-            )`,
-            mixBlendMode: 'overlay',
-          }}
+          className="pointer-events-none absolute inset-0 z-[1]"
+          style={{ backgroundColor: `rgba(8, 8, 11, ${dimAlpha})` }}
         />
-      )}
 
-      {/* Subtle crisp dark seam lines for Riffelglas so the vertical ribs stay razor-sharp even at high blur */}
-      {glassStyle === 'fluted' && (
+        {/* Physical 3D cylindrical glass grooves for Riffelglas (no top glare!) */}
+        {glassStyle === 'fluted' && (
+          <>
+            <div
+              aria-hidden="true"
+              className="pointer-events-none absolute inset-0 z-[2]"
+              style={{
+                backgroundImage: `repeating-linear-gradient(90deg,
+                  rgba(255,255,255,0.09) 0px,
+                  rgba(255,255,255,0.03) ${Math.max(1, Math.round(ribWidthPx * 0.25))}px,
+                  rgba(0,0,0,0.04) ${Math.max(2, Math.round(ribWidthPx * 0.65))}px,
+                  rgba(0,0,0,0.42) ${Math.max(3, ribWidthPx - 1)}px,
+                  rgba(255,255,255,0.07) ${ribWidthPx}px
+                )`,
+                mixBlendMode: 'overlay',
+              }}
+            />
+            <div
+              aria-hidden="true"
+              className="pointer-events-none absolute inset-0 z-[2] opacity-75"
+              style={{
+                backgroundImage: `repeating-linear-gradient(90deg,
+                  rgba(255,255,255,0.045) 0px,
+                  rgba(255,255,255,0) 1px,
+                  rgba(0,0,0,0) ${Math.max(2, ribWidthPx - 1)}px,
+                  rgba(0,0,0,0.36) ${ribWidthPx}px
+                )`,
+              }}
+            />
+          </>
+        )}
+
+        {/* Matte hairline border */}
         <div
           aria-hidden="true"
-          className="pointer-events-none absolute inset-0 opacity-75"
-          style={{
-            backgroundImage: `repeating-linear-gradient(90deg,
-              rgba(255,255,255,0.045) 0px,
-              rgba(255,255,255,0) 1px,
-              rgba(0,0,0,0) ${Math.max(2, ribWidthPx - 1)}px,
-              rgba(0,0,0,0.36) ${ribWidthPx}px
-            )`,
-          }}
+          className="pointer-events-none absolute inset-0 z-[3] border border-white/[0.08]"
+          style={{ borderRadius: `${radiusPx}px` }}
         />
-      )}
 
-      <div className="relative z-10">{children}</div>
+        <div className="relative z-10">{children}</div>
+      </div>
     </div>
   );
 };
@@ -311,10 +475,24 @@ export const DesignLabV3View: React.FC<DesignLabV3ViewProps> = ({
 
   const [previewTemplateIdx, setPreviewTemplateIdx] = useState<number | null>(null);
   const [marbleUrl, setMarbleUrl] = useState<string>('');
+  const [copiedValues, setCopiedValues] = useState(false);
 
   useEffect(() => {
     setMarbleUrl(generateCrispMarbleUrl(window.innerWidth, window.innerHeight));
   }, []);
+
+  const copyCurrentSettings = async () => {
+    const summary = `${glassStyle} | Blur ${blurPx}px | Dimmung ${dimPct}% | Verzerrung ${refractionScale}${
+      glassStyle === 'fluted' ? ` | Rillen ${ribWidthPx}px` : ''
+    } | Marmor ${bgMarbleOpacity}%`;
+    try {
+      await navigator.clipboard.writeText(summary);
+      setCopiedValues(true);
+      setTimeout(() => setCopiedValues(false), 1800);
+    } catch {
+      // Ignore clipboard fallback
+    }
+  };
 
   const selectGlassPreset = (id: GlassStyleId) => {
     const preset = GLASS_PRESETS.find((p) => p.id === id);
@@ -417,129 +595,11 @@ export const DesignLabV3View: React.FC<DesignLabV3ViewProps> = ({
     return Math.round(mins / 5) * 5;
   }, [filteredSlots, sessionMode]);
 
-  // Compute live SVG filter parameters per chosen glass mode
-  const fluteFreqX = (1 / Math.max(4, ribWidthPx * 1.45)).toFixed(4);
   const currentPreset = GLASS_PRESETS.find((p) => p.id === glassStyle)!;
 
   return (
     <div className="relative min-h-dvh bg-[#040406] text-white overflow-x-hidden">
-      {/* Native GPU-Composited SVG Backdrop Refraction Filter (0ms scroll lag!) */}
-      <svg
-        aria-hidden="true"
-        width="0"
-        height="0"
-        className="pointer-events-none fixed opacity-0"
-      >
-        <defs>
-          <filter
-            id="lab-active-glass"
-            x="-12%"
-            y="-12%"
-            width="124%"
-            height="124%"
-            colorInterpolationFilters="sRGB"
-          >
-            {glassStyle === 'fluted' && (
-              <>
-                {/* Straight vertical cylindrical columns (high X freq, near-zero Y freq) */}
-                <feTurbulence
-                  type="fractalNoise"
-                  baseFrequency={`${fluteFreqX} 0.00004`}
-                  numOctaves={1}
-                  seed={4}
-                  result="ribs"
-                />
-                <feDisplacementMap
-                  in="SourceGraphic"
-                  in2="ribs"
-                  scale={refractionScale}
-                  xChannelSelector="R"
-                  yChannelSelector="G"
-                  result="refracted"
-                />
-                {/* Anisotropic vertical caustic stretch (sharp horizontal X, vertical needle streak Y + user blur!) */}
-                <feGaussianBlur
-                  in="refracted"
-                  stdDeviation={`${(blurPx * 0.45).toFixed(2)} ${(
-                    blurPx +
-                    refractionScale * 0.62
-                  ).toFixed(2)}`}
-                />
-              </>
-            )}
-
-            {glassStyle === 'liquid' && (
-              <>
-                {/* Smooth wide curved crystal lens */}
-                <feTurbulence
-                  type="fractalNoise"
-                  baseFrequency="0.0045 0.0065"
-                  numOctaves={1}
-                  seed={9}
-                  result="wave"
-                />
-                <feGaussianBlur in="wave" stdDeviation="6" result="smoothWave" />
-                <feDisplacementMap
-                  in="SourceGraphic"
-                  in2="smoothWave"
-                  scale={refractionScale * 1.5}
-                  xChannelSelector="R"
-                  yChannelSelector="G"
-                  result="refracted"
-                />
-                <feGaussianBlur in="refracted" stdDeviation={blurPx} />
-              </>
-            )}
-
-            {glassStyle === 'antique' && (
-              <>
-                {/* Handmade wavy architectural cast glass */}
-                <feTurbulence
-                  type="fractalNoise"
-                  baseFrequency="0.014 0.019"
-                  numOctaves={2}
-                  seed={12}
-                  result="cast"
-                />
-                <feGaussianBlur in="cast" stdDeviation="3.2" result="smoothCast" />
-                <feDisplacementMap
-                  in="SourceGraphic"
-                  in2="smoothCast"
-                  scale={refractionScale * 1.25}
-                  xChannelSelector="R"
-                  yChannelSelector="G"
-                  result="refracted"
-                />
-                <feGaussianBlur in="refracted" stdDeviation={blurPx} />
-              </>
-            )}
-
-            {glassStyle === 'etched' && (
-              <>
-                {/* Fine frosted micro-crystal matte glass */}
-                <feTurbulence
-                  type="fractalNoise"
-                  baseFrequency="0.45 0.45"
-                  numOctaves={2}
-                  seed={3}
-                  result="grain"
-                />
-                <feDisplacementMap
-                  in="SourceGraphic"
-                  in2="grain"
-                  scale={refractionScale * 0.5}
-                  xChannelSelector="R"
-                  yChannelSelector="G"
-                  result="refracted"
-                />
-                <feGaussianBlur in="refracted" stdDeviation={blurPx} />
-              </>
-            )}
-          </filter>
-        </defs>
-      </svg>
-
-      {/* IMPORTANT: Animation clears after finishing (no `both` fill-mode) so no `transform` ever breaks backdrop-filter! */}
+      {/* IMPORTANT: Animation clears after finishing (no `both` fill-mode) so no `transform` ever breaks fixed clipping! */}
       <style>{`
         @keyframes labKineticInRight {
           0% {
@@ -732,6 +792,15 @@ export const DesignLabV3View: React.FC<DesignLabV3ViewProps> = ({
                   {bgMarbleOpacity}%
                 </span>
               </div>
+
+              <button
+                type="button"
+                onClick={() => void copyCurrentSettings()}
+                className="mt-1 w-full h-8 rounded-full bg-white/[0.08] text-[11px] font-medium text-white flex items-center justify-center gap-1.5 active:bg-white/[0.16]"
+              >
+                <Copy className="h-3 w-3 text-ink-secondary" />
+                {copiedValues ? 'Werte kopiert!' : 'Aktuelle Werte kopieren'}
+              </button>
             </div>
           </div>
         )}
@@ -769,10 +838,14 @@ export const DesignLabV3View: React.FC<DesignLabV3ViewProps> = ({
             </header>
 
             <OpticalGlassCard
-              className="rounded-[24px] p-4 space-y-3.5"
+              className="p-4 space-y-3.5"
+              radiusPx={24}
+              marbleUrl={marbleUrl}
+              bgMarbleOpacity={bgMarbleOpacity}
               glassStyle={glassStyle}
               blurPx={blurPx}
               dimPct={dimPct}
+              refractionScale={refractionScale}
               ribWidthPx={ribWidthPx}
             >
               <div className="grid grid-cols-7 gap-1">
@@ -841,10 +914,14 @@ export const DesignLabV3View: React.FC<DesignLabV3ViewProps> = ({
 
             {activeTemplate && (
               <OpticalGlassCard
-                className="rounded-[28px] p-4 space-y-4"
+                className="p-4 space-y-4"
+                radiusPx={28}
+                marbleUrl={marbleUrl}
+                bgMarbleOpacity={bgMarbleOpacity}
                 glassStyle={glassStyle}
                 blurPx={blurPx}
                 dimPct={dimPct}
+                refractionScale={refractionScale}
                 ribWidthPx={ribWidthPx}
               >
                 <div className="flex items-start justify-between gap-2">
@@ -957,10 +1034,14 @@ export const DesignLabV3View: React.FC<DesignLabV3ViewProps> = ({
             )}
 
             <OpticalGlassCard
-              className="rounded-[24px] p-4 space-y-2.5"
+              className="p-4 space-y-2.5"
+              radiusPx={24}
+              marbleUrl={marbleUrl}
+              bgMarbleOpacity={bgMarbleOpacity}
               glassStyle={glassStyle}
               blurPx={blurPx}
               dimPct={dimPct}
+              refractionScale={refractionScale}
               ribWidthPx={ribWidthPx}
             >
               <div className="flex items-center justify-between">
@@ -1012,10 +1093,14 @@ export const DesignLabV3View: React.FC<DesignLabV3ViewProps> = ({
               </h1>
             </header>
             <OpticalGlassCard
-              className="rounded-[26px] p-5 space-y-3"
+              className="p-5 space-y-3"
+              radiusPx={26}
+              marbleUrl={marbleUrl}
+              bgMarbleOpacity={bgMarbleOpacity}
               glassStyle={glassStyle}
               blurPx={blurPx}
               dimPct={dimPct}
+              refractionScale={refractionScale}
               ribWidthPx={ribWidthPx}
             >
               <p className="text-[15px] font-semibold text-white">
@@ -1039,10 +1124,14 @@ export const DesignLabV3View: React.FC<DesignLabV3ViewProps> = ({
               </h1>
             </header>
             <OpticalGlassCard
-              className="rounded-[26px] p-5 space-y-3"
+              className="p-5 space-y-3"
+              radiusPx={26}
+              marbleUrl={marbleUrl}
+              bgMarbleOpacity={bgMarbleOpacity}
               glassStyle={glassStyle}
               blurPx={blurPx}
               dimPct={dimPct}
+              refractionScale={refractionScale}
               ribWidthPx={ribWidthPx}
             >
               <p className="text-[15px] font-semibold text-white">
