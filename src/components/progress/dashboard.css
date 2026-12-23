@@ -873,11 +873,24 @@
   touch-action: pan-y pinch-zoom;
   cursor: grab;
   position: relative;
+  opacity: 1;
+  transition: opacity 220ms cubic-bezier(0.25, 0.1, 0.25, 1);
 }
 .progress-modern .atlas-stage[data-live='false'] canvas {
-  position: absolute;
-  inset: 0;
-  visibility: hidden;
+  opacity: 0;
+  pointer-events: none;
+}
+.progress-modern .atlas-fallback {
+  display: grid;
+  place-items: center;
+  min-height: 160px;
+  padding: 24px 16px;
+  text-align: center;
+}
+@media (prefers-reduced-motion: reduce) {
+  .progress-modern .atlas-stage canvas {
+    transition: none;
+  }
 }
 .progress-modern .atlas-stage canvas:active {
   cursor: grabbing;
