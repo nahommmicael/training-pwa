@@ -22,6 +22,8 @@ import {
 import { ProgressView } from './components/progress/ProgressView';
 import { PlanAndDataView } from './components/plan/PlanAndDataView';
 import { DesignLabV3View } from './components/lab/DesignLabV3View';
+import { OnboardingFlow } from './components/onboarding/OnboardingFlow';
+import { shouldShowInitialOnboarding } from './db/onboardingCommit';
 import {
   StoneAppBackground,
   StoneThemeSheet,
@@ -43,6 +45,7 @@ export function App() {
   const [summary, setSummary] = useState<WorkoutSummaryData | null>(null);
   const [stone, setStone] = useState<StoneTheme>(() => loadStoneTheme());
   const [lookOpen, setLookOpen] = useState(false);
+  const [onboardingMode, setOnboardingMode] = useState<'closed' | 'manual'>('closed');
   const [designLabOpen, setDesignLabOpen] = useState<boolean>(() => {
     if (typeof window === 'undefined') return false;
     return new URLSearchParams(window.location.search).get('lab') === 'v3';
@@ -60,16 +63,40 @@ export function App() {
   const exercises = useLiveQuery(() => db.exercises.toArray(), [seeded]) ?? [];
   const templates = useLiveQuery(() => db.templates.toArray(), [seeded]) ?? [];
   const activeWorkout = useLiveQuery(() => db.activeWorkout.get('current'), [seeded]);
-  const logs = useLiveQuery(() => db.workoutLogs.toArray(), [seeded]) ?? [];
-  const bodyMetrics = useLiveQuery(() => db.bodyMetrics.toArray(), [seeded]) ?? [];
+  const rawLogs = useLiveQuery(() => db.workoutLogs.toArray(), [seeded]);
+  const rawBodyMetrics = useLiveQuery(() => db.bodyMetrics.toArray(), [seeded]);
+  const logs = rawLogs ?? [];
+  const bodyMetrics = rawBodyMetrics ?? [];
   const settings =
     useLiveQuery(() => db.settings.get('app'), [seeded]) ?? DEFAULT_SETTINGS;
+  const activeProfile = useLiveQuery(
+    async () => {
+      if (!seeded) return undefined;
+      const byId = settings.activeProfileId
+        ? await db.profiles.get(settings.activeProfileId)
+        : undefined;
+      return byId ?? (await db.profiles.toCollection().first()) ?? null;
+    },
+    [seeded, settings.activeProfileId],
+  );
 
   const profileIds = useLiveQuery(() => db.profiles.toCollection().primaryKeys(), [seeded]);
   const progressProfile =
     settings.activeProfileId ?? (profileIds?.length === 1 ? profileIds[0] : undefined);
   const hasActiveWorkout = Boolean(activeWorkout);
   const isActiveWorkoutScreen = activeTab === 'training' && hasActiveWorkout;
+  const hasExistingData = logs.length > 0 || bodyMetrics.length > 0 || hasActiveWorkout;
+  const onboardingDataReady =
+    seeded && rawLogs !== undefined && rawBodyMetrics !== undefined && activeProfile !== undefined;
+  const autoOnboarding =
+    onboardingDataReady &&
+    shouldShowInitialOnboarding({
+      profile: activeProfile,
+      logsCount: logs.length,
+      metricsCount: bodyMetrics.length,
+      hasActiveWorkout,
+    });
+  const showOnboarding = onboardingMode === 'manual' || autoOnboarding;
 
   useEffect(() => {
     const meta = document.querySelector<HTMLMetaElement>('meta[name="theme-color"]');
@@ -220,7 +247,7 @@ export function App() {
         isActiveWorkoutScreen ? 'workout-mode-background' : 'bg-[#08090c]'
       }`}
     >
-      <StoneAppBackground visible={!isActiveWorkoutScreen} />
+      <StoneAppBackground visible={!isActiveWorkoutScreen} stone={stone} />
 
       <svg
         aria-hidden="true"
@@ -285,74 +312,96 @@ export function App() {
       </svg>
 
       <div
-        className={`relative z-10 ${isActiveWorkoutScreen ? 'workout-glass-context' : 'app-glass-context'}`}
+        className={`relative z-10 ${isActiveWorkoutScreen && !showOnboarding ? 'workout-glass-context' : 'app-glass-context'}`}
       >
-        {activeTab === 'training' &&
-          (activeWorkout ? (
-            <ActiveWorkoutView
-              active={activeWorkout}
-              templates={templates}
-              exercisesMap={exercisesMap}
-              allExercises={exercises}
-              logs={logs}
-              userBodyweightKg={userBodyweightKg}
-              onRequestFinish={handleFinishWorkout}
-              onDiscardWorkout={handleDiscardWorkout}
-            />
-          ) : (
-            <HomeView
-              templates={templates}
-              exercisesMap={exercisesMap}
-              logs={logs}
-              bodyMetrics={bodyMetrics}
-              settings={settings}
-              stone={stone}
-              onOpenLook={() => setLookOpen(true)}
-            />
-          ))}
-
-        {activeTab === 'progress' && (
-          <ProgressView
-            key={progressProfile}
-            settings={
-              progressProfile === settings.activeProfileId
-                ? settings
-                : { ...settings, activeProfileId: progressProfile }
-            }
-            includeLegacy={profileIds?.length === 1 && profileIds[0] === progressProfile}
-            logs={logs}
-            bodyMetrics={bodyMetrics}
-            exercises={exercises}
-            exercisesMap={exercisesMap}
-            templates={templates}
+        {showOnboarding ? (
+          <OnboardingFlow
+            stone={stone}
+            onSelectStone={setStone}
+            onOpenLook={() => setLookOpen(true)}
+            canDismiss={onboardingMode === 'manual'}
+            hasExistingData={hasExistingData}
+            onComplete={() => {
+              setOnboardingMode('closed');
+              setActiveTab('training');
+            }}
+            onDismiss={() => setOnboardingMode('closed')}
           />
-        )}
+        ) : (
+          <>
+            {activeTab === 'training' &&
+              (activeWorkout ? (
+                <ActiveWorkoutView
+                  active={activeWorkout}
+                  templates={templates}
+                  exercisesMap={exercisesMap}
+                  allExercises={exercises}
+                  logs={logs}
+                  userBodyweightKg={userBodyweightKg}
+                  onRequestFinish={handleFinishWorkout}
+                  onDiscardWorkout={handleDiscardWorkout}
+                />
+              ) : (
+                <HomeView
+                  templates={templates}
+                  exercisesMap={exercisesMap}
+                  logs={logs}
+                  bodyMetrics={bodyMetrics}
+                  settings={settings}
+                  stone={stone}
+                  onOpenLook={() => setLookOpen(true)}
+                />
+              ))}
 
-        {activeTab === 'plan' && (
-          <PlanAndDataView
-            templates={templates}
-            exercises={exercises}
-            exercisesMap={exercisesMap}
-            settings={settings}
-            onOpenDesignLab={() => setDesignLabOpen(true)}
-          />
+            {activeTab === 'progress' && (
+              <ProgressView
+                key={progressProfile}
+                settings={
+                  progressProfile === settings.activeProfileId
+                    ? settings
+                    : { ...settings, activeProfileId: progressProfile }
+                }
+                includeLegacy={profileIds?.length === 1 && profileIds[0] === progressProfile}
+                logs={logs}
+                bodyMetrics={bodyMetrics}
+                exercises={exercises}
+                exercisesMap={exercisesMap}
+                templates={templates}
+              />
+            )}
+
+            {activeTab === 'plan' && (
+              <PlanAndDataView
+                templates={templates}
+                exercises={exercises}
+                exercisesMap={exercisesMap}
+                settings={settings}
+                onOpenDesignLab={() => setDesignLabOpen(true)}
+                onOpenOnboarding={() => setOnboardingMode('manual')}
+              />
+            )}
+          </>
         )}
       </div>
 
-      <FloatingRestTimer
-        timer={activeWorkout?.restTimer ?? null}
-        soundEnabled={settings.soundEnabled}
-        soundVolume={settings.soundVolume ?? 0.75}
-        onAdjustSeconds={handleAdjustRestTimer}
-        onDismiss={handleDismissTimer}
-        onToggleSound={handleToggleSound}
-      />
+      {!showOnboarding && (
+        <>
+          <FloatingRestTimer
+            timer={activeWorkout?.restTimer ?? null}
+            soundEnabled={settings.soundEnabled}
+            soundVolume={settings.soundVolume ?? 0.75}
+            onAdjustSeconds={handleAdjustRestTimer}
+            onDismiss={handleDismissTimer}
+            onToggleSound={handleToggleSound}
+          />
 
-      <BottomTabBar
-        activeTab={activeTab}
-        hasActiveWorkout={Boolean(activeWorkout)}
-        onChange={setActiveTab}
-      />
+          <BottomTabBar
+            activeTab={activeTab}
+            hasActiveWorkout={Boolean(activeWorkout)}
+            onChange={setActiveTab}
+          />
+        </>
+      )}
 
       <WorkoutSummaryModal summary={summary} onClose={() => setSummary(null)} />
 

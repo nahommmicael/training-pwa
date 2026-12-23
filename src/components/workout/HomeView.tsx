@@ -33,6 +33,7 @@ import {
   checkTimeRecoveryStatus,
   computeWeeklySchedule,
   formatGermanFullDate,
+  getTemplateShortCode,
   reorderQueueForChoice,
   toLocalDateKey,
 } from '../../engine/schedule';
@@ -555,9 +556,16 @@ export const HomeView: React.FC<HomeViewProps> = ({
 
         <div className="grid grid-cols-7 gap-1">
           {schedule.days.map((day) => {
-            const shortCode = day.templateCode
-              ? day.templateCode.replace('TORSO ', 'T').replace('LIMBS ', 'L')
-              : null;
+            const tplForDay = day.templateId
+              ? templates.find((t) => t.id === day.templateId)
+              : undefined;
+            const shortCode =
+              day.templateCode || tplForDay
+                ? getTemplateShortCode(
+                    tplForDay?.code ?? day.templateCode,
+                    tplForDay?.shortCode,
+                  )
+                : null;
             const isHighlighted = day.status === 'due_today' || day.isToday;
 
             return (
@@ -1232,9 +1240,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
                       ) : (
                         <div className="flex items-center rounded-full bg-black/50 p-0.5 shrink-0">
                           {sortedTemplates.map((opt) => {
-                            const codeShort = opt.code
-                              .replace('TORSO ', 'T')
-                              .replace('LIMBS ', 'L');
+                            const codeShort = getTemplateShortCode(opt.code, opt.shortCode);
                             const isChosen = day.templateId === opt.id;
                             return (
                               <button

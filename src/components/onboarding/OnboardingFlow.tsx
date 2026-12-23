@@ -1,0 +1,2762 @@
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  ArchiveRestore,
+  ArrowRight,
+  Check,
+  ChevronDown,
+  ChevronLeft,
+  ChevronRight,
+  Layers,
+  Minus,
+  Plus,
+  X,
+} from 'lucide-react';
+import { ModalSheet } from '../ui/ModalSheet';
+import {
+  STONE_LABELS,
+  STONE_ORDER,
+  StoneLookRow,
+  type StoneTheme,
+} from '../ui/StoneAppBackground';
+import { importFullBackup } from '../../db/backup';
+import { commitOnboardingPlan } from '../../db/onboardingCommit';
+import { getTemplateShortCode } from '../../engine/schedule';
+import {
+  allowedExercise,
+  alternatives,
+  bodyForms,
+  buildTemplatePlan,
+  catalog,
+  clearSavedDrafts,
+  dayText,
+  describeExercise,
+  evaluateDraft,
+  examples,
+  exercise,
+  exerciseDetail,
+  extraGearGroups,
+  family,
+  focusNotes,
+  gear,
+  gearGroupLabels,
+  goals,
+  guidedTemplate,
+  kitLabels,
+  loadSavedDrafts,
+  machine,
+  measureTypes,
+  minutes,
+  places,
+  practice,
+  recoveryNotice,
+  requiredGear,
+  saveDrafts,
+  slotPrescription,
+  splitGear,
+  statuses,
+  templateKeys,
+  templates,
+  totalSetsOf,
+  upcomingPreviewDates,
+  usableExercise,
+  weekdays,
+  weekProblem,
+  type BodyForm,
+  type DraftMap,
+  type EquipmentStatus,
+  type MeasureType,
+  type OnboardingDraft,
+  type OnboardingPlan,
+  type OnboardingUnit,
+} from './onboardingEngine';
+
+type OnboardingScreen =
+  | 'style'
+  | 'welcome'
+  | 'week'
+  | 'past'
+  | 'gear'
+  | 'replacement'
+  | 'summary'
+  | 'templates'
+  | 'result'
+  | 'edit';
+
+const STONE_SUBTITLES: Record<StoneTheme, string> = {
+  graphite: 'Klar & neutral',
+  blue: 'Kühl & präzise',
+  beige: 'Warm & ruhig',
+  rose: 'Sanft & modern',
+};
+
+type RouteEntry = {
+  screen: OnboardingScreen;
+  kind: OnboardingDraft['kind'];
+};
+
+type ActiveSheet =
+  | null
+  | { type: 'device'; id: string }
+  | { type: 'swap'; slotId: string }
+  | { type: 'catalog' }
+  | { type: 'custom' };
+
+function toggleItem<T>(list: T[], item: T): T[] {
+  return list.includes(item) ? list.filter((x) => x !== item) : [...list, item];
+}
+
+export interface OnboardingFlowProps {
+  stone: StoneTheme;
+  onSelectStone: (stone: StoneTheme) => void;
+  onOpenLook: () => void;
+  canDismiss: boolean;
+  hasExistingData: boolean;
+  onComplete: () => void;
+  onDismiss?: () => void;
+}
+
+export const OnboardingFlow: React.FC<OnboardingFlowProps> = ({
+  stone,
+  onSelectStone,
+  onOpenLook,
+  canDismiss,
+  hasExistingData,
+  onComplete,
+  onDismiss,
+}) => {
+  const [drafts, setDrafts] = useState<DraftMap>(() => loadSavedDrafts());
+  const [history, setHistory] = useState<RouteEntry[]>([{ screen: 'style', kind: 'guided' }]);
+  const [sheet, setSheet] = useState<ActiveSheet>(null);
+  const [saving, setSaving] = useState(false);
+  const [handoff, setHandoff] = useState<{
+    planName: string;
+    meta: string;
+    beat: 0 | 1;
+  } | null>(null);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [backupStatus, setBackupStatus] = useState<string | null>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
+
+  const current = history[history.length - 1];
+  const d = drafts[current.kind];
+
+  useEffect(() => {
+    saveDrafts(drafts);
+  }, [drafts]);
+
+  useEffect(() => {
+    window.scrollTo({ top: 0, left: 0, behavior: 'auto' });
+  }, [current.screen, current.kind]);
+
+  const patch = (updates: Partial<OnboardingDraft>) => {
+    setDrafts((prev) => {
+      const curr = prev[current.kind];
+      const updated: OnboardingDraft = { ...curr, ...updates };
+      if (
+        curr.goal !== updated.goal ||
+        curr.experience !== updated.experience ||
+        curr.frequency !== updated.frequency ||
+        curr.duration !== updated.duration
+      ) {
+        updated.basis = false;
+      }
+      if (curr.place !== updated.place) {
+        updated.studio = '';
+      }
+      if (current.kind === 'guided') {
+        const { changes } = evaluateDraft(updated);
+        updated.swaps = Object.fromEntries(changes.map((c) => [c.key, c.to]));
+      }
+      return { ...prev, [current.kind]: updated };
+    });
+  };
+
+  const setGlobalBodyForm = (bodyForm: BodyForm) => {
+    setDrafts((prev) => {
+      const next = { ...prev };
+      for (const k of Object.keys(next) as Array<keyof DraftMap>) {
+        next[k] = { ...next[k], bodyForm };
+      }
+      return next;
+    });
+  };
+
+  const go = (screen: OnboardingScreen, kind: OnboardingDraft['kind'] = current.kind) => {
+    setErrorMsg(null);
+    setHistory((prev) => {
+      const top = prev[prev.length - 1];
+      const correcting =
+        ['summary', 'result', 'edit', 'replacement'].includes(top.screen) &&
+        ['week', 'past', 'gear'].includes(screen);
+      if (!correcting) {
+        const existingIdx = prev.findIndex((p) => p.screen === screen && p.kind === kind);
+        if (existingIdx >= 0) return prev.slice(0, existingIdx + 1);
+      }
+      return [...prev, { screen, kind }];
+    });
+  };
+
+  const back = () => {
+    setErrorMsg(null);
+    setHistory((prev) => (prev.length > 1 ? prev.slice(0, -1) : prev));
+  };
+
+  const goFreeFromHome = () => {
+    const guided = drafts.guided;
+    setDrafts((prev) => ({
+      ...prev,
+      free: {
+        ...prev.free,
+        kit: [...new Set([...prev.free.kit, ...guided.kit])],
+        days: guided.days.length ? [...guided.days] : prev.free.days,
+        frequency: guided.frequency || prev.free.frequency || 2,
+      },
+    }));
+    go('edit', 'free');
+  };
+
+  const handleApplyPlan = async () => {
+    if (saving) return;
+    setSaving(true);
+    setErrorMsg(null);
+    try {
+      const preview = evaluateDraft(d);
+      await commitOnboardingPlan(d);
+      clearSavedDrafts();
+      const reduced =
+        typeof window !== 'undefined' &&
+        window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+      if (reduced) {
+        onComplete();
+        return;
+      }
+      const planName = preview.plan.name.trim() || 'Dein Trainingsplan';
+      const daysCount = preview.plan.days.length;
+      const unitsCount = preview.plan.units.length;
+      setHandoff({
+        planName,
+        meta: `${daysCount} ${daysCount === 1 ? 'Tag' : 'Tage'} · ${unitsCount} ${
+          unitsCount === 1 ? 'Einheit' : 'Einheiten'
+        } · lokal gespeichert`,
+        beat: 0,
+      });
+    } catch (err) {
+      setErrorMsg(
+        err instanceof Error ? err.message : 'Plan konnte nicht gespeichert werden.',
+      );
+      setSaving(false);
+    }
+  };
+
+  useEffect(() => {
+    if (!handoff) return;
+    const t1 = window.setTimeout(() => {
+      setHandoff((prev) => (prev ? { ...prev, beat: 1 } : null));
+    }, 2420);
+    const t2 = window.setTimeout(() => {
+      setHandoff(null);
+      onComplete();
+    }, 5180);
+    return () => {
+      window.clearTimeout(t1);
+      window.clearTimeout(t2);
+    };
+  }, [handoff !== null, onComplete]);
+
+  const handleBackupFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    setBackupStatus(null);
+    setErrorMsg(null);
+    try {
+      const text = await file.text();
+      await importFullBackup(text);
+      clearSavedDrafts();
+      setBackupStatus('Backup erfolgreich wiederhergestellt.');
+      onComplete();
+    } catch (err) {
+      setErrorMsg(
+        err instanceof Error ? err.message : 'Backup-Datei konnte nicht eingelesen werden.',
+      );
+    }
+  };
+
+  const evaluated = useMemo(() => evaluateDraft(d), [d]);
+  const guidedStep = (['week', 'past', 'gear'] as OnboardingScreen[]).indexOf(current.screen) + 1;
+  const isFirstScreen = history.length <= 1;
+  const guidedDraft = drafts.guided;
+  const canResumeGuided = Boolean(
+    guidedDraft.place || guidedDraft.days.length || guidedDraft.frequency || guidedDraft.duration,
+  );
+
+  const isCorrection =
+    ['week', 'past', 'gear'].includes(current.screen) &&
+    ['summary', 'result', 'edit', 'replacement'].includes(
+      history[history.length - 2]?.screen ?? '',
+    );
+
+  const equipmentSummaryText = (plan: OnboardingPlan) =>
+    plan.level === 'Standard'
+      ? splitGear
+      : requiredGear(plan)
+          .map((k) => gear[k]?.[0] ?? catalog.get(k)?.name ?? k)
+          .join(', ');
+
+  if (handoff) {
+    return (
+      <div
+        role="status"
+        aria-live="polite"
+        className="fixed inset-0 z-50 flex flex-col items-center justify-center px-8 text-center select-none pointer-events-none"
+        style={{
+          background:
+            'radial-gradient(120% 70% at 50% 42%, rgba(var(--app-action-rgb, 126, 178, 232), 0.14), rgba(6, 7, 10, 0.42) 72%)',
+        }}
+      >
+        {handoff.beat === 0 ? (
+          <div key="beat-0" className="animate-apple-resolve space-y-2.5 max-w-xs">
+            <p className="text-[12px] font-semibold uppercase tracking-[0.18em] text-white/55">
+              Einen Moment
+            </p>
+            <h1 className="text-[30px] leading-[1.12] font-semibold tracking-[-0.025em] text-white">
+              Alles wird für dich vorbereitet.
+            </h1>
+          </div>
+        ) : (
+          <div key="beat-1" className="animate-apple-resolve-long space-y-3 max-w-xs">
+            <p
+              className="text-[12px] font-semibold uppercase tracking-[0.18em]"
+              style={{ color: 'var(--app-action)' }}
+            >
+              Bereit zum Start
+            </p>
+            <h1 className="text-[31px] leading-[1.12] font-semibold tracking-[-0.025em] text-white">
+              {handoff.planName}
+            </h1>
+            <p className="text-[14px] text-white/75 tabular-nums">{handoff.meta}</p>
+          </div>
+        )}
+      </div>
+    );
+  }
+
+  return (
+    <div className="min-h-[100dvh] px-4 pt-safe pb-12 max-w-md mx-auto flex flex-col">
+      {/* Hidden JSON restore input for Welcome screen */}
+      <input
+        ref={fileInputRef}
+        type="file"
+        accept=".json,application/json"
+        className="hidden"
+        onChange={handleBackupFile}
+      />
+
+      {/* Top Navigation Bar */}
+      {(!isFirstScreen || canDismiss || current.screen === 'style') && (
+        <header className="flex items-center justify-between gap-3 mb-4 min-h-[40px]">
+          {!isFirstScreen ? (
+            <button
+              type="button"
+              onClick={back}
+              className="inline-flex items-center gap-1 rounded-full px-3 py-1.5 -ml-2 text-[14px] font-medium text-white/90 hover:bg-white/[0.06] active:scale-95 transition"
+            >
+              <ChevronLeft className="h-4 w-4" />
+              Zurück
+            </button>
+          ) : (
+            <span className="text-[12px] font-medium tracking-wide uppercase text-ink-tertiary">
+              Erscheinungsbild
+            </span>
+          )}
+
+          {guidedStep > 0 && (
+            <div className="flex items-center gap-1.5" aria-label={`Schritt ${guidedStep} von 3`}>
+              {[1, 2, 3].map((idx) => (
+                <span
+                  key={idx}
+                  className="h-1.5 rounded-full transition-all duration-200"
+                  style={{
+                    width: idx === guidedStep ? '22px' : '8px',
+                    backgroundColor:
+                      idx <= guidedStep ? 'var(--app-action)' : 'rgba(255,255,255,0.16)',
+                  }}
+                />
+              ))}
+            </div>
+          )}
+
+          {canDismiss && onDismiss ? (
+            <button
+              type="button"
+              onClick={onDismiss}
+              aria-label="Zurück zum Training"
+              className="inline-flex items-center gap-1 rounded-full bg-white/[0.07] border border-white/[0.08] px-3 py-1.5 text-[13px] font-medium text-white/85 active:scale-95 transition"
+            >
+              <X className="h-3.5 w-3.5" />
+              Schließen
+            </button>
+          ) : current.screen === 'style' ? (
+            <button
+              type="button"
+              onClick={() => go('welcome')}
+              className="text-[13px] font-medium text-ink-secondary hover:text-white px-2 py-1 active:scale-95 transition"
+            >
+              Überspringen
+            </button>
+          ) : (
+            <span className="w-8" />
+          )}
+        </header>
+      )}
+
+      {/* Main Step Content */}
+      <main
+        key={`${current.screen}:${current.kind}`}
+        className="animate-step-in flex-1 flex flex-col gap-5"
+      >
+        {errorMsg && (
+          <div
+            role="alert"
+            className="rounded-2xl border border-accent-red/35 bg-accent-red/12 px-4 py-3 text-[13px] text-white"
+          >
+            {errorMsg}
+          </div>
+        )}
+        {backupStatus && (
+          <div
+            role="status"
+            className="rounded-2xl border border-accent-green/35 bg-accent-green/12 px-4 py-3 text-[13px] text-white"
+          >
+            {backupStatus}
+          </div>
+        )}
+
+        {/* ── 0. STYLE PICKER (FIRST IMPRESSION) ── */}
+        {current.screen === 'style' && (
+          <div className="flex-1 flex flex-col justify-between gap-5 pt-2 pb-2">
+            <div className="space-y-2">
+              <h1 className="text-[32px] leading-[1.08] font-bold tracking-[-0.03em] text-white">
+                Wähle
+                <br />
+                <span style={{ color: 'var(--app-action)' }}>deinen Stil.</span>
+              </h1>
+              <p className="text-[14px] leading-relaxed text-ink-secondary max-w-[34ch]">
+                Farbwelt und Körperansicht gelten für die ganze App und sind jederzeit änderbar.
+              </p>
+            </div>
+
+            <div className="space-y-4">
+              <div className="grid grid-cols-2 gap-2.5" role="group" aria-label="Farbwelt wählen">
+                {STONE_ORDER.map((id) => {
+                  const active = id === stone;
+                  return (
+                    <button
+                      key={id}
+                      type="button"
+                      data-stone={id}
+                      aria-pressed={active}
+                      onClick={() => onSelectStone(id)}
+                      className={`app-stone-tile relative flex flex-col justify-between min-h-[108px] rounded-[20px] p-3.5 text-left transition-all active:scale-[0.98] ${
+                        active
+                          ? 'ring-2 ring-white/90 shadow-[0_12px_30px_rgba(0,0,0,0.48)]'
+                          : 'border border-white/[0.12] opacity-85 hover:opacity-100'
+                      }`}
+                    >
+                      <div className="flex justify-end">
+                        <span
+                          className={`h-5 w-5 rounded-full flex items-center justify-center transition ${
+                            active ? 'bg-white text-black' : 'border border-white/25 bg-black/20'
+                          }`}
+                        >
+                          {active && <Check className="h-3 w-3" strokeWidth={3} />}
+                        </span>
+                      </div>
+                      <div>
+                        <span className="block text-[15px] font-semibold text-white drop-shadow">
+                          {STONE_LABELS[id]}
+                        </span>
+                        <span className="block text-[11.5px] text-white/75 drop-shadow">
+                          {STONE_SUBTITLES[id]}
+                        </span>
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+
+              <section className="space-y-2">
+                <div className="flex items-baseline justify-between px-0.5">
+                  <span className="text-[12px] font-semibold uppercase tracking-wider text-ink-tertiary">
+                    Körperansicht
+                  </span>
+                  <span className="text-[11px] text-ink-tertiary">Optional</span>
+                </div>
+                <div
+                  className="grid grid-cols-3 gap-1.5 rounded-full border border-white/[0.09] bg-white/[0.04] p-1"
+                  role="group"
+                  aria-label="Körperansicht für deine Muskel-Übersicht"
+                >
+                  {bodyForms.map((form) => {
+                    const active = d.bodyForm === form;
+                    return (
+                      <button
+                        key={form}
+                        type="button"
+                        aria-pressed={active}
+                        onClick={() => setGlobalBodyForm(form)}
+                        className="h-9 rounded-full text-[13px] font-semibold transition active:scale-95"
+                        style={{
+                          backgroundColor: active ? 'var(--app-action)' : 'transparent',
+                          color: active ? '#0b0c0f' : 'rgba(255, 255, 255, 0.7)',
+                        }}
+                      >
+                        {form}
+                      </button>
+                    );
+                  })}
+                </div>
+                <p className="text-[11.5px] text-ink-tertiary px-0.5">
+                  Für deine spätere Muskel-Übersicht im Verlauf.
+                </p>
+              </section>
+            </div>
+
+            <div className="space-y-2 pt-1">
+              <button
+                type="button"
+                onClick={() => go('welcome')}
+                className="w-full h-[54px] rounded-full bg-white text-black text-[16px] font-semibold flex items-center justify-center gap-2 shadow-[0_10px_30px_rgba(0,0,0,0.35)] active:scale-[0.985] transition"
+              >
+                Weiter
+                <ArrowRight className="h-5 w-5" />
+              </button>
+              <button
+                type="button"
+                onClick={() => go('welcome')}
+                className="w-full py-2 text-[13px] font-medium text-ink-secondary hover:text-white transition"
+              >
+                Mit {STONE_LABELS[stone]} überspringen
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* ── 1. WELCOME ── */}
+        {current.screen === 'welcome' && (
+          <div className="flex-1 flex flex-col justify-between gap-8 pt-4 pb-2">
+            <div className="space-y-3">
+              <h1 className="text-[36px] leading-[1.06] font-bold tracking-[-0.03em] text-white">
+                Dein Training.
+                <br />
+                <span style={{ color: 'var(--app-action)' }}>Dein Rhythmus.</span>
+              </h1>
+              <p className="text-[16px] leading-relaxed text-ink-secondary max-w-[30ch]">
+                Finde einen Trainingsplan, der zu deinem Alltag passt — ganz ohne Konto.
+              </p>
+            </div>
+
+            <div className="space-y-3">
+              {canDismiss && onDismiss && (
+                <button
+                  type="button"
+                  onClick={onDismiss}
+                  className="w-full h-12 rounded-full border border-white/[0.12] bg-white/[0.06] text-[15px] font-semibold text-white active:scale-[0.985] transition"
+                >
+                  Zu meinem Training
+                </button>
+              )}
+
+              <button
+                type="button"
+                onClick={() => go(canResumeGuided ? 'summary' : 'week', 'guided')}
+                className="w-full h-[54px] rounded-full bg-white text-black text-[16px] font-semibold flex items-center justify-center gap-2 shadow-[0_10px_30px_rgba(0,0,0,0.35)] active:scale-[0.985] transition"
+              >
+                {canResumeGuided ? 'Einrichtung fortsetzen' : 'Plan finden'}
+                <ArrowRight className="h-5 w-5" />
+              </button>
+
+              <div className="apple-surface rounded-[22px] divide-y divide-white/[0.07] overflow-hidden">
+                <button
+                  type="button"
+                  onClick={() => go('templates')}
+                  className="w-full px-4 py-3.5 flex items-center gap-3 text-left active:bg-white/[0.05] transition"
+                >
+                  <span className="h-9 w-9 rounded-full bg-white/[0.07] flex items-center justify-center shrink-0">
+                    <Layers className="h-4 w-4 text-white/90" />
+                  </span>
+                  <span className="flex-1 min-w-0">
+                    <span className="block text-[15px] font-semibold text-white">
+                      Vorlagen ansehen
+                    </span>
+                    <span className="block text-[12px] text-ink-secondary">
+                      7 geprüfte Pläne · inkl. Torso/Limbs & Glutes
+                    </span>
+                  </span>
+                  <ArrowRight className="h-4 w-4 text-ink-tertiary shrink-0" />
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => go('edit', 'free')}
+                  className="w-full px-4 py-3.5 flex items-center gap-3 text-left active:bg-white/[0.05] transition"
+                >
+                  <span className="h-9 w-9 rounded-full bg-white/[0.07] flex items-center justify-center shrink-0">
+                    <Plus className="h-4 w-4 text-white/90" />
+                  </span>
+                  <span className="flex-1 min-w-0">
+                    <span className="block text-[15px] font-semibold text-white">
+                      Eigenen Plan erstellen
+                    </span>
+                    <span className="block text-[12px] text-ink-secondary">
+                      Freie Übungswahl & eigene Tage
+                    </span>
+                  </span>
+                  <ArrowRight className="h-4 w-4 text-ink-tertiary shrink-0" />
+                </button>
+              </div>
+
+              <div className="pt-2 flex flex-col items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => fileInputRef.current?.click()}
+                  className="inline-flex items-center gap-1.5 text-[14px] font-medium py-2 px-3 rounded-full text-white/85 hover:text-white active:scale-95 transition"
+                  style={{ color: 'var(--app-action)' }}
+                >
+                  <ArchiveRestore className="h-4 w-4" />
+                  Backup laden
+                </button>
+                <p className="text-[12px] text-ink-tertiary text-center">
+                  Speichert lokal auf diesem Gerät · Konto-Sync folgt später
+                </p>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* ── 2. GUIDED STEP 1: DEINE WOCHE ── */}
+        {current.screen === 'week' && (
+          <WeekStep
+            d={d}
+            patch={patch}
+            correction={isCorrection}
+            onNext={() => {
+              const home = d.place === places[1] || d.studio === 'Nein';
+              if (home) {
+                goFreeFromHome();
+              } else if (isCorrection) {
+                back();
+              } else {
+                go('past');
+              }
+            }}
+            onTemplates={() => go('templates')}
+            onFree={() => go('edit', 'free')}
+          />
+        )}
+
+        {/* ── 3. GUIDED STEP 2: ERFAHRUNG, ZIEL & KÖRPERFORM ── */}
+        {current.screen === 'past' && (
+          <PastStep
+            d={d}
+            patch={patch}
+            correction={isCorrection}
+            onNext={() => {
+              if (isCorrection) back();
+              else go('gear');
+            }}
+            onTemplates={() => go('templates')}
+            onFree={() => go('edit', 'free')}
+          />
+        )}
+
+        {/* ── 4. GUIDED STEP 3: AUSSTATTUNG ── */}
+        {current.screen === 'gear' && (
+          <GearStep
+            d={d}
+            patch={patch}
+            correction={isCorrection}
+            onOpenDevice={(id) => setSheet({ type: 'device', id })}
+            onNext={() => {
+              const hasRealConflict = evaluated.conflicts.some((c) => !c.unknown);
+              if (hasRealConflict) go('replacement');
+              else if (isCorrection) back();
+              else go('summary');
+            }}
+            onTemplates={() => go('templates')}
+            onFree={() => go('edit', 'free')}
+          />
+        )}
+
+        {/* ── 5. REPLACEMENT ── */}
+        {current.screen === 'replacement' && (
+          <ReplacementStep
+            d={d}
+            evaluated={evaluated}
+            onOpenSwap={(slotId) => setSheet({ type: 'swap', slotId })}
+            onCheckGear={() => go('gear')}
+            onContinue={() => go(evaluated.issue ? 'summary' : 'result')}
+            onTemplates={() => go('templates')}
+            onFree={() => go('edit', 'free')}
+          />
+        )}
+
+        {/* ── 6. SUMMARY ── */}
+        {current.screen === 'summary' && (
+          <SummaryStep
+            d={d}
+            evaluated={evaluated}
+            patch={patch}
+            onEditStyle={() => go('style')}
+            onEditWeek={() => go('week')}
+            onEditPast={() => go('past')}
+            onEditGear={() => go('gear')}
+            onContinue={() => go(evaluated.conflicts.length ? 'replacement' : 'result')}
+            onTemplates={() => go('templates')}
+            onFree={() => go('edit', 'free')}
+          />
+        )}
+
+        {/* ── 7. TEMPLATES (ALL 7) ── */}
+        {current.screen === 'templates' && (
+          <div className="space-y-4 pb-6">
+            <div>
+              <h1 className="text-[28px] font-bold tracking-tight text-white">Vorlagen</h1>
+              <p className="text-[14px] text-ink-secondary mt-1">
+                Wähle einen Plan als Ausgangspunkt. Deine Änderungen gelten nur für deine Kopie.
+              </p>
+            </div>
+            <div className="space-y-3">
+              {(d.bodyForm === 'Weiblich'
+                ? ([
+                    'glute_three',
+                    'glute_four',
+                    'upper_lower',
+                    'two',
+                    'three',
+                    'split',
+                    'ppl_ul',
+                  ] as const)
+                : templateKeys
+              ).map((kind) => {
+                const plan = buildTemplatePlan(kind);
+                return (
+                  <section
+                    key={kind}
+                    className="apple-surface rounded-[22px] p-4 space-y-2.5"
+                  >
+                    <div className="text-[11px] font-semibold uppercase tracking-wider text-ink-tertiary">
+                      {plan.level} · {plan.days.length} Tage · ca.{' '}
+                      {kind === 'split' ? '45–85 Min.' : plan.units[0].time}
+                    </div>
+                    <h2 className="text-[18px] font-semibold text-white">{plan.name}</h2>
+                    <p className="text-[13px] leading-relaxed text-ink-secondary">
+                      {templates[kind][1]}
+                    </p>
+                    <p className="text-[12px] font-medium text-white/80">
+                      {plan.units.map((u) => u.name).join(' · ')}
+                    </p>
+                    <p className="text-[11px] text-ink-tertiary">{equipmentSummaryText(plan)}</p>
+                    <button
+                      type="button"
+                      onClick={() => go('result', kind)}
+                      className="w-full h-11 rounded-full bg-white/[0.08] border border-white/[0.1] text-[14px] font-semibold text-white active:scale-[0.985] transition mt-1"
+                    >
+                      Vorlage ansehen
+                    </button>
+                  </section>
+                );
+              })}
+            </div>
+            <button
+              type="button"
+              onClick={() => go('edit', 'free')}
+              className="w-full py-2.5 text-[14px] font-medium text-center"
+              style={{ color: 'var(--app-action)' }}
+            >
+              Eigenen Plan erstellen
+            </button>
+          </div>
+        )}
+
+        {/* ── 8. RESULT / PREVIEW & ADOPT ── */}
+        {current.screen === 'result' && (
+          <ResultStep
+            d={d}
+            evaluated={evaluated}
+            stone={stone}
+            hasExistingData={hasExistingData}
+            saving={saving}
+            equipmentText={equipmentSummaryText(evaluated.plan)}
+            patch={patch}
+            onOpenLook={onOpenLook}
+            onApply={handleApplyPlan}
+            onEdit={() => go('edit')}
+            onSummary={() => go('summary')}
+            onTemplates={() => go('templates')}
+            onGear={() => go('gear')}
+            onOpenSwap={(slotId) => setSheet({ type: 'swap', slotId })}
+          />
+        )}
+
+        {/* ── 9. EDITOR (CUSTOMIZE OR FREE PLAN) ── */}
+        {current.screen === 'edit' && (
+          <EditorStep
+            d={d}
+            evaluated={evaluated}
+            patch={patch}
+            onOpenCatalog={() => setSheet({ type: 'catalog' })}
+            onOpenCustom={() => setSheet({ type: 'custom' })}
+            onOpenSwap={(slotId) => setSheet({ type: 'swap', slotId })}
+            onOpenSummary={() => go('summary')}
+            onPreview={() => go('result')}
+          />
+        )}
+      </main>
+
+      {/* ── PORTAL SHEETS ── */}
+      {sheet?.type === 'device' && (
+        <DeviceDetailSheet
+          id={sheet.id}
+          d={d}
+          patch={patch}
+          onSwitchDevice={(nextId) => setSheet({ type: 'device', id: nextId })}
+          onClose={() => {
+            const needsSwap = evaluated.conflicts.some(
+              (c) => !c.unknown && machine(c.id) === sheet.id,
+            );
+            setSheet(null);
+            if (needsSwap) go('replacement');
+          }}
+        />
+      )}
+
+      {sheet?.type === 'swap' && (
+        <SwapAlternativeSheet
+          slotId={sheet.slotId}
+          d={d}
+          isReplacementScreen={current.screen === 'replacement'}
+          patch={patch}
+          onClose={() => setSheet(null)}
+        />
+      )}
+
+      {sheet?.type === 'catalog' && (
+        <CatalogPickerSheet
+          d={d}
+          patch={patch}
+          onOpenCustom={() => setSheet({ type: 'custom' })}
+          onClose={() => setSheet(null)}
+        />
+      )}
+
+      {sheet?.type === 'custom' && (
+        <CustomExerciseSheet d={d} patch={patch} onClose={() => setSheet(null)} />
+      )}
+    </div>
+  );
+};
+
+/* ═══════════════════════════════════════════════════════════════
+   SHARED UI BUILDING BLOCKS
+   ═══════════════════════════════════════════════════════════════ */
+
+function ChoiceGrid<T extends string | number>({
+  items,
+  value,
+  onChange,
+  format,
+  vertical = false,
+}: {
+  items: readonly T[];
+  value: T | '';
+  onChange: (v: T) => void;
+  format?: (v: T) => string;
+  vertical?: boolean;
+}) {
+  if (vertical) {
+    return (
+      <div className="rounded-2xl bg-white/[0.035] divide-y divide-white/[0.06] overflow-hidden">
+        {items.map((item) => {
+          const active = value === item;
+          return (
+            <button
+              key={String(item)}
+              type="button"
+              aria-pressed={active}
+              onClick={() => onChange(item)}
+              className="w-full px-3.5 py-3 text-left text-[14px] font-medium flex items-center justify-between gap-2 transition active:bg-white/[0.05]"
+              style={{
+                backgroundColor: active
+                  ? 'rgba(var(--app-action-rgb, 126, 178, 232), 0.14)'
+                  : 'transparent',
+                color: active ? '#ffffff' : 'rgba(255, 255, 255, 0.78)',
+              }}
+            >
+              <span>{format ? format(item) : String(item)}</span>
+              {active && (
+                <Check className="h-4 w-4 shrink-0" style={{ color: 'var(--app-action)' }} />
+              )}
+            </button>
+          );
+        })}
+      </div>
+    );
+  }
+
+  return (
+    <div
+      className="grid gap-1 rounded-2xl bg-white/[0.045] p-1"
+      style={{ gridTemplateColumns: `repeat(${items.length}, minmax(0, 1fr))` }}
+    >
+      {items.map((item) => {
+        const active = value === item;
+        return (
+          <button
+            key={String(item)}
+            type="button"
+            aria-pressed={active}
+            onClick={() => onChange(item)}
+            className="h-10 rounded-xl px-1.5 text-[13.5px] font-semibold tabular-nums truncate transition active:scale-[0.97]"
+            style={{
+              backgroundColor: active ? 'var(--app-action)' : 'transparent',
+              color: active ? '#0b0c0f' : 'rgba(255, 255, 255, 0.72)',
+            }}
+          >
+            {format ? format(item) : String(item)}
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
+function WeekdayPicker({
+  d,
+  patch,
+}: {
+  d: OnboardingDraft;
+  patch: (u: Partial<OnboardingDraft>) => void;
+}) {
+  const proposed = d.frequency > 0 ? examples[Math.min(6, d.frequency - 1)] : undefined;
+  const note =
+    d.days.length >= 2
+      ? recoveryNotice(
+          d.days,
+          d.kind === 'guided' && (d.place === places[1] || d.studio === 'Nein')
+            ? 'free'
+            : d.kind,
+        )
+      : null;
+
+  return (
+    <section className="space-y-2.5">
+      <div className="flex items-baseline justify-between">
+        <h3 className="text-[13.5px] font-semibold text-white">Trainingstage</h3>
+        {d.kind === 'free' ? (
+          <span className="text-[12px] text-ink-secondary tabular-nums">
+            {d.days.length > 0 ? `${d.days.length}× pro Woche` : 'Tage wählen'}
+          </span>
+        ) : (
+          d.kind === 'guided' && <span className="text-[12px] text-ink-tertiary">Optional</span>
+        )}
+      </div>
+      <div className="grid grid-cols-7 gap-1">
+        {weekdays.map((label, idx) => {
+          const active = d.days.includes(idx);
+          return (
+            <button
+              key={label}
+              type="button"
+              aria-pressed={active}
+              onClick={() => {
+                const next = toggleItem(d.days, idx).sort((a, b) => a - b);
+                patch(d.kind === 'free' ? { days: next, frequency: next.length } : { days: next });
+              }}
+              className="h-10 w-10 mx-auto rounded-full text-[13px] font-semibold transition active:scale-90"
+              style={{
+                backgroundColor: active ? 'var(--app-action)' : 'rgba(255, 255, 255, 0.06)',
+                color: active ? '#0b0c0f' : 'rgba(255, 255, 255, 0.72)',
+              }}
+            >
+              {label}
+            </button>
+          );
+        })}
+      </div>
+
+      {note && (
+        <div
+          role="status"
+          className="border-l-2 pl-3 py-0.5 text-[12px] leading-relaxed text-ink-secondary"
+          style={{ borderColor: 'rgba(var(--app-action-rgb, 126, 178, 232), 0.55)' }}
+        >
+          <strong className="text-white/90 font-medium">{note.title} · </strong>
+          {note.body}
+        </div>
+      )}
+
+      {d.kind !== 'free' && d.days.length > 0 && d.frequency > 0 && d.days.length !== d.frequency && (
+        <p className="text-[12px] text-amber-300/90">
+          Du hast {d.days.length} von {d.frequency} Tagen gewählt. Passe die Auswahl oder die
+          Häufigkeit an.
+        </p>
+      )}
+
+      {d.kind !== 'free' && proposed && d.days.length === 0 && (
+        <button
+          type="button"
+          onClick={() => patch({ days: [...proposed] })}
+          className="w-full h-10 rounded-full border border-white/[0.1] bg-white/[0.05] text-[13px] font-medium text-white/90 active:scale-[0.985] transition"
+        >
+          {dayText(proposed)} übernehmen
+        </button>
+      )}
+    </section>
+  );
+}
+
+function ExtraKitSection({
+  d,
+  patch,
+}: {
+  d: OnboardingDraft;
+  patch: (u: Partial<OnboardingDraft>) => void;
+}) {
+  const [name, setName] = useState('');
+  const trimmed = name.trim();
+
+  const renderChip = (key: string) => {
+    const active = d.kit.includes(key);
+    return (
+      <button
+        key={key}
+        type="button"
+        aria-pressed={active}
+        onClick={() => patch({ kit: toggleItem(d.kit, key) })}
+        className="inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-[13px] font-medium transition active:scale-95"
+        style={{
+          backgroundColor: active
+            ? 'rgba(var(--app-action-rgb, 10, 132, 255), 0.18)'
+            : 'rgba(255, 255, 255, 0.05)',
+          border: active
+            ? '1px solid rgba(var(--app-action-rgb, 10, 132, 255), 0.5)'
+            : '1px solid rgba(255, 255, 255, 0.08)',
+          color: active ? '#ffffff' : 'rgba(255, 255, 255, 0.8)',
+        }}
+      >
+        {active ? <Check className="h-3.5 w-3.5" /> : <Plus className="h-3.5 w-3.5" />}
+        {Object.hasOwn(kitLabels, key) ? kitLabels[key] : key}
+      </button>
+    );
+  };
+
+  return (
+    <div className="space-y-4">
+      {extraGearGroups.map((group) => (
+        <div key={group.title} className="space-y-2">
+          <h4 className="text-[12px] font-semibold uppercase tracking-wider text-ink-tertiary">
+            {group.title}
+          </h4>
+          <div className="flex flex-wrap gap-1.5">
+            {Object.keys(group.items).map(renderChip)}
+          </div>
+        </div>
+      ))}
+      <div className="space-y-2">
+        <h4 className="text-[12px] font-semibold uppercase tracking-wider text-ink-tertiary">
+          Eigenes Gerät
+        </h4>
+        <div className="flex flex-wrap gap-1.5">
+          {d.kit.filter((id) => !Object.hasOwn(kitLabels, id)).map(renderChip)}
+        </div>
+        <form
+          className="flex gap-2"
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (trimmed && !d.kit.includes(trimmed)) {
+              patch({ kit: [...d.kit, trimmed] });
+              setName('');
+            }
+          }}
+        >
+          <input
+            type="text"
+            value={name}
+            maxLength={54}
+            onChange={(e) => setName(e.target.value)}
+            placeholder="Gerätename"
+            aria-label="Gerätename"
+            className="flex-1 rounded-xl bg-white/[0.06] border border-white/[0.09] px-3 py-2 text-[16px] text-white placeholder:text-ink-tertiary"
+          />
+          <button
+            type="submit"
+            disabled={!trimmed || d.kit.includes(trimmed)}
+            aria-label="Gerät hinzufügen"
+            className="h-11 w-11 rounded-xl bg-white/[0.09] border border-white/[0.1] flex items-center justify-center text-white disabled:opacity-35"
+          >
+            <Plus className="h-4 w-4" />
+          </button>
+        </form>
+      </div>
+    </div>
+  );
+}
+
+function AltPathLinks({
+  onTemplates,
+  onFree,
+}: {
+  onTemplates: () => void;
+  onFree: () => void;
+}) {
+  return (
+    <div className="flex items-center justify-center gap-5 pt-1 text-[13px] font-medium text-ink-secondary">
+      <button type="button" onClick={onTemplates} className="hover:text-white transition">
+        Vorlagen ansehen
+      </button>
+      <span className="text-white/20">·</span>
+      <button type="button" onClick={onFree} className="hover:text-white transition">
+        Eigenen Plan erstellen
+      </button>
+    </div>
+  );
+}
+
+/* ═══════════════════════════════════════════════════════════════
+   STEP SCREENS
+   ═══════════════════════════════════════════════════════════════ */
+
+function WeekStep({
+  d,
+  patch,
+  correction,
+  onNext,
+  onTemplates,
+  onFree,
+}: {
+  d: OnboardingDraft;
+  patch: (u: Partial<OnboardingDraft>) => void;
+  correction: boolean;
+  onNext: () => void;
+  onTemplates: () => void;
+  onFree: () => void;
+}) {
+  const issue = weekProblem(d);
+  const home = d.place === places[1] || d.studio === 'Nein';
+  const unsupported =
+    home || (d.frequency > 0 && ![2, 3, 4].includes(d.frequency)) || d.duration === 30;
+
+  return (
+    <div className="space-y-5 pb-6">
+      <div>
+        <h1 className="text-[28px] font-bold tracking-tight text-white">Deine Woche</h1>
+        <p className="text-[14px] text-ink-secondary mt-1">
+          Für zwei bis vier Studiotage ab 45 Minuten. Zu Hause kannst du frei planen.
+        </p>
+      </div>
+
+      <div className="apple-surface rounded-[22px] p-4 space-y-5">
+        <section className="space-y-2.5">
+          <h3 className="text-[14px] font-semibold text-white">Wo trainierst du?</h3>
+          <ChoiceGrid items={places} value={d.place} onChange={(place) => patch({ place })} />
+          {d.place === places[2] && (
+            <div className="pt-2 space-y-2">
+              <h4 className="text-[13px] font-medium text-ink-secondary">
+                Kannst du alle geplanten Einheiten im Studio machen?
+              </h4>
+              <ChoiceGrid
+                items={['Ja', 'Nein'] as const}
+                value={d.studio}
+                onChange={(studio) => patch({ studio })}
+              />
+            </div>
+          )}
+        </section>
+
+        <section className="space-y-2.5">
+          <h3 className="text-[14px] font-semibold text-white">Wie oft pro Woche?</h3>
+          <ChoiceGrid
+            items={[1, 2, 3, 4, 5, 6] as const}
+            value={d.frequency || ''}
+            format={(n) => (n === 6 ? '6+' : String(n))}
+            onChange={(frequency) => patch({ frequency })}
+          />
+        </section>
+
+        <section className="space-y-2.5">
+          <h3 className="text-[14px] font-semibold text-white">Minuten pro Einheit</h3>
+          <ChoiceGrid
+            items={minutes}
+            value={d.duration || ''}
+            format={(n) => (n === 90 ? '90+' : String(n))}
+            onChange={(duration) => patch({ duration })}
+          />
+        </section>
+
+        <WeekdayPicker d={d} patch={patch} />
+      </div>
+
+      {home ? (
+        <div className="apple-surface rounded-[22px] p-4 space-y-4">
+          <p className="text-[13px] leading-relaxed text-ink-secondary">
+            Für zu Hause gibt es noch keine geprüfte Vorlage. Wähle deine Ausstattung und erstelle
+            einen freien Plan.
+          </p>
+          <ExtraKitSection d={d} patch={patch} />
+        </div>
+      ) : (
+        (unsupported || d.days.length > 0) &&
+        issue && (
+          <p className="rounded-2xl border border-white/[0.08] bg-white/[0.04] px-3.5 py-2.5 text-[13px] text-amber-200/90">
+            {issue}
+          </p>
+        )
+      )}
+
+      <button
+        type="button"
+        disabled={!home && Boolean(issue)}
+        onClick={onNext}
+        className="w-full h-[52px] rounded-full bg-white text-black text-[16px] font-semibold disabled:opacity-35 active:scale-[0.985] transition"
+      >
+        {home ? 'Frei planen' : correction ? 'Fertig' : 'Weiter'}
+      </button>
+
+      {!home && <AltPathLinks onTemplates={onTemplates} onFree={onFree} />}
+    </div>
+  );
+}
+
+function PastStep({
+  d,
+  patch,
+  correction,
+  onNext,
+  onTemplates,
+  onFree,
+}: {
+  d: OnboardingDraft;
+  patch: (u: Partial<OnboardingDraft>) => void;
+  correction: boolean;
+  onNext: () => void;
+  onTemplates: () => void;
+  onFree: () => void;
+}) {
+  return (
+    <div className="space-y-5 pb-6">
+      <div>
+        <h1 className="text-[28px] font-bold tracking-tight text-white">
+          Dein bisheriges Training
+        </h1>
+        <p className="text-[14px] text-ink-secondary mt-1">
+          Danach richten sich Satzanzahl, Übungsauswahl und Plan-Vorschlag.
+        </p>
+      </div>
+
+      <div className="apple-surface rounded-[22px] p-4 space-y-5">
+        <section className="space-y-2.5">
+          <h3 className="text-[14px] font-semibold text-white">Wie hast du zuletzt trainiert?</h3>
+          <ChoiceGrid
+            vertical
+            items={practice}
+            value={d.experience}
+            onChange={(experience) => patch({ experience })}
+          />
+        </section>
+
+        <section className="space-y-2.5">
+          <h3 className="text-[14px] font-semibold text-white">Dein Ziel</h3>
+          <ChoiceGrid
+            vertical
+            items={goals}
+            value={d.goal}
+            onChange={(goal) => patch({ goal })}
+          />
+        </section>
+      </div>
+
+      <button
+        type="button"
+        disabled={!d.experience}
+        onClick={onNext}
+        className="w-full h-[52px] rounded-full bg-white text-black text-[16px] font-semibold disabled:opacity-35 active:scale-[0.985] transition"
+      >
+        {correction ? 'Fertig' : 'Weiter'}
+      </button>
+
+      <AltPathLinks onTemplates={onTemplates} onFree={onFree} />
+    </div>
+  );
+}
+
+function GearStep({
+  d,
+  patch,
+  correction,
+  onOpenDevice,
+  onNext,
+  onTemplates,
+  onFree,
+}: {
+  d: OnboardingDraft;
+  patch: (u: Partial<OnboardingDraft>) => void;
+  correction: boolean;
+  onOpenDevice: (id: string) => void;
+  onNext: () => void;
+  onTemplates: () => void;
+  onFree: () => void;
+}) {
+  const { plan, conflicts } = evaluateDraft(d);
+  const templateKeysForGear = requiredGear(
+    buildTemplatePlan(guidedTemplate(d.frequency, d.goal)),
+  ).filter((k) => Object.hasOwn(gear, k));
+  const pending = templateKeysForGear.filter((k) => !d.available[k]);
+  const extra = [
+    ...new Set([
+      ...requiredGear(plan),
+      ...conflicts.flatMap((c) => (c.unknown ? [] : (alternatives[c.id] ?? []).map(machine))),
+    ]),
+  ].filter((k) => Object.hasOwn(gear, k) && !templateKeysForGear.includes(k) && allowedExercise(d, k));
+  const openCount = templateKeysForGear.filter(
+    (k) => !d.available[k] || d.available[k] === 'Unsicher',
+  ).length;
+  const hasRealConflict = conflicts.some((c) => !c.unknown);
+
+  const renderDeviceRow = (key: string) => {
+    const value = d.available[key];
+    const excluded = Object.keys(alternatives).some(
+      (id) => machine(id) === key && !allowedExercise(d, id),
+    );
+    return (
+      <div key={key} className="flex items-center gap-2.5 px-3.5 py-2.5">
+        <button
+          type="button"
+          aria-label={`${gear[key][0]} vorhanden`}
+          aria-pressed={value === 'Vorhanden'}
+          onClick={() =>
+            value && value !== 'Vorhanden'
+              ? onOpenDevice(key)
+              : patch({
+                  available: {
+                    ...d.available,
+                    [key]: value === 'Vorhanden' ? 'Unsicher' : 'Vorhanden',
+                  },
+                })
+          }
+          className="h-8 w-8 rounded-full flex items-center justify-center shrink-0 transition active:scale-90"
+          style={{
+            backgroundColor:
+              value === 'Vorhanden'
+                ? 'rgba(var(--app-action-rgb, 10, 132, 255), 0.22)'
+                : 'rgba(255, 255, 255, 0.06)',
+            border:
+              value === 'Vorhanden'
+                ? '1px solid rgba(var(--app-action-rgb, 10, 132, 255), 0.65)'
+                : '1px solid rgba(255, 255, 255, 0.14)',
+            color: value === 'Vorhanden' ? 'var(--app-action)' : 'rgba(255,255,255,0.65)',
+          }}
+        >
+          {value === 'Vorhanden' ? (
+            <Check className="h-4 w-4" strokeWidth={2.5} />
+          ) : value === 'Fehlt' ? (
+            <Minus className="h-4 w-4" />
+          ) : null}
+        </button>
+
+        <button
+          type="button"
+          onClick={() => onOpenDevice(key)}
+          className="flex-1 min-w-0 flex items-center justify-between gap-2 py-1 text-left"
+        >
+          <span className="min-w-0">
+            <span className="block text-[14px] font-medium text-white truncate">
+              {gear[key][0]}
+            </span>
+            {(excluded || (value && value !== 'Vorhanden')) && (
+              <span className="block text-[12px] text-amber-300/90">
+                {excluded ? 'Persönlicher Ausschluss' : value}
+              </span>
+            )}
+          </span>
+          <ChevronRight className="h-4 w-4 text-ink-tertiary shrink-0" />
+        </button>
+      </div>
+    );
+  };
+
+  return (
+    <div className="space-y-4 pb-6">
+      <div>
+        <h1 className="text-[28px] font-bold tracking-tight text-white">Deine Ausstattung</h1>
+        <p className="text-[14px] text-ink-secondary mt-1">
+          Setze einen Haken für vorhandene Geräte. Tippe auf den Namen für Infos und Alternativen.
+        </p>
+      </div>
+
+      {pending.length > 0 && (
+        <button
+          type="button"
+          onClick={() =>
+            patch({
+              available: {
+                ...d.available,
+                ...Object.fromEntries(pending.map((k) => [k, 'Vorhanden' as EquipmentStatus])),
+              },
+            })
+          }
+          className="w-full h-11 rounded-full border border-white/[0.12] bg-white/[0.06] text-[14px] font-semibold text-white active:scale-[0.985] transition"
+        >
+          {pending.length === templateKeysForGear.length
+            ? 'Alle Geräte vorhanden'
+            : 'Übrige Geräte vorhanden'}
+        </button>
+      )}
+
+      {gearGroupLabels.map((groupLabel, groupIdx) => {
+        const items = templateKeysForGear.filter((k) => gear[k][1] === groupIdx);
+        if (!items.length) return null;
+        return (
+          <section key={groupLabel} className="space-y-2">
+            <h3 className="text-[12px] font-semibold uppercase tracking-wider text-ink-tertiary px-1">
+              {groupLabel}
+            </h3>
+            <div className="apple-surface rounded-[20px] divide-y divide-white/[0.06]">
+              {items.map(renderDeviceRow)}
+            </div>
+          </section>
+        );
+      })}
+
+      {extra.length > 0 && (
+        <section className="space-y-2">
+          <h3 className="text-[12px] font-semibold uppercase tracking-wider text-ink-tertiary px-1">
+            Mögliche Alternativen
+          </h3>
+          <div className="apple-surface rounded-[20px] divide-y divide-white/[0.06]">
+            {extra.map(renderDeviceRow)}
+          </div>
+        </section>
+      )}
+
+      <details className="apple-surface rounded-[20px] p-4">
+        <summary className="flex items-center justify-between cursor-pointer list-none text-[14px] font-semibold text-white">
+          <span>Weitere Ausstattung · {d.kit.length}</span>
+          <ChevronDown className="h-4 w-4 text-ink-secondary" />
+        </summary>
+        <p className="text-[12px] text-ink-secondary mt-2 mb-3">
+          Für deinen eigenen Plan. Nur ausdrücklich bestätigte Geräte zählen beim Ersatz.
+        </p>
+        <ExtraKitSection d={d} patch={patch} />
+      </details>
+
+      <p className="text-[12px] text-ink-secondary text-center" aria-live="polite">
+        {openCount} von {templateKeysForGear.length} Geräten offen
+      </p>
+
+      <button
+        type="button"
+        onClick={onNext}
+        className="w-full h-[52px] rounded-full bg-white text-black text-[16px] font-semibold active:scale-[0.985] transition"
+      >
+        {hasRealConflict ? 'Ersatz wählen' : correction ? 'Fertig' : 'Angaben prüfen'}
+      </button>
+
+      <AltPathLinks onTemplates={onTemplates} onFree={onFree} />
+    </div>
+  );
+}
+
+function ReplacementStep({
+  evaluated,
+  onOpenSwap,
+  onCheckGear,
+  onContinue,
+  onTemplates,
+  onFree,
+}: {
+  d: OnboardingDraft;
+  evaluated: ReturnType<typeof evaluateDraft>;
+  onOpenSwap: (slotId: string) => void;
+  onCheckGear: () => void;
+  onContinue: () => void;
+  onTemplates: () => void;
+  onFree: () => void;
+}) {
+  const { conflicts, changes, issue } = evaluated;
+  const known = conflicts.filter((c) => !c.unknown);
+  const grouped = known.filter((c, i) => known.findIndex((x) => x.id === c.id) === i);
+  const hasUnknown = conflicts.some((c) => c.unknown);
+
+  return (
+    <div className="space-y-4 pb-6">
+      <div>
+        <h1 className="text-[28px] font-bold tracking-tight text-white">Ersatz wählen</h1>
+        <p className="text-[14px] text-ink-secondary mt-1" role="status">
+          {!conflicts.length
+            ? 'Alle betroffenen Übungen sind geklärt.'
+            : known.some((c) => c.options.length)
+              ? 'Bestätige die passende Ausführung. Die Satzanzahl bleibt gleich.'
+              : 'Für diesen Plan fehlt noch eine passende Übung.'}
+        </p>
+      </div>
+
+      {grouped.map((c) => (
+        <section key={c.id} className="apple-surface rounded-[22px] p-4 space-y-2.5">
+          <div className="text-[12px] text-ink-tertiary">
+            {known
+              .filter((x) => x.id === c.id)
+              .map((x) => x.key)
+              .join(' · ')}{' '}
+            · {gear[machine(c.id)]?.[0] ?? c.id}
+          </div>
+          <h2 className="text-[17px] font-semibold text-white">{exercise(c.id).name}</h2>
+          {c.options.length ? (
+            <button
+              type="button"
+              onClick={() => onOpenSwap(c.key)}
+              className="w-full h-11 rounded-full bg-white text-black text-[14px] font-semibold active:scale-[0.985] transition"
+            >
+              Alternative wählen
+              {c.options.length === 1 ? ` · ${gear[machine(c.options[0])]?.[0] ?? ''}` : ''}
+            </button>
+          ) : (
+            <p className="text-[13px] text-amber-200/90">
+              {c.id === 'lat_machine'
+                ? 'Für den vertikalen Zug fehlt eine geeignete Latzugmaschine oder ein Kabelzug mit passendem Griff.'
+                : 'Kein geprüfter Ersatz verfügbar.'}
+            </p>
+          )}
+        </section>
+      ))}
+
+      {changes.length > 0 && (
+        <div className="apple-surface rounded-[20px] divide-y divide-white/[0.06]">
+          {changes.map((c) => (
+            <button
+              key={c.key}
+              type="button"
+              onClick={() => onOpenSwap(c.key)}
+              className="w-full px-4 py-3 flex items-center justify-between gap-2 text-left"
+            >
+              <span className="text-[14px] font-medium text-white">{exercise(c.to).name}</span>
+              <span className="text-[12px] text-accent-green font-semibold">{c.key} ✓</span>
+            </button>
+          ))}
+        </div>
+      )}
+
+      {hasUnknown && (
+        <p className="rounded-2xl border border-white/[0.08] bg-white/[0.04] px-3.5 py-2.5 text-[13px] text-ink-secondary">
+          Gerät noch offen:{' '}
+          {[
+            ...new Set(
+              conflicts
+                .filter((c) => c.unknown)
+                .map((c) => gear[machine(c.id)]?.[0] ?? c.id),
+            ),
+          ].join(', ')}
+        </p>
+      )}
+
+      {!conflicts.length && (
+        <button
+          type="button"
+          onClick={onContinue}
+          className="w-full h-[52px] rounded-full bg-white text-black text-[16px] font-semibold active:scale-[0.985] transition"
+        >
+          {issue ? 'Angaben prüfen' : 'Weiter'}
+        </button>
+      )}
+
+      <button
+        type="button"
+        onClick={onCheckGear}
+        className="w-full h-11 rounded-full border border-white/[0.12] bg-white/[0.06] text-[14px] font-semibold text-white"
+      >
+        Ausstattung prüfen
+      </button>
+
+      {conflicts.length > 0 && <AltPathLinks onTemplates={onTemplates} onFree={onFree} />}
+    </div>
+  );
+}
+
+function SummaryStep({
+  d,
+  evaluated,
+  patch,
+  onEditStyle,
+  onEditWeek,
+  onEditPast,
+  onEditGear,
+  onContinue,
+  onTemplates,
+  onFree,
+}: {
+  d: OnboardingDraft;
+  evaluated: ReturnType<typeof evaluateDraft>;
+  patch: (u: Partial<OnboardingDraft>) => void;
+  onEditStyle: () => void;
+  onEditWeek: () => void;
+  onEditPast: () => void;
+  onEditGear: () => void;
+  onContinue: () => void;
+  onTemplates: () => void;
+  onFree: () => void;
+}) {
+  const { conflicts } = evaluated;
+  const problem = weekProblem(d);
+  const devices = requiredGear(buildTemplatePlan(guidedTemplate(d.frequency, d.goal))).filter((k) =>
+    Object.hasOwn(gear, k),
+  );
+  const openDevices = devices.filter((k) => !d.available[k] || d.available[k] === 'Unsicher');
+  const proposed = d.frequency > 0 ? examples[Math.min(6, d.frequency - 1)] : undefined;
+  const expShort =
+    ['Einstieg', 'Nach Pause', 'Regelmäßig', 'Unsicher'][
+      (practice as readonly string[]).indexOf(d.experience)
+    ] ?? 'Offen';
+
+  const summaryRows: Array<{ title: string; info: string; onClick: () => void }> = [
+    { title: 'Trainingsort', info: d.place || 'Offen', onClick: onEditWeek },
+    {
+      title: 'Pro Woche',
+      info: d.frequency === 6 ? '6+' : d.frequency ? `${d.frequency}×` : 'Offen',
+      onClick: onEditWeek,
+    },
+    { title: 'Tage', info: dayText(d.days) || 'Offen', onClick: onEditWeek },
+    {
+      title: 'Dauer',
+      info: d.duration ? `${d.duration}${d.duration === 90 ? '+' : ''} Min.` : 'Offen',
+      onClick: onEditWeek,
+    },
+    { title: 'Erfahrung', info: expShort, onClick: onEditPast },
+    { title: 'Ziel', info: d.goal, onClick: onEditPast },
+    { title: '3D-Körperform', info: d.bodyForm, onClick: onEditStyle },
+  ];
+
+  if (!problem) {
+    summaryRows.push({
+      title: 'Ausstattung',
+      info: openDevices.length
+        ? `${openDevices.length} offen`
+        : conflicts.length
+          ? 'Anpassung nötig'
+          : `${devices.length} Geräte geprüft`,
+      onClick: onEditGear,
+    });
+  }
+
+  return (
+    <div className="space-y-4 pb-6">
+      <div>
+        <h1 className="text-[28px] font-bold tracking-tight text-white">Deine Angaben</h1>
+        <p className="text-[14px] text-ink-secondary mt-1">
+          Tippe auf eine Angabe, um sie zu ändern.
+        </p>
+      </div>
+
+      <div className="apple-surface rounded-[22px] divide-y divide-white/[0.06]">
+        {summaryRows.map((row) => (
+          <button
+            key={row.title}
+            type="button"
+            onClick={row.onClick}
+            className="w-full px-4 py-3 flex items-center justify-between gap-3 text-left active:bg-white/[0.04] transition"
+          >
+            <span className="text-[14px] font-medium text-white shrink-0">{row.title}</span>
+            <span className="flex items-center gap-1.5 min-w-0 text-[13px] text-ink-secondary">
+              <span className="truncate">{row.info}</span>
+              <ChevronRight className="h-4 w-4 text-ink-tertiary shrink-0" />
+            </span>
+          </button>
+        ))}
+      </div>
+
+      {!problem && d.days.length === 0 && proposed && (
+        <button
+          type="button"
+          onClick={() => patch({ days: [...proposed] })}
+          className="w-full h-11 rounded-full border border-white/[0.12] bg-white/[0.06] text-[14px] font-semibold text-white"
+        >
+          Vorschlag bestätigen · {dayText(proposed)}
+        </button>
+      )}
+
+      {problem ? (
+        <p className="rounded-2xl border border-white/[0.08] bg-white/[0.04] px-3.5 py-2.5 text-[13px] text-amber-200/90">
+          {problem}
+        </p>
+      ) : !d.experience ? (
+        <p className="rounded-2xl border border-white/[0.08] bg-white/[0.04] px-3.5 py-2.5 text-[13px] text-amber-200/90">
+          Wähle unter „Erfahrung“, wie du zuletzt trainiert hast.
+        </p>
+      ) : openDevices.length > 0 ? (
+        <p className="rounded-2xl border border-white/[0.08] bg-white/[0.04] px-3.5 py-2.5 text-[13px] text-amber-200/90">
+          Noch offen: {openDevices.map((k) => gear[k][0]).join(', ')}
+        </p>
+      ) : (
+        conflicts.length > 0 && (
+          <p className="rounded-2xl border border-white/[0.08] bg-white/[0.04] px-3.5 py-2.5 text-[13px] text-ink-secondary">
+            Im nächsten Schritt prüfen wir, für welche Übungen es Alternativen gibt.
+          </p>
+        )
+      )}
+
+      <button
+        type="button"
+        disabled={Boolean(problem) || !d.days.length || !d.experience || openDevices.length > 0}
+        onClick={onContinue}
+        className="w-full h-[52px] rounded-full bg-white text-black text-[16px] font-semibold disabled:opacity-35 active:scale-[0.985] transition"
+      >
+        {conflicts.length ? 'Ersatz wählen' : 'Trainingsplan finden'}
+      </button>
+
+      <AltPathLinks onTemplates={onTemplates} onFree={onFree} />
+    </div>
+  );
+}
+
+function UnitAccordion({
+  unit,
+  d,
+  editable = false,
+  conflicts = [],
+  onOpenSwap,
+}: {
+  unit: OnboardingUnit;
+  d: OnboardingDraft;
+  editable?: boolean;
+  conflicts?: Array<{ key: string }>;
+  onOpenSwap?: (slotId: string) => void;
+}) {
+  return (
+    <details className="group">
+      <summary className="px-4 py-3.5 flex items-center justify-between gap-2 cursor-pointer list-none">
+        <span className="min-w-0">
+          <span className="block text-[15px] font-semibold text-white">{unit.name}</span>
+          <span className="block text-[12px] text-ink-secondary tabular-nums">
+            {totalSetsOf(unit)} Sätze · {unit.time}
+          </span>
+        </span>
+        <ChevronDown className="h-4 w-4 text-ink-tertiary shrink-0 transition-transform group-open:rotate-180" />
+      </summary>
+      <div className="px-4 pb-3.5 pt-1 border-t border-white/[0.05] space-y-2.5">
+        <p className="text-[11px] text-ink-tertiary">
+          {[...new Set(unit.slots.map((slot) => describeExercise(d, slot.primaryExerciseId).muscle))].join(
+            ' · ',
+          )}
+        </p>
+        {unit.slots.map((slot, i) => (
+          <div key={slot.slotId} className="flex items-start gap-2.5 text-[13px]">
+            <span className="w-5 text-[12px] text-ink-tertiary tabular-nums pt-0.5">{i + 1}</span>
+            <div className="flex-1 min-w-0">
+              {conflicts.some((c) => c.key === slot.slotId) && (
+                <span className="block text-[11px] font-semibold text-amber-300">Noch offen</span>
+              )}
+              <span className="block font-medium text-white">
+                {describeExercise(d, slot.primaryExerciseId).name}
+              </span>
+              <span className="block text-[12px] text-ink-secondary tabular-nums">
+                {slotPrescription(d, slot)} · {exerciseDetail(d, slot.primaryExerciseId) ?? 'Wdh.'} ·{' '}
+                {slot.restSeconds} s Pause
+              </span>
+              {slot.supersetWithNext && (
+                <span className="block text-[11px] text-ink-tertiary mt-0.5">
+                  Supersatz mit der nächsten Übung
+                </span>
+              )}
+              {editable && onOpenSwap && (
+                <button
+                  type="button"
+                  onClick={() => onOpenSwap(slot.slotId)}
+                  className="text-[12px] font-medium mt-1"
+                  style={{ color: 'var(--app-action)' }}
+                >
+                  {d.swaps[slot.slotId] ? 'Übung ändern (getauscht)' : 'Übung tauschen'}
+                </button>
+              )}
+            </div>
+          </div>
+        ))}
+      </div>
+    </details>
+  );
+}
+
+function ResultStep({
+  d,
+  evaluated,
+  stone,
+  hasExistingData,
+  saving,
+  equipmentText,
+  patch,
+  onOpenLook,
+  onApply,
+  onEdit,
+  onSummary,
+  onTemplates,
+  onGear,
+  onOpenSwap,
+}: {
+  d: OnboardingDraft;
+  evaluated: ReturnType<typeof evaluateDraft>;
+  stone: StoneTheme;
+  hasExistingData: boolean;
+  saving: boolean;
+  equipmentText: string;
+  patch: (u: Partial<OnboardingDraft>) => void;
+  onOpenLook: () => void;
+  onApply: () => void;
+  onEdit: () => void;
+  onSummary: () => void;
+  onTemplates: () => void;
+  onGear: () => void;
+  onOpenSwap: (slotId: string) => void;
+}) {
+  const { plan, issue, ready, conflicts, changes, caution, fallback, recommended } = evaluated;
+  const guided = d.kind === 'guided';
+  const free = d.kind === 'free';
+  const unit = plan.units[0];
+  const upcomingDates = upcomingPreviewDates(plan.days, plan.days.length);
+
+  return (
+    <div className="space-y-4 pb-8">
+      <div className="space-y-1">
+        <div className="text-[11px] font-semibold uppercase tracking-wider text-ink-tertiary">
+          {guided
+            ? recommended
+              ? 'Deine Empfehlung'
+              : 'Persönlicher Entwurf'
+            : free
+              ? 'Vorschau'
+              : 'Deine Vorlage'}{' '}
+          · {plan.level}
+        </div>
+        <h1 className="text-[28px] font-bold tracking-tight text-white">
+          {plan.name || 'Unbenannter Plan'}
+        </h1>
+        <p className="text-[14px] text-ink-secondary">
+          {plan.days.length}× pro Woche · {d.kind === 'split' ? 'ca. 45–85 Min.' : unit.time}
+        </p>
+      </div>
+
+      {issue && (
+        <p className="rounded-2xl border border-amber-400/25 bg-amber-400/10 px-3.5 py-2.5 text-[13px] text-amber-200">
+          {issue}
+        </p>
+      )}
+
+      {fallback && (
+        <div className="apple-surface rounded-[20px] p-4 space-y-2.5">
+          <h3 className="text-[15px] font-semibold text-white">Basis statt Aufbau</h3>
+          <p className="text-[13px] text-ink-secondary">
+            Für Aufbau brauchst du bis zu {d.frequency === 2 ? 55 : 50} Minuten. Mit der Basis
+            schaffst du alle fünf Übungen in 25–45 Minuten.
+          </p>
+          <button
+            type="button"
+            onClick={() => patch({ basis: !d.basis })}
+            className="w-full h-10 rounded-full border border-white/[0.12] bg-white/[0.06] text-[13px] font-semibold text-white"
+          >
+            {d.basis ? 'Basis bestätigt ✓' : 'Basis verwenden'}
+          </button>
+        </div>
+      )}
+
+      {conflicts.length > 0 && (
+        <section className="apple-surface rounded-[20px] p-4 space-y-3">
+          <h3 className="text-[15px] font-semibold text-white">Offene Übungen klären</h3>
+          {conflicts.map((c) => (
+            <div key={c.key} className="space-y-1.5 border-t border-white/[0.06] pt-2.5">
+              <div className="text-[13px] font-semibold text-white">
+                {c.key} · {exercise(c.id).name}
+              </div>
+              {c.options.length > 0 && !c.unknown ? (
+                <button
+                  type="button"
+                  onClick={() => onOpenSwap(c.key)}
+                  className="text-[13px] font-medium"
+                  style={{ color: 'var(--app-action)' }}
+                >
+                  Alternative prüfen · {gear[machine(c.options[0])]?.[0] ?? ''}
+                </button>
+              ) : (
+                <p className="text-[12px] text-ink-secondary">Ausstattung noch unklar.</p>
+              )}
+            </div>
+          ))}
+          <button
+            type="button"
+            onClick={onGear}
+            className="w-full h-10 rounded-full bg-white/[0.08] text-[13px] font-semibold text-white"
+          >
+            Ausstattung überprüfen
+          </button>
+        </section>
+      )}
+
+      {changes.length > 0 && (
+        <section className="apple-surface rounded-[20px] p-4 space-y-2">
+          <h3 className="text-[13px] font-semibold text-white">Deine Anpassungen</h3>
+          {changes.map((c) => (
+            <div key={c.key} className="text-[13px]">
+              <strong className="text-white">
+                {c.key} · {exercise(c.to).name}
+              </strong>
+              <span className="block text-[12px] text-ink-secondary">
+                Statt {exercise(c.from).name}. {focusNotes[c.to] ?? ''}
+              </span>
+            </div>
+          ))}
+        </section>
+      )}
+
+      {upcomingDates.length > 0 && (
+        <section className="space-y-2">
+          <h3 className="text-[12px] font-semibold uppercase tracking-wider text-ink-tertiary px-1">
+            Deine nächsten Termine
+          </h3>
+          <div className="apple-surface rounded-[20px] divide-y divide-white/[0.06]">
+            {upcomingDates.map((dateStr, i) => (
+              <div key={dateStr} className="px-4 py-2.5 flex items-center justify-between text-[13px]">
+                <span className="font-medium text-white">
+                  {plan.units[i % plan.units.length].name}
+                </span>
+                <span className="text-ink-secondary tabular-nums">{dateStr}</span>
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
+
+      {caution && (
+        <div
+          role="status"
+          className="rounded-2xl border border-white/[0.09] bg-white/[0.04] px-3.5 py-2.5 text-[12px] text-ink-secondary"
+        >
+          <strong className="block text-white font-semibold mb-0.5">{caution.title}</strong>
+          {caution.body}
+        </div>
+      )}
+
+      {guided && !issue && !caution && (
+        <p className="text-[13px] leading-relaxed text-ink-secondary px-1">
+          {d.experience === practice[2]
+            ? plan.level === 'Aufbau'
+              ? 'Du trainierst regelmäßig und hast Zeit für zusätzliche Sätze zum Muskelaufbau.'
+              : 'Du trainierst regelmäßig. Mit zwei Sätzen pro Übung verteilst du das Training ausgewogen auf deine Studiotage.'
+            : 'Du beginnst mit weniger Sätzen und hast Zeit, die Geräte und dein Arbeitsgewicht kennenzulernen.'}{' '}
+          Pro Einheit sind es {totalSetsOf(unit)} Arbeitssätze.
+        </p>
+      )}
+
+      <section className="space-y-2">
+        <h3 className="text-[12px] font-semibold uppercase tracking-wider text-ink-tertiary px-1">
+          Trainingseinheiten
+        </h3>
+        <div className="apple-surface rounded-[22px] divide-y divide-white/[0.06]">
+          {plan.units.map((u) => (
+            <UnitAccordion key={u.code} unit={u} d={d} conflicts={conflicts} />
+          ))}
+        </div>
+      </section>
+
+      {!free && (
+        <div className="px-1 space-y-1">
+          <h3 className="text-[12px] font-semibold uppercase tracking-wider text-ink-tertiary">
+            Ausstattung
+          </h3>
+          <p className="text-[13px] text-ink-secondary">{equipmentText}</p>
+        </div>
+      )}
+
+      <StoneLookRow stone={stone} onOpen={onOpenLook} />
+
+      {hasExistingData && (
+        <p className="text-[12px] text-ink-secondary text-center px-2">
+          Deine bisherigen Trainings- und Körperdaten bleiben vollständig erhalten.
+        </p>
+      )}
+
+      <div className="space-y-2.5 pt-1">
+        <button
+          type="button"
+          disabled={!ready || saving}
+          onClick={onApply}
+          className="w-full h-[54px] rounded-full bg-white text-black text-[16px] font-semibold disabled:opacity-35 active:scale-[0.985] transition"
+        >
+          {saving
+            ? 'Wird gespeichert …'
+            : caution?.manual
+              ? 'Als Entwurf übernehmen'
+              : 'Plan übernehmen'}
+        </button>
+
+        <button
+          type="button"
+          onClick={onEdit}
+          className="w-full h-11 rounded-full border border-white/[0.12] bg-white/[0.06] text-[14px] font-semibold text-white active:scale-[0.985] transition"
+        >
+          Plan anpassen
+        </button>
+
+        <div className="flex items-center justify-center gap-5 pt-1 text-[13px] font-medium text-ink-secondary">
+          {guided && !conflicts.length && (
+            <>
+              <button type="button" onClick={onSummary} className="hover:text-white transition">
+                Angaben ändern
+              </button>
+              <span className="text-white/20">·</span>
+            </>
+          )}
+          <button type="button" onClick={onTemplates} className="hover:text-white transition">
+            Andere Pläne ansehen
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function EditorStep({
+  d,
+  evaluated,
+  patch,
+  onOpenCatalog,
+  onOpenCustom,
+  onOpenSwap,
+  onOpenSummary,
+  onPreview,
+}: {
+  d: OnboardingDraft;
+  evaluated: ReturnType<typeof evaluateDraft>;
+  patch: (u: Partial<OnboardingDraft>) => void;
+  onOpenCatalog: () => void;
+  onOpenCustom: () => void;
+  onOpenSwap: (slotId: string) => void;
+  onOpenSummary: () => void;
+  onPreview: () => void;
+}) {
+  const { plan, issue } = evaluated;
+  const free = d.kind === 'free';
+
+  return (
+    <div className="space-y-4 pb-8">
+      <h1 className="text-[28px] font-bold tracking-tight text-white">
+        {free ? 'Eigener Plan' : 'Plan anpassen'}
+      </h1>
+
+      <div className="apple-surface rounded-[22px] p-4 space-y-4">
+        <label className="block space-y-1.5">
+          <span className="text-[11px] font-semibold uppercase tracking-wider text-ink-tertiary">
+            Planname
+          </span>
+          <input
+            type="text"
+            value={plan.name}
+            onChange={(e) => patch({ names: { ...d.names, plan: e.target.value } })}
+            placeholder="z. B. Mein Ganzkörper-Plan"
+            className="w-full rounded-xl bg-white/[0.055] px-3.5 py-2.5 text-[16px] text-white placeholder:text-ink-tertiary focus:outline-none focus:ring-1 focus:ring-white/25"
+          />
+        </label>
+
+        {d.kind === 'guided' ? (
+          <button
+            type="button"
+            onClick={onOpenSummary}
+            className="w-full py-2.5 flex items-center justify-between text-[14px] font-medium text-white border-t border-white/[0.06]"
+          >
+            <span>Trainingsangaben ändern</span>
+            <ChevronRight className="h-4 w-4 text-ink-tertiary" />
+          </button>
+        ) : (
+          <WeekdayPicker d={d} patch={patch} />
+        )}
+      </div>
+
+      {plan.units.map((u) => {
+        const autoBadge = getTemplateShortCode(u.name || u.code);
+        return (
+          <section key={u.code} className="apple-surface rounded-[22px] p-4 space-y-2.5">
+            <div className="grid grid-cols-[1fr_76px] gap-2 items-end">
+              <label className="block space-y-1.5 min-w-0">
+                <span className="text-[11px] font-semibold uppercase tracking-wider text-ink-tertiary">
+                  {free ? 'Name der Einheit' : `Einheit ${u.code}`}
+                </span>
+                <input
+                  type="text"
+                  value={u.name}
+                  onChange={(e) => patch({ names: { ...d.names, [u.code]: e.target.value } })}
+                  placeholder="z. B. Ganzkörper A"
+                  className="w-full rounded-xl bg-white/[0.055] px-3.5 py-2.5 text-[16px] text-white placeholder:text-ink-tertiary focus:outline-none focus:ring-1 focus:ring-white/25"
+                />
+              </label>
+
+              <label className="block space-y-1.5">
+                <span className="text-[11px] font-semibold uppercase tracking-wider text-ink-tertiary">
+                  Kürzel
+                </span>
+                <input
+                  type="text"
+                  maxLength={3}
+                  value={d.shortCodes?.[u.code] ?? ''}
+                  onChange={(e) =>
+                    patch({
+                      shortCodes: {
+                        ...d.shortCodes,
+                        [u.code]: e.target.value.toUpperCase().replace(/\s+/g, ''),
+                      },
+                    })
+                  }
+                  placeholder={autoBadge}
+                  aria-label={`Kürzel für ${u.name || u.code}`}
+                  className="w-full rounded-xl bg-white/[0.055] px-2 py-2.5 text-center text-[16px] font-semibold uppercase text-white placeholder:text-ink-tertiary tabular-nums focus:outline-none focus:ring-1 focus:ring-white/25"
+                />
+              </label>
+            </div>
+            <p className="text-[11.5px] text-ink-tertiary">
+              Für den Wochenkalender (leer = „{autoBadge}“).
+              {free ? ' Wiederholt sich an allen gewählten Tagen · Start mit 2 Sätzen, 90 s Pause.' : ''}
+            </p>
+            {!free && (
+              <div className="-mx-4 -mb-4 border-t border-white/[0.06]">
+                <UnitAccordion unit={u} d={d} editable onOpenSwap={onOpenSwap} />
+              </div>
+            )}
+          </section>
+        );
+      })}
+
+      {free && (
+        <>
+          <details className="apple-surface rounded-[20px] p-4">
+            <summary className="flex items-center justify-between cursor-pointer list-none text-[14px] font-semibold text-white">
+              <span>Ausstattung · {d.kit.length}</span>
+              <ChevronDown className="h-4 w-4 text-ink-secondary" />
+            </summary>
+            <div className="pt-3">
+              <ExtraKitSection d={d} patch={patch} />
+            </div>
+          </details>
+
+          {d.exercises.length > 0 && (
+            <div className="apple-surface rounded-[20px] divide-y divide-white/[0.06]">
+              {d.exercises.map((id) => (
+                <button
+                  key={id}
+                  type="button"
+                  aria-label={`${describeExercise(d, id).name} entfernen`}
+                  onClick={() => patch({ exercises: toggleItem(d.exercises, id) })}
+                  className="w-full px-4 py-3 flex items-center justify-between gap-2 text-left"
+                >
+                  <span className="min-w-0">
+                    <span className="block text-[14px] font-medium text-white truncate">
+                      {describeExercise(d, id).name}
+                    </span>
+                    <span className="block text-[12px] text-ink-secondary">
+                      {exerciseDetail(d, id) ?? describeExercise(d, id).muscle}
+                    </span>
+                  </span>
+                  <Minus className="h-4 w-4 text-ink-tertiary shrink-0" />
+                </button>
+              ))}
+            </div>
+          )}
+
+          <div className="space-y-2">
+            <button
+              type="button"
+              onClick={onOpenCatalog}
+              className="w-full h-12 rounded-full text-[15px] font-semibold flex items-center justify-center gap-1.5 active:scale-[0.985] transition"
+              style={{
+                backgroundColor: 'rgba(var(--app-action-rgb, 126, 178, 232), 0.16)',
+                border: '1px solid rgba(var(--app-action-rgb, 126, 178, 232), 0.4)',
+                color: '#ffffff',
+              }}
+            >
+              <Plus className="h-4 w-4" style={{ color: 'var(--app-action)' }} />
+              Übungen wählen{d.exercises.length > 0 ? ` (${d.exercises.length})` : ''}
+            </button>
+            <button
+              type="button"
+              onClick={onOpenCustom}
+              className="w-full py-2 text-[13px] font-medium text-ink-secondary hover:text-white flex items-center justify-center gap-1 transition"
+            >
+              <Plus className="h-3.5 w-3.5" />
+              Eigene Übung anlegen
+            </button>
+          </div>
+        </>
+      )}
+
+      {issue && (
+        <p className="text-[12.5px] text-ink-secondary text-center px-2">
+          {issue}
+        </p>
+      )}
+
+      <button
+        type="button"
+        disabled={Boolean(issue)}
+        onClick={onPreview}
+        className="w-full h-[52px] rounded-full bg-white text-black text-[16px] font-semibold disabled:opacity-35 active:scale-[0.985] transition"
+      >
+        Plan ansehen
+      </button>
+    </div>
+  );
+}
+
+/* ═══════════════════════════════════════════════════════════════
+   MODAL SHEETS
+   ═══════════════════════════════════════════════════════════════ */
+
+const MACHINE_DRAWINGS: Record<string, [string, string, string]> = {
+  leg_press_mid: [
+    'M39 131L84 85H120L146 131M88 85L69 39M115 96L181 45M149 107L206 63M180 31L211 71',
+    'M64 37L85 86H118M180 31L211 71',
+    'M127 76L166 46m-16-1l16 1-3 15',
+  ],
+  horizontal_chest_press: [
+    'M70 131V24H101L146 71M70 96H125L134 131M101 24L168 60',
+    'M81 43V91H122M146 65V79M168 54V68',
+    'M137 92H197m-10-10l10 10-10 10',
+  ],
+  incline_chest_press: [
+    'M60 131L105 84L70 34M99 88H144L151 131M63 131L139 42M77 131L163 47',
+    'M65 36L99 89H140M135 37L145 47M159 42L169 52',
+    'M154 82L199 37m-15 0h15v15',
+  ],
+  lat_machine: [
+    'M175 131V15H154L92 32M154 15L65 23M175 102H98V131M169 60L128 75',
+    'M88 101H133M115 75H136M61 23H78M89 32H106',
+    'M77 46L92 81m-15-6l15 6 6-14',
+  ],
+  chest_supported_machine_row: [
+    'M75 131V98H110M74 111H171L193 131M163 111L177 39M166 64H128M171 111L153 48M171 111L194 58',
+    'M69 94H106M123 49L128 76M150 45L155 58M192 52L195 66',
+    'M173 83H109m11-10l-11 10 11 10',
+  ],
+  seated_leg_curl: [
+    'M85 131V97H137L171 126M85 98L64 36M136 96L182 84M137 96L120 73',
+    'M66 33L85 93H131M109 73H127M181 84h4',
+    'M200 84Q198 122 163 124m11-11l-11 11 13 7',
+  ],
+};
+
+function MachineDiagram({ id }: { id: string }) {
+  const paths = MACHINE_DRAWINGS[id];
+  if (!paths) return null;
+  return (
+    <div className="rounded-2xl bg-white/[0.03] border border-white/[0.07] p-2">
+      <svg
+        viewBox="0 0 260 155"
+        className="w-full max-h-[128px]"
+        aria-hidden="true"
+        fill="none"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      >
+        <path d="M22 135H238" stroke="#424751" strokeWidth="2" />
+        <path d={paths[0]} stroke="#939ba7" strokeWidth="6" />
+        <path d={paths[1]} stroke="var(--app-action)" strokeWidth="11" />
+        <path d={paths[2]} stroke="#ffffff" strokeWidth="2.5" />
+      </svg>
+    </div>
+  );
+}
+
+function DeviceDetailSheet({
+  id,
+  d,
+  patch,
+  onSwitchDevice,
+  onClose,
+}: {
+  id: string;
+  d: OnboardingDraft;
+  patch: (u: Partial<OnboardingDraft>) => void;
+  onSwitchDevice: (nextId: string) => void;
+  onClose: () => void;
+}) {
+  const info = gear[id];
+  if (!info) return null;
+  const ids = Object.keys(alternatives).filter((x) => machine(x) === id);
+  if (!ids.length) ids.push(id);
+  const candidates = [...new Set(ids.flatMap((x) => alternatives[x] ?? []).map(machine))].filter(
+    (x) => x !== id && Object.hasOwn(gear, x) && allowedExercise(d, x),
+  );
+
+  return (
+    <ModalSheet open title={info[0]} onClose={onClose}>
+      <div className="space-y-4 pb-2">
+        <MachineDiagram id={id} />
+        <p className="text-[14px] leading-relaxed text-ink-secondary">{info[2]}</p>
+
+        <section className="space-y-2">
+          <h3 className="text-[12px] font-semibold uppercase tracking-wider text-ink-tertiary">
+            Verfügbarkeit
+          </h3>
+          <ChoiceGrid<EquipmentStatus>
+            vertical
+            items={statuses}
+            value={d.available[id] ?? ''}
+            onChange={(value) => patch({ available: { ...d.available, [id]: value } })}
+          />
+        </section>
+
+        <section className="space-y-2">
+          <h3 className="text-[12px] font-semibold uppercase tracking-wider text-ink-tertiary">
+            Persönliche Ausschlüsse
+          </h3>
+          <div className="rounded-2xl bg-white/[0.04] border border-white/[0.07] divide-y divide-white/[0.06]">
+            {ids.map((x) => {
+              const avoided = d.avoid.includes(x);
+              return (
+                <button
+                  key={x}
+                  type="button"
+                  onClick={() => patch({ avoid: toggleItem(d.avoid, x) })}
+                  className="w-full px-3.5 py-3 flex items-center justify-between gap-2 text-left"
+                >
+                  <span>
+                    <span className="block text-[14px] font-medium text-white">Übung meiden</span>
+                    <span className="block text-[12px] text-ink-secondary">
+                      {exercise(x).name}
+                    </span>
+                  </span>
+                  {avoided && <Check className="h-4 w-4" style={{ color: 'var(--app-action)' }} />}
+                </button>
+              );
+            })}
+            <button
+              type="button"
+              onClick={() => patch({ movements: toggleItem(d.movements, family(id)) })}
+              className="w-full px-3.5 py-3 flex items-center justify-between gap-2 text-left"
+            >
+              <span className="text-[14px] font-medium text-white">Ganze Bewegung meiden</span>
+              {d.movements.includes(family(id)) && (
+                <Check className="h-4 w-4" style={{ color: 'var(--app-action)' }} />
+              )}
+            </button>
+          </div>
+        </section>
+
+        {candidates.length > 0 && (
+          <section className="space-y-2">
+            <h3 className="text-[12px] font-semibold uppercase tracking-wider text-ink-tertiary">
+              Alternativgeräte
+            </h3>
+            <div className="rounded-2xl bg-white/[0.04] border border-white/[0.07] divide-y divide-white/[0.06]">
+              {candidates.map((k) => (
+                <button
+                  key={k}
+                  type="button"
+                  onClick={() => onSwitchDevice(k)}
+                  className="w-full px-3.5 py-3 flex items-center justify-between gap-2 text-left"
+                >
+                  <span className="text-[14px] font-medium text-white">{gear[k][0]}</span>
+                  <span className="text-[12px] text-ink-secondary">
+                    {d.available[k] ?? 'Offen'}
+                  </span>
+                </button>
+              ))}
+            </div>
+          </section>
+        )}
+
+        <button
+          type="button"
+          onClick={onClose}
+          className="w-full h-12 rounded-full bg-white text-black text-[15px] font-semibold"
+        >
+          Fertig
+        </button>
+      </div>
+    </ModalSheet>
+  );
+}
+
+function SwapAlternativeSheet({
+  slotId,
+  d,
+  isReplacementScreen,
+  patch,
+  onClose,
+}: {
+  slotId: string;
+  d: OnboardingDraft;
+  isReplacementScreen: boolean;
+  patch: (u: Partial<OnboardingDraft>) => void;
+  onClose: () => void;
+}) {
+  const [query, setQuery] = useState('');
+  const { plan, changes, conflicts } = evaluateDraft(d);
+  const slotItem = plan.units.flatMap((u) => u.slots).find((s) => s.slotId === slotId);
+  if (!slotItem) return null;
+
+  const isGuided = d.kind === 'guided';
+  const original = changes.find((c) => c.key === slotId)?.from ?? slotItem.primaryExerciseId;
+  const recommended = (
+    slotItem.alternativeExerciseIds.length > 0
+      ? slotItem.alternativeExerciseIds
+      : (alternatives[original] ?? [])
+  ).filter((a) =>
+    isGuided
+      ? allowedExercise(d, a) &&
+        !['Fehlt', 'Passt für mich nicht'].includes(d.available[machine(a)])
+      : a !== original && catalog.has(a),
+  );
+
+  const q = query.trim().toLowerCase();
+  const catalogEntries = !isGuided
+    ? [...catalog.entries()].filter(
+        ([id, e]) =>
+          id !== original &&
+          !recommended.includes(id) &&
+          `${e.name} ${e.muscle}`.toLowerCase().includes(q),
+      )
+    : [];
+
+  return (
+    <ModalSheet open title={`Übung tauschen · ${slotId}`} onClose={onClose}>
+      <div className="space-y-3.5 pb-2">
+        <p className="text-[13px] text-ink-secondary">
+          Statt <strong className="text-white">{exercise(original).name}</strong>. Die Satzanzahl
+          bleibt gleich.
+        </p>
+
+        {recommended.length > 0 ? (
+          <div className="space-y-2.5">
+            {!isGuided && (
+              <h3 className="text-[11px] font-semibold uppercase tracking-wider text-ink-tertiary">
+                Empfohlene Alternativen
+              </h3>
+            )}
+            {recommended.map((altId) => {
+              const devKey = machine(altId);
+              const usable = !isGuided || usableExercise(d, altId);
+              const sameSlots = conflicts
+                .filter((c) => c.id === original && !c.unknown && c.options.includes(altId))
+                .map((c) => c.key);
+              const targetKeys =
+                isGuided && isReplacementScreen && sameSlots.includes(slotId)
+                  ? sameSlots
+                  : [slotId];
+              const isSelected = d.swaps[slotId] === altId;
+
+              return (
+                <section
+                  key={altId}
+                  className="rounded-2xl bg-white/[0.04] border p-3.5 space-y-2.5"
+                  style={{
+                    borderColor: isSelected
+                      ? 'rgba(var(--app-action-rgb, 126, 178, 232), 0.55)'
+                      : 'rgba(255, 255, 255, 0.08)',
+                  }}
+                >
+                  <div>
+                    <h3 className="text-[15px] font-semibold text-white">
+                      {exercise(altId).name}
+                    </h3>
+                    {gear[devKey]?.[2] ? (
+                      <p className="text-[12px] text-ink-secondary mt-1">{gear[devKey][2]}</p>
+                    ) : (
+                      <p className="text-[12px] text-ink-secondary mt-0.5">
+                        {exercise(altId).muscle}
+                      </p>
+                    )}
+                    {focusNotes[altId] && (
+                      <p className="text-[12px] text-amber-200/90 mt-1">{focusNotes[altId]}</p>
+                    )}
+                  </div>
+
+                  {isGuided && !usable && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        patch({ available: { ...d.available, [devKey]: 'Vorhanden' } })
+                      }
+                      className="w-full h-10 rounded-full border border-white/[0.12] bg-white/[0.06] text-[13px] font-semibold text-white"
+                    >
+                      Ausstattung vorhanden und geeignet
+                    </button>
+                  )}
+
+                  <button
+                    type="button"
+                    disabled={!usable}
+                    onClick={() => {
+                      patch({
+                        swaps: {
+                          ...d.swaps,
+                          ...Object.fromEntries(targetKeys.map((k) => [k, altId])),
+                        },
+                      });
+                      onClose();
+                    }}
+                    className="w-full h-10 rounded-full bg-white text-black text-[14px] font-semibold disabled:opacity-35"
+                  >
+                    {targetKeys.length > 1
+                      ? `Für ${targetKeys.join(' · ')} bestätigen`
+                      : 'Auswählen'}
+                  </button>
+                </section>
+              );
+            })}
+          </div>
+        ) : (
+          isGuided && (
+            <p className="text-[13px] text-amber-200/90">
+              Für diesen Platz ist aktuell keine geeignete Alternative bestätigt.
+            </p>
+          )
+        )}
+
+        {!isGuided && (
+          <details className="rounded-2xl bg-white/[0.03] border border-white/[0.07] p-3.5 space-y-2.5">
+            <summary className="flex items-center justify-between cursor-pointer list-none text-[13.5px] font-semibold text-white">
+              <span>Andere Übung aus dem Katalog</span>
+              <ChevronDown className="h-4 w-4 text-ink-secondary" />
+            </summary>
+            <input
+              type="search"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              placeholder="Übung oder Muskel suchen"
+              aria-label="Übung oder Muskel suchen"
+              className="w-full rounded-xl bg-white/[0.06] px-3 py-2 text-[16px] text-white placeholder:text-ink-tertiary mt-2"
+            />
+            <div className="max-h-[30dvh] overflow-y-auto divide-y divide-white/[0.06]">
+              {catalogEntries.length === 0 ? (
+                <p className="py-3 text-[12px] text-ink-secondary">Keine Übung gefunden.</p>
+              ) : (
+                catalogEntries.map(([id, entry]) => (
+                  <button
+                    key={id}
+                    type="button"
+                    onClick={() => {
+                      patch({ swaps: { ...d.swaps, [slotId]: id } });
+                      onClose();
+                    }}
+                    className="w-full py-2.5 flex items-center justify-between gap-2 text-left"
+                  >
+                    <span className="min-w-0">
+                      <span className="block text-[13.5px] font-medium text-white truncate">
+                        {entry.name}
+                      </span>
+                      <span className="block text-[11.5px] text-ink-secondary">{entry.muscle}</span>
+                    </span>
+                    {d.swaps[slotId] === id ? (
+                      <Check className="h-4 w-4 shrink-0" style={{ color: 'var(--app-action)' }} />
+                    ) : (
+                      <Plus className="h-4 w-4 text-ink-tertiary shrink-0" />
+                    )}
+                  </button>
+                ))
+              )}
+            </div>
+          </details>
+        )}
+
+        {d.swaps[slotId] && (
+          <button
+            type="button"
+            onClick={() => {
+              const nextSwaps = { ...d.swaps };
+              delete nextSwaps[slotId];
+              patch({ swaps: nextSwaps });
+              onClose();
+            }}
+            className="w-full py-2 text-[13px] font-medium text-center"
+            style={{ color: 'var(--app-action)' }}
+          >
+            Original wiederherstellen
+          </button>
+        )}
+
+        <button
+          type="button"
+          onClick={onClose}
+          className="w-full h-11 rounded-full bg-white/[0.08] text-[14px] font-medium text-white"
+        >
+          Abbrechen
+        </button>
+      </div>
+    </ModalSheet>
+  );
+}
+
+function CatalogPickerSheet({
+  d,
+  patch,
+  onOpenCustom,
+  onClose,
+}: {
+  d: OnboardingDraft;
+  patch: (u: Partial<OnboardingDraft>) => void;
+  onOpenCustom: () => void;
+  onClose: () => void;
+}) {
+  const [query, setQuery] = useState('');
+  const q = query.trim().toLowerCase();
+  const entries = [
+    ...Object.keys(d.custom).map((id) => [id, describeExercise(d, id)] as const),
+    ...catalog.entries(),
+  ].filter(([, e]) => `${e.name} ${e.muscle}`.toLowerCase().includes(q));
+
+  return (
+    <ModalSheet open title="Übungen auswählen" onClose={onClose}>
+      <div className="space-y-3 pb-2">
+        <div className="flex gap-2">
+          <input
+            type="search"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            placeholder="Übung oder Muskel suchen"
+            aria-label="Übung oder Muskel suchen"
+            className="flex-1 rounded-xl bg-white/[0.06] border border-white/[0.09] px-3 py-2.5 text-[16px] text-white placeholder:text-ink-tertiary"
+          />
+          <button
+            type="button"
+            onClick={onOpenCustom}
+            className="px-3.5 rounded-xl bg-white/[0.08] border border-white/[0.1] text-[13px] font-semibold text-white shrink-0"
+          >
+            + Neu
+          </button>
+        </div>
+
+        <button
+          type="button"
+          onClick={onClose}
+          className="w-full h-11 rounded-full bg-white text-black text-[15px] font-semibold"
+        >
+          Fertig · {d.exercises.length} ausgewählt
+        </button>
+
+        <div className="max-h-[45dvh] overflow-y-auto rounded-2xl bg-white/[0.03] border border-white/[0.07] divide-y divide-white/[0.06]">
+          {entries.length === 0 ? (
+            <p className="p-4 text-[13px] text-ink-secondary">
+              Keine Übung gefunden. Versuche einen anderen Begriff.
+            </p>
+          ) : (
+            entries.map(([id, e]) => {
+              const selected = d.exercises.includes(id);
+              return (
+                <button
+                  key={id}
+                  type="button"
+                  aria-pressed={selected}
+                  onClick={() => patch({ exercises: toggleItem(d.exercises, id) })}
+                  className="w-full px-3.5 py-3 flex items-center justify-between gap-2 text-left"
+                >
+                  <span className="min-w-0">
+                    <span className="block text-[14px] font-medium text-white truncate">
+                      {e.name}
+                    </span>
+                    <span className="block text-[12px] text-ink-secondary">
+                      {exerciseDetail(d, id) ?? e.muscle}
+                    </span>
+                  </span>
+                  {selected ? (
+                    <Check className="h-4 w-4 shrink-0" style={{ color: 'var(--app-action)' }} />
+                  ) : (
+                    <Plus className="h-4 w-4 text-ink-tertiary shrink-0" />
+                  )}
+                </button>
+              );
+            })
+          )}
+        </div>
+      </div>
+    </ModalSheet>
+  );
+}
+
+function CustomExerciseSheet({
+  d,
+  patch,
+  onClose,
+}: {
+  d: OnboardingDraft;
+  patch: (u: Partial<OnboardingDraft>) => void;
+  onClose: () => void;
+}) {
+  const [name, setName] = useState('');
+  const [measure, setMeasure] = useState<MeasureType>('reps');
+  const [gearChoice, setGearChoice] = useState(d.kit[0] ?? '');
+
+  return (
+    <ModalSheet open title="Eigene Übung" onClose={onClose}>
+      <form
+        className="space-y-3.5 pb-2"
+        onSubmit={(e) => {
+          e.preventDefault();
+          const trimmed = name.trim();
+          if (!trimmed) return;
+          let idx = 1;
+          while (d.custom[`own_${idx}`]) idx++;
+          const id = `own_${idx}`;
+          patch({
+            custom: { ...d.custom, [id]: { name: trimmed, measure, gear: gearChoice } },
+            exercises: [...d.exercises, id],
+          });
+          onClose();
+        }}
+      >
+        <label className="block space-y-1">
+          <span className="text-[12px] text-ink-secondary">Übungsname</span>
+          <input
+            required
+            maxLength={72}
+            value={name}
+            onChange={(e) => setName(e.target.value)}
+            placeholder="z. B. Liegestütze"
+            className="w-full rounded-xl bg-white/[0.06] border border-white/[0.09] px-3 py-2.5 text-[16px] text-white"
+          />
+        </label>
+
+        <label className="block space-y-1">
+          <span className="text-[12px] text-ink-secondary">Messart</span>
+          <select
+            value={measure}
+            onChange={(e) => setMeasure(e.target.value as MeasureType)}
+            className="w-full rounded-xl bg-white/[0.06] border border-white/[0.09] px-3 py-2.5 text-[16px] text-white"
+          >
+            {Object.entries(measureTypes).map(([k, label]) => (
+              <option key={k} value={k}>
+                {label}
+              </option>
+            ))}
+          </select>
+        </label>
+
+        <label className="block space-y-1">
+          <span className="text-[12px] text-ink-secondary">Gerät oder Hilfsmittel</span>
+          <select
+            value={gearChoice}
+            onChange={(e) => setGearChoice(e.target.value)}
+            className="w-full rounded-xl bg-white/[0.06] border border-white/[0.09] px-3 py-2.5 text-[16px] text-white"
+          >
+            <option value="">Keine Angabe</option>
+            {d.kit.map((k) => (
+              <option key={k} value={k}>
+                {Object.hasOwn(kitLabels, k) ? kitLabels[k] : k}
+              </option>
+            ))}
+          </select>
+        </label>
+
+        <button
+          type="submit"
+          disabled={!name.trim()}
+          className="w-full h-12 rounded-full bg-white text-black text-[15px] font-semibold disabled:opacity-35"
+        >
+          Zum Plan hinzufügen
+        </button>
+      </form>
+    </ModalSheet>
+  );
+}

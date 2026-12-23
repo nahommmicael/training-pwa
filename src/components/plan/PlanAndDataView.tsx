@@ -4,6 +4,7 @@ import {
   ArrowUp,
   ChevronDown,
   ChevronUp,
+  Compass,
   Download,
   Plus,
   RotateCcw,
@@ -36,6 +37,7 @@ interface PlanAndDataViewProps {
   exercisesMap: Map<string, Exercise>;
   settings: AppSettings;
   onOpenDesignLab?: () => void;
+  onOpenOnboarding?: () => void;
 }
 
 const STEP_OPTIONS = [1, 1.25, 2, 2.5, 5];
@@ -45,6 +47,7 @@ export const PlanAndDataView: React.FC<PlanAndDataViewProps> = ({
   exercises,
   exercisesMap,
   settings,
+  onOpenOnboarding,
 }) => {
   const sortedTemplates = useMemo(
     () => [...templates].sort((a, b) => a.order - b.order),
@@ -414,6 +417,22 @@ export const PlanAndDataView: React.FC<PlanAndDataViewProps> = ({
             className="hidden"
           />
         </div>
+
+        {onOpenOnboarding && (
+          <div className="space-y-1.5 pt-1">
+            <button
+              type="button"
+              onClick={onOpenOnboarding}
+              className="w-full h-11 rounded-full bg-white/[0.08] border border-white/[0.09] text-[13px] font-semibold text-white flex items-center justify-center gap-2 active:scale-[0.985] transition"
+            >
+              <Compass className="h-4 w-4" style={{ color: 'var(--app-action)' }} />
+              Einrichtung / neuen Plan starten
+            </button>
+            <p className="text-[11px] text-ink-tertiary text-center">
+              Jederzeit abbrechbar · Trainings- & Körperdaten bleiben erhalten
+            </p>
+          </div>
+        )}
 
         <button
           type="button"
