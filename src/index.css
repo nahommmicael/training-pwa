@@ -103,7 +103,7 @@ button {
   -webkit-user-select: none;
 }
 
-/* iPhone 16 Pro: safe-area-inset-top is 59px + 16px extra clearance below iOS progressive blur */
+/* iPhone 16 Pro: safe-area-inset-top is 59px + 16px extra clearance below the status bar */
 .pt-safe {
   padding-top: max(18px, calc(env(safe-area-inset-top, 0px) + 16px));
 }

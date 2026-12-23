@@ -30,6 +30,13 @@ import {
   type StoneTheme,
 } from './components/ui/StoneAppBackground';
 
+const STONE_THEME_COLORS: Record<StoneTheme, string> = {
+  graphite: '#161618',
+  blue: '#1b1a37',
+  beige: '#3f3833',
+  rose: '#413135',
+};
+
 export function App() {
   const [seeded, setSeeded] = useState(false);
   const [activeTab, setActiveTab] = useState<AppTab>('training');
@@ -63,6 +70,12 @@ export function App() {
     settings.activeProfileId ?? (profileIds?.length === 1 ? profileIds[0] : undefined);
   const hasActiveWorkout = Boolean(activeWorkout);
   const isActiveWorkoutScreen = activeTab === 'training' && hasActiveWorkout;
+
+  useEffect(() => {
+    const meta = document.querySelector<HTMLMetaElement>('meta[name="theme-color"]');
+    if (!meta) return;
+    meta.content = isActiveWorkoutScreen ? '#08090c' : STONE_THEME_COLORS[stone];
+  }, [stone, isActiveWorkoutScreen]);
 
   // Always reset scroll position to top on tab switch or workout start/finish
   useEffect(() => {
@@ -270,13 +283,6 @@ export function App() {
           </filter>
         </defs>
       </svg>
-
-      {/* Solid OLED black top shield over iPhone 16 Pro Dynamic Island safe area */}
-      <div
-        aria-hidden="true"
-        className="fixed top-0 left-0 right-0 z-40 bg-black pointer-events-none"
-        style={{ height: 'env(safe-area-inset-top, 0px)' }}
-      />
 
       <div
         className={`relative z-10 ${isActiveWorkoutScreen ? 'workout-glass-context' : 'app-glass-context'}`}
