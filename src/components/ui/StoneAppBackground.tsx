@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Check, ChevronRight } from 'lucide-react';
 import { ModalSheet } from './ModalSheet';
 
@@ -33,9 +33,39 @@ export function saveStoneTheme(stone: StoneTheme) {
   }
 }
 
-export const StoneAppBackground: React.FC<{ visible: boolean }> = ({ visible }) => {
+export const StoneAppBackground: React.FC<{ visible: boolean; stone?: StoneTheme }> = ({
+  visible,
+  stone,
+}) => {
+  const prevRef = useRef<StoneTheme | undefined>(stone);
+  const [fadingStone, setFadingStone] = useState<StoneTheme | null>(null);
+
+  useEffect(() => {
+    if (!stone || !prevRef.current || prevRef.current === stone) {
+      prevRef.current = stone;
+      return;
+    }
+    const previous = prevRef.current;
+    prevRef.current = stone;
+    setFadingStone(previous);
+    const timer = window.setTimeout(() => setFadingStone(null), 480);
+    return () => window.clearTimeout(timer);
+  }, [stone]);
+
   if (!visible) return null;
-  return <div className="app-stone-bg" aria-hidden="true" />;
+  return (
+    <>
+      <div className="app-stone-bg" aria-hidden="true" />
+      {fadingStone && (
+        <div
+          key={`fade-${fadingStone}-${stone}`}
+          data-stone={fadingStone}
+          className="app-stone-bg app-stone-bg-fade"
+          aria-hidden="true"
+        />
+      )}
+    </>
+  );
 };
 
 export const StoneLookRow: React.FC<{

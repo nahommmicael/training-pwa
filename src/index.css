@@ -8,8 +8,8 @@
   --apple-spring: cubic-bezier(0.22, 1, 0.36, 1);
   --apple-bounce: cubic-bezier(0.34, 1.56, 0.64, 1);
   --app-base: #08090c;
-  --app-action: #0a84ff;
-  --app-action-rgb: 10, 132, 255;
+  --app-action: #7eb2e8;
+  --app-action-rgb: 126, 178, 232;
   --rock: #59595d;
   --shade: #1e1e21;
 }
@@ -17,8 +17,8 @@
 [data-stone='graphite'] {
   --rock: #59595d;
   --shade: #1e1e21;
-  --app-action: #0a84ff;
-  --app-action-rgb: 10, 132, 255;
+  --app-action: #7eb2e8;
+  --app-action-rgb: 126, 178, 232;
 }
 
 [data-stone='blue'] {
@@ -49,6 +49,26 @@
   z-index: 0;
   background: linear-gradient(180deg, var(--shade), var(--app-base) 93%);
   opacity: 0.72;
+  transition: opacity 420ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.app-stone-bg-fade {
+  animation: stoneCrossfadeOut 460ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+@keyframes stoneCrossfadeOut {
+  from {
+    opacity: 0.72;
+  }
+  to {
+    opacity: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .app-stone-bg-fade {
+    display: none;
+  }
 }
 
 .app-stone-bg::after,
@@ -412,6 +432,68 @@ button {
 }
 .cascade-4 {
   animation: cardCascadeIn 260ms var(--apple-spring) 105ms both;
+}
+
+@keyframes appleBlurResolve {
+  0% {
+    opacity: 0;
+    filter: blur(12px);
+    transform: translate3d(0, 10px, 0) scale(0.985);
+  }
+  27% {
+    opacity: 1;
+    filter: blur(0px);
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  73% {
+    opacity: 1;
+    filter: blur(0px);
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  100% {
+    opacity: 0;
+    filter: blur(10px);
+    transform: translate3d(0, -8px, 0) scale(1.01);
+  }
+}
+
+.animate-apple-resolve {
+  animation: appleBlurResolve 2400ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  will-change: opacity, filter, transform;
+}
+
+.animate-apple-resolve-long {
+  animation: appleBlurResolve 2750ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  will-change: opacity, filter, transform;
+}
+
+@keyframes appleStepEnter {
+  from {
+    opacity: 0;
+    filter: blur(4px);
+    transform: translate3d(0, 8px, 0);
+  }
+  to {
+    opacity: 1;
+    filter: blur(0px);
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+.animate-step-in {
+  animation: appleStepEnter 320ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  will-change: opacity, filter, transform;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-apple-resolve,
+  .animate-apple-resolve-long,
+  .animate-apple-hint,
+  .animate-step-in {
+    animation: none;
+    filter: none;
+    transform: none;
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {
