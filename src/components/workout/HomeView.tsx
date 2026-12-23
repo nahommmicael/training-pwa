@@ -2,18 +2,20 @@ import React, { useMemo, useState } from 'react';
 import {
   ArrowRight,
   CalendarClock,
+  CalendarDays,
+  CalendarRange,
   Check,
-  CheckCircle2,
   ChevronDown,
+  ChevronUp,
   Clock,
+  Clock3,
   Download,
-  Flame,
+  Layers,
   Moon,
   Play,
   RotateCcw,
   Scale,
   Share,
-  SlidersHorizontal,
   Sparkles,
   Target,
   X,
@@ -39,21 +41,26 @@ import {
   getTodayTargetsInReach,
 } from '../../engine/standards';
 import {
+  estimateWorkoutMinutes,
   exportFullBackup,
   getLatestUserBodyweightKg,
+  resolveSlotForSessionMode,
   startWorkoutFromTemplate,
 } from '../../engine/workoutActions';
-import type {
-  AppSettings,
-  BodyMetric,
-  Exercise,
-  SessionMode,
-  WorkoutLog,
-  WorkoutTemplate,
+import {
+  CIRCUMFERENCE_META,
+  type AppSettings,
+  type BodyMetric,
+  type CircumferenceKey,
+  type Exercise,
+  type SessionMode,
+  type WorkoutLog,
+  type WorkoutTemplate,
 } from '../../types/training';
 import { ActivityRing } from '../ui/ActivityRing';
 import { ModalSheet } from '../ui/ModalSheet';
 import { NumberPadSheet } from '../ui/NumberPadSheet';
+import { StoneLookRow, type StoneTheme } from '../ui/StoneAppBackground';
 
 interface HomeViewProps {
   templates: WorkoutTemplate[];
@@ -61,6 +68,8 @@ interface HomeViewProps {
   logs: WorkoutLog[];
   bodyMetrics: BodyMetric[];
   settings: AppSettings;
+  stone?: StoneTheme;
+  onOpenLook?: () => void;
 }
 
 function isStandaloneMode(): boolean {
@@ -78,6 +87,8 @@ export const HomeView: React.FC<HomeViewProps> = ({
   logs,
   bodyMetrics,
   settings,
+  stone = 'graphite',
+  onOpenLook,
 }) => {
   const sortedTemplates = useMemo(
     () => [...templates].sort((a, b) => a.order - b.order),
@@ -90,7 +101,13 @@ export const HomeView: React.FC<HomeViewProps> = ({
   const [pickerOpen, setPickerOpen] = useState(false);
   const [weekPlannerOpen, setWeekPlannerOpen] = useState(false);
   const [padTarget, setPadTarget] = useState<'weight' | 'waist' | null>(null);
+  const [undoShiftSnapshot, setUndoShiftSnapshot] = useState<{
+    weeklyOverride: AppSettings['weeklyOverride'];
+    postponedDates: AppSettings['postponedDates'];
+    forcedTrainingDates: AppSettings['forcedTrainingDates'];
+  } | null>(null);
   const [backupBusy, setBackupBusy] = useState(false);
+  const [exercisePreviewExpanded, setExercisePreviewExpanded] = useState(false);
 
   const now = useMemo(() => new Date(), []);
   const todayFullDate = useMemo(() => formatGermanFullDate(now), [now]);
@@ -200,12 +217,9 @@ export const HomeView: React.FC<HomeViewProps> = ({
       schedule.todayMode === 'rest_day' ||
       schedule.todayMode === 'weekend_free');
 
-  const isTorso = activeTemplate?.id.startsWith('torso') ?? true;
   const heroRadial = isRestOrDoneMode
-    ? 'radial-gradient(120% 90% at 80% 0%, rgba(255,255,255,0.06) 0%, rgba(21,21,23,0) 65%)'
-    : isTorso
-      ? 'radial-gradient(120% 90% at 85% 0%, rgba(10,132,255,0.16) 0%, rgba(21,21,23,0) 68%)'
-      : 'radial-gradient(120% 90% at 85% 0%, rgba(48,209,88,0.15) 0%, rgba(21,21,23,0) 68%)';
+    ? 'radial-gradient(120% 90% at 80% 0%, rgba(255,255,255,0.05) 0%, rgba(21,21,23,0) 65%)'
+    : 'radial-gradient(120% 90% at 85% 0%, rgba(var(--app-action-rgb), 0.16) 0%, rgba(21,21,23,0) 68%)';
 
   const handleStart = async () => {
     if (!activeTemplate) return;
@@ -402,6 +416,11 @@ export const HomeView: React.FC<HomeViewProps> = ({
   };
 
   const handleDominoShiftToday = async () => {
+    setUndoShiftSnapshot({
+      weeklyOverride: settings.weeklyOverride,
+      postponedDates: settings.postponedDates,
+      forcedTrainingDates: settings.forcedTrainingDates,
+    });
     const shiftedDates = applyDominoShiftInWeek({
       fromDateKey: todayKey,
       days: schedule.days,
@@ -428,6 +447,17 @@ export const HomeView: React.FC<HomeViewProps> = ({
     setForcePullForward(false);
   };
 
+  const handleUndoShift = async () => {
+    if (!undoShiftSnapshot) return;
+    await db.settings.put({
+      ...settings,
+      weeklyOverride: undoShiftSnapshot.weeklyOverride,
+      postponedDates: undoShiftSnapshot.postponedDates,
+      forcedTrainingDates: undoShiftSnapshot.forcedTrainingDates,
+    });
+    setUndoShiftSnapshot(null);
+  };
+
   const handleResetWeekToDefault = async () => {
     await db.settings.put({
       ...settings,
@@ -438,18 +468,33 @@ export const HomeView: React.FC<HomeViewProps> = ({
     setForcePullForward(false);
   };
 
-  const handleSaveBodyMetric = async (field: 'weight' | 'waist', val: number) => {
+  const focusMeasure: CircumferenceKey = settings.trackedMeasures?.[0] ?? 'waist';
+  const focusMeasureMeta = CIRCUMFERENCE_META[focusMeasure];
+  const latestFocusMeasureVal = useMemo(() => {
+    const sorted = [...bodyMetrics].sort((a, b) => b.date.localeCompare(a.date));
+    for (const m of sorted) {
+      const v = focusMeasure === 'waist' ? m.waistCm : m.extraMeasures?.[focusMeasure];
+      if (typeof v === 'number' && v > 0) return v;
+    }
+    return null;
+  }, [bodyMetrics, focusMeasure]);
+
+  const handleSaveBodyMetric = async (field: 'weight' | CircumferenceKey, val: number) => {
     if (val <= 0) return;
     const existing = bodyMetrics.find((m) => m.date === todayKey);
+    const patch: Partial<BodyMetric> =
+      field === 'weight'
+        ? { weightKg: val }
+        : field === 'waist'
+          ? { waistCm: val }
+          : { extraMeasures: { ...existing?.extraMeasures, [field]: val } };
     const updated: BodyMetric = existing
-      ? {
-          ...existing,
-          ...(field === 'weight' ? { weightKg: val } : { waistCm: val }),
-        }
+      ? { ...existing, ...patch }
       : {
           id: `bm_${todayKey}_${Date.now()}`,
+          profileId: settings.activeProfileId,
           date: todayKey,
-          ...(field === 'weight' ? { weightKg: val } : { waistCm: val }),
+          ...patch,
           createdAt: Date.now(),
         };
     await db.bodyMetrics.put(updated);
@@ -465,55 +510,55 @@ export const HomeView: React.FC<HomeViewProps> = ({
   };
 
   return (
-    <div className="mx-auto max-w-md px-4 pt-safe pb-28 space-y-4">
-      {/* Apple Clean Header: Real German Date + Large Bold Title + Ring */}
+    <div className="home-glass-context mx-auto max-w-md px-4 pt-safe pb-28 space-y-4">
+      {/* Labor-Clean Header: Date + Bold Training Title + ActivityRing */}
       <header className="pt-1 flex items-center justify-between gap-3 cascade-1">
         <div className="min-w-0">
           <p className="text-[13px] font-medium text-ink-secondary capitalize">
             {todayFullDate}
           </p>
-          <h1 className="text-[34px] font-bold tracking-tight text-white leading-tight">
+          <h1 className="text-[32px] font-bold tracking-[-0.04em] text-white leading-[1.15]">
             Training
           </h1>
-          <div className="mt-1 flex items-center gap-2">
-            {streakStats.streakWeeks > 0 ? (
-              <span className="inline-flex items-center gap-1 rounded-full bg-accent-amber/15 px-2.5 py-0.5 text-[11px] font-semibold text-accent-amber tabular-nums">
-                <Flame className="h-3 w-3" />
-                {streakStats.streakWeeks}{' '}
-                {streakStats.streakWeeks === 1 ? 'Woche' : 'Wochen'} Serie
-              </span>
-            ) : (
-              <span className="text-[12px] text-ink-secondary tabular-nums">
-                {schedule.weekTarget < 4
-                  ? `Startwoche · ${schedule.weekTarget} ${
-                      schedule.weekTarget === 1 ? 'Einheit' : 'Einheiten'
-                    } geplant`
-                  : Math.max(0, 3 - weekCount) > 0
-                    ? `Noch ${3 - weekCount} ${
-                        3 - weekCount === 1 ? 'Einheit' : 'Einheiten'
-                      } bis Serie`
-                    : 'Wochenziel aktiv'}
-              </span>
-            )}
-          </div>
         </div>
 
         <ActivityRing
           completed={weekCount}
           target={Math.max(1, schedule.weekTarget)}
-          size={60}
+          size={56}
         />
       </header>
 
-      {/* 7-Day Interactive Live Weekly Strip + Smart Status Sentence */}
-      <section className="apple-surface rounded-[24px] p-4 space-y-3.5 cascade-2">
+      {/* Labor-Style 7-Day Week Panel with Main-App Glass Surface */}
+      <section className="apple-surface rounded-[24px] p-4 space-y-3 cascade-2">
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2 min-w-0">
+            <strong className="text-[14px] font-semibold text-white tabular-nums">
+              Wochenziel · {schedule.weekTarget}×
+            </strong>
+            {streakStats.streakWeeks > 0 && (
+              <span className="text-[12px] text-ink-secondary tabular-nums">
+                · {streakStats.streakWeeks} Wo. Serie
+              </span>
+            )}
+          </div>
+          <button
+            type="button"
+            onClick={() => setWeekPlannerOpen(true)}
+            className="inline-flex items-center gap-1.5 text-[13px] font-semibold active:opacity-70 transition-opacity"
+            style={{ color: 'var(--app-action)' }}
+          >
+            <CalendarDays className="h-4 w-4" />
+            Woche planen
+          </button>
+        </div>
+
         <div className="grid grid-cols-7 gap-1">
           {schedule.days.map((day) => {
             const shortCode = day.templateCode
-              ? day.templateCode
-                  .replace('TORSO ', 'T')
-                  .replace('LIMBS ', 'L')
+              ? day.templateCode.replace('TORSO ', 'T').replace('LIMBS ', 'L')
               : null;
+            const isHighlighted = day.status === 'due_today' || day.isToday;
 
             return (
               <button
@@ -521,41 +566,45 @@ export const HomeView: React.FC<HomeViewProps> = ({
                 type="button"
                 onClick={() => setWeekPlannerOpen(true)}
                 aria-label={`${day.longLabel} in der Wochenplanung öffnen`}
-                className={`flex flex-col items-center py-1.5 rounded-2xl transition-colors active:scale-95 ${
-                  day.isToday
-                    ? 'bg-white/[0.09]'
-                    : 'active:bg-white/[0.06]'
+                className={`flex flex-col items-center py-1.5 rounded-[16px] transition-colors active:scale-95 ${
+                  day.status === 'due_today'
+                    ? 'bg-white/[0.10] ring-1 ring-white/[0.16]'
+                    : day.isToday
+                      ? 'bg-white/[0.06]'
+                      : 'active:bg-white/[0.05]'
                 }`}
               >
                 <span
                   className={`text-[11px] font-medium ${
-                    day.isToday ? 'text-white' : 'text-ink-secondary'
+                    isHighlighted ? 'text-white' : 'text-ink-secondary'
                   }`}
                 >
                   {day.shortLabel}
                 </span>
-
-                <div className="my-1.5 flex h-7 w-7 items-center justify-center rounded-full">
+                <span
+                  className={`mt-0.5 text-[13px] font-semibold tabular-nums ${
+                    isHighlighted ? 'text-white' : 'text-white/75'
+                  }`}
+                >
+                  {day.dayOfMonth}
+                </span>
+                <div className="mt-1 flex h-6 w-6 items-center justify-center rounded-full">
                   {day.status === 'completed' ? (
-                    <div className="flex h-6 w-6 items-center justify-center rounded-full bg-accent-green text-black">
-                      <Check className="h-3.5 w-3.5" strokeWidth={3} />
-                    </div>
-                  ) : day.status === 'due_today' ? (
-                    <div className="flex h-6 w-6 items-center justify-center rounded-full border-2 border-white bg-white/10 text-[9px] font-bold text-white tabular-nums">
-                      {shortCode ?? day.dayOfMonth}
-                    </div>
-                  ) : day.status === 'planned' ? (
-                    <div className="flex h-6 w-6 items-center justify-center rounded-full bg-accent-blue/15 text-[9px] font-semibold text-accent-blue tabular-nums">
-                      {shortCode ?? day.dayOfMonth}
-                    </div>
-                  ) : day.status === 'postponed' ? (
-                    <div className="flex h-6 w-6 items-center justify-center rounded-full bg-white/[0.06] text-[10px] font-semibold text-ink-tertiary">
-                      –
-                    </div>
-                  ) : (
-                    <span className="text-[12px] font-medium text-ink-tertiary tabular-nums">
-                      {day.dayOfMonth}
+                    <span className="flex h-5 w-5 items-center justify-center rounded-full bg-accent-green text-black">
+                      <Check className="h-3 w-3" strokeWidth={3} />
                     </span>
+                  ) : day.status === 'due_today' || day.status === 'planned' ? (
+                    <span
+                      className="flex h-5 min-w-[20px] items-center justify-center rounded-full px-1 text-[9.5px] font-bold tabular-nums"
+                      style={{
+                        backgroundColor: 'rgba(var(--app-action-rgb), 0.18)',
+                        color: 'var(--app-action)',
+                      }}
+                    >
+                      {shortCode ?? '•'}
+                    </span>
+                  ) : (
+                    <span className="text-[12px] text-ink-tertiary">·</span>
                   )}
                 </div>
               </button>
@@ -563,26 +612,24 @@ export const HomeView: React.FC<HomeViewProps> = ({
           })}
         </div>
 
-        {/* Smart Daily Status + Permanent "Woche planen" Pill */}
-        <div className="border-t border-white/[0.06] pt-3 flex items-start justify-between gap-3">
-          <div className="min-w-0">
-            <p className="text-[15px] font-semibold text-white">
-              {schedule.headline}
-            </p>
-            <p className="mt-0.5 text-[12px] leading-relaxed text-ink-secondary">
-              {schedule.subline}
-            </p>
-          </div>
-
-          <button
-            type="button"
-            onClick={() => setWeekPlannerOpen(true)}
-            className="shrink-0 inline-flex items-center gap-1.5 rounded-full bg-white/[0.08] px-3 py-1.5 text-[12px] font-medium text-white active:bg-white/[0.14]"
-          >
-            <SlidersHorizontal className="h-3.5 w-3.5 text-ink-secondary" />
-            Woche planen
-          </button>
+        <div className="border-t border-white/[0.07] pt-2.5 text-[12px] leading-relaxed text-ink-secondary">
+          <strong className="font-medium text-white/90">{schedule.headline}</strong>
+          {schedule.subline ? ` · ${schedule.subline}` : ''}
         </div>
+        {undoShiftSnapshot && (
+          <div className="flex items-center justify-between gap-2 pt-0.5 text-[12px]" role="status">
+            <span className="text-ink-secondary">Termin verschoben</span>
+            <button
+              type="button"
+              onClick={() => void handleUndoShift()}
+              className="inline-flex items-center gap-1 font-semibold active:opacity-70"
+              style={{ color: 'var(--app-action)' }}
+            >
+              <RotateCcw className="h-3.5 w-3.5" />
+              Rückgängig
+            </button>
+          </div>
+        )}
       </section>
 
       {/* iPhone Safari Homescreen hint */}
@@ -667,146 +714,179 @@ export const HomeView: React.FC<HomeViewProps> = ({
           </div>
         )}
 
-      {/* HERO CARD: Adaptive Rest/Done View OR Active Ready-to-Train Workout Card */}
-      {isRestOrDoneMode && activeTemplate ? (
+      {/* HERO WORKOUT CARD: 1:1 Labor Layout with Main-App Blurred Glass Surface */}
+      {activeTemplate && (
         <section
           className="apple-surface rounded-[28px] p-5 space-y-4 cascade-3"
-          style={{ backgroundImage: heroRadial }}
+          style={{
+            backgroundImage: isRestOrDoneMode
+              ? 'linear-gradient(125deg, rgba(var(--app-action-rgb), 0.08), transparent 65%)'
+              : heroRadial,
+          }}
         >
-          <div className="flex items-start justify-between gap-3">
-            <div>
-              <span className="inline-flex items-center gap-1.5 text-[13px] font-semibold text-accent-green">
-                {schedule.todayMode === 'completed_today' ? (
-                  <CheckCircle2 className="h-4 w-4" />
-                ) : (
-                  <Moon className="h-4 w-4 text-accent-blue" />
-                )}
-                {schedule.todayMode === 'completed_today'
-                  ? 'Training für heute geschafft'
-                  : schedule.todayMode === 'weekend_free'
-                    ? 'Wochenend-Pause'
-                    : 'Regenerationstag'}
-              </span>
-              <h2 className="mt-1.5 text-[22px] font-bold tracking-tight text-white">
-                Als Nächstes: {activeTemplate.code}
-              </h2>
-              <p className="text-[14px] text-ink-secondary">
-                {activeTemplate.title} · geplanter Tag:{' '}
-                <span className="text-white">{schedule.nextUpcomingDayLabel}</span>
-              </p>
-            </div>
-          </div>
-
-          <div className="flex items-center gap-2 pt-1">
-            <button
-              type="button"
-              onClick={() => setForcePullForward(true)}
-              className="flex-1 h-12 rounded-full bg-white/[0.1] text-[14px] font-semibold text-white active:bg-white/[0.16] transition-colors"
-            >
-              Trotzdem heute vorziehen
-            </button>
-            <button
-              type="button"
-              onClick={() => setPickerOpen(true)}
-              className="h-12 px-4 rounded-full bg-white/[0.06] text-[13px] font-medium text-ink-secondary active:bg-white/[0.12]"
-            >
-              Andere Einheit
-            </button>
-          </div>
-        </section>
-      ) : (
-        activeTemplate && (
-          <section
-            className="apple-surface rounded-[28px] p-4 space-y-4 cascade-3"
-            style={{ backgroundImage: heroRadial }}
-          >
-            <div className="flex items-start justify-between gap-2">
-              <div>
-                <div className="flex items-center gap-2 text-[12px] text-ink-secondary tabular-nums">
-                  <span className="font-semibold text-white/90">
-                    {activeTemplate.id === settings.nextTemplateId
-                      ? 'An der Reihe'
-                      : 'Ausgewählt'}
-                  </span>
-                  <span>·</span>
-                  <span>
-                    ~
-                    {sessionMode === 'express'
-                      ? Math.max(30, activeTemplate.estimatedMinutes - 17)
-                      : activeTemplate.estimatedMinutes}{' '}
-                    Min.
-                  </span>
-                  {lastPerformedForTemplate && (
-                    <>
-                      <span>·</span>
-                      <span>{lastPerformedForTemplate}</span>
-                    </>
-                  )}
-                </div>
-                <h2 className="mt-1.5 text-[24px] font-bold tracking-tight text-white">
-                  {activeTemplate.code}
-                </h2>
-                <p className="text-[14px] text-ink-secondary">
-                  {activeTemplate.title}
-                </p>
-              </div>
-
-              <button
-                type="button"
-                onClick={() => setPickerOpen(true)}
-                className="flex items-center gap-1 rounded-full bg-white/[0.08] px-3 py-1.5 text-[12px] font-medium text-white active:bg-white/[0.15]"
+          <div className="space-y-1">
+            <div className="flex items-center justify-between gap-2">
+              <span
+                className="text-[12px] font-semibold uppercase tracking-[0.04em]"
+                style={{
+                  color:
+                    schedule.todayMode === 'completed_today'
+                      ? '#30D158'
+                      : 'var(--app-action)',
+                }}
               >
-                Wechseln
-                <ChevronDown className="h-3.5 w-3.5 text-ink-secondary" />
-              </button>
+                {schedule.todayMode === 'completed_today'
+                  ? 'Heute erledigt'
+                  : isRestOrDoneMode
+                    ? schedule.todayMode === 'weekend_free'
+                      ? 'Wochenend-Pause'
+                      : 'Regenerationstag'
+                    : activeTemplate.id === settings.nextTemplateId
+                      ? 'Heute fällig'
+                      : 'Ausgewählt'}
+              </span>
+
+              <div className="flex items-center gap-3">
+                {!isRestOrDoneMode && (
+                  <button
+                    type="button"
+                    onClick={() => void handleDominoShiftToday()}
+                    className="inline-flex items-center gap-1.5 text-[13px] font-semibold active:opacity-70 transition-opacity"
+                    style={{ color: 'var(--app-action)' }}
+                  >
+                    <CalendarRange className="h-3.5 w-3.5" />
+                    Verschieben
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setPickerOpen(true)}
+                  className="inline-flex items-center gap-1 text-[13px] font-medium text-ink-secondary active:opacity-70 transition-opacity"
+                >
+                  Wechseln
+                  <ChevronDown className="h-3.5 w-3.5" />
+                </button>
+              </div>
             </div>
 
-            {/* Today Targets in Reach */}
-            {todayMissions.length > 0 && (
-              <div className="rounded-2xl bg-black/40 px-3.5 py-2.5 space-y-1.5">
-                <div className="flex items-center gap-1.5 text-[12px] font-semibold text-white/90">
-                  <Target className="h-3.5 w-3.5 text-accent-green" />
-                  Heute in Reichweite
-                </div>
-                {todayMissions.map((m) => (
-                  <div
-                    key={m.exerciseName}
-                    className="flex items-center justify-between gap-2 text-[12px]"
-                  >
-                    <span className="text-ink-secondary truncate">
-                      {m.exerciseName}
-                    </span>
-                    <span
-                      className={`shrink-0 rounded-full px-2 py-0.5 text-[11px] font-semibold ${
-                        m.accent === 'green'
-                          ? 'bg-accent-green/15 text-accent-green'
-                          : 'bg-[#32ADE6]/15 text-[#5AC8FA]'
-                      }`}
-                    >
-                      {m.tag}
-                    </span>
-                  </div>
-                ))}
-              </div>
+            {isRestOrDoneMode && (
+              <p className="text-[12.5px] text-ink-secondary">
+                Nächste Einheit · {schedule.nextUpcomingDayLabel}
+              </p>
             )}
 
-            {/* Flat Inset-Grouped Exercise Preview (no boxes-in-boxes!) */}
+            <h2 className="pt-0.5 text-[25px] font-bold tracking-[-0.03em] text-white leading-tight">
+              {activeTemplate.code}
+            </h2>
+            <p className="text-[13.5px] text-ink-secondary">{activeTemplate.title}</p>
+
+            {/* Compact Labor Metrics Strip */}
+            <div className="pt-2 flex flex-wrap items-center gap-x-3.5 gap-y-1 text-[12.5px] text-ink-secondary tabular-nums">
+              <span className="inline-flex items-center gap-1.5">
+                <Clock3 className="h-3.5 w-3.5 opacity-80" />~
+                {estimateWorkoutMinutes(activeTemplate.slots, sessionMode)} Min.
+              </span>
+              <span className="inline-flex items-center gap-1.5">
+                <Layers className="h-3.5 w-3.5 opacity-80" />
+                {activeTemplate.slots.reduce(
+                  (sum, slot) => sum + resolveSlotForSessionMode(slot, sessionMode).targetSets,
+                  0,
+                )}{' '}
+                Sätze
+              </span>
+              <span>{activeTemplate.slots.length} Übungen</span>
+              {lastPerformedForTemplate && <span>· {lastPerformedForTemplate}</span>}
+            </div>
+          </div>
+
+          {/* 3-Way Labor Session Mode Selector */}
+          <div className="grid grid-cols-3 rounded-full bg-black/50 p-1 border border-white/[0.08]">
+            <button
+              type="button"
+              onClick={() => setSessionMode('normal')}
+              className={`min-h-[34px] rounded-full text-[12px] font-semibold transition-colors ${
+                sessionMode === 'normal'
+                  ? 'bg-white/[0.14] text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.12)]'
+                  : 'text-ink-secondary'
+              }`}
+            >
+              Normal
+            </button>
+            <button
+              type="button"
+              onClick={() => setSessionMode('low_sleep')}
+              className={`min-h-[34px] rounded-full text-[12px] font-semibold flex items-center justify-center gap-1 transition-colors ${
+                sessionMode === 'low_sleep'
+                  ? 'bg-accent-amber/20 text-accent-amber'
+                  : 'text-ink-secondary'
+              }`}
+            >
+              <Moon className="h-3 w-3" />
+              Wenig Schlaf
+            </button>
+            <button
+              type="button"
+              onClick={() => setSessionMode('express')}
+              className={`min-h-[34px] rounded-full text-[12px] font-semibold flex items-center justify-center gap-1 transition-colors ${
+                sessionMode === 'express'
+                  ? 'text-white'
+                  : 'text-ink-secondary'
+              }`}
+              style={
+                sessionMode === 'express'
+                  ? {
+                      backgroundColor: 'rgba(var(--app-action-rgb), 0.22)',
+                      color: 'var(--app-action)',
+                    }
+                  : undefined
+              }
+            >
+              <Zap className="h-3 w-3" />
+              Express
+            </button>
+          </div>
+
+          {/* Today Targets in Reach */}
+          {!isRestOrDoneMode && todayMissions.length > 0 && (
+            <div className="rounded-2xl bg-black/35 border border-white/[0.06] px-3.5 py-2.5 space-y-1.5">
+              <div className="flex items-center gap-1.5 text-[12px] font-semibold text-white/90">
+                <Target className="h-3.5 w-3.5 text-accent-green" />
+                Heute in Reichweite
+              </div>
+              {todayMissions.map((m) => (
+                <div
+                  key={m.exerciseName}
+                  className="flex items-center justify-between gap-2 text-[12px]"
+                >
+                  <span className="text-ink-secondary truncate">{m.exerciseName}</span>
+                  <span
+                    className={`shrink-0 rounded-full px-2 py-0.5 text-[11px] font-semibold ${
+                      m.accent === 'green'
+                        ? 'bg-accent-green/15 text-accent-green'
+                        : 'bg-[#32ADE6]/15 text-[#5AC8FA]'
+                    }`}
+                  >
+                    {m.tag}
+                  </span>
+                </div>
+              ))}
+            </div>
+          )}
+
+          {/* Labor-Style Exercise Preview (initial 3 + expandable) */}
+          <div className="space-y-1">
             <div className="divide-y divide-white/[0.06]">
-              {activeTemplate.slots.map((slot, idx) => {
+              {(exercisePreviewExpanded
+                ? activeTemplate.slots
+                : activeTemplate.slots.slice(0, 3)
+              ).map((slot, idx) => {
                 const ex = exercisesMap.get(slot.primaryExerciseId);
-                let setsCount = slot.targetSets;
-                if (sessionMode === 'low_sleep') {
-                  setsCount = Math.max(1, slot.targetSets - 1);
-                } else if (sessionMode === 'express') {
-                  setsCount = slot.warmupEnabled
-                    ? Math.min(3, slot.targetSets)
-                    : Math.max(2, slot.targetSets - 1);
-                }
+                const { targetSets: setsCount } = resolveSlotForSessionMode(slot, sessionMode);
 
                 return (
                   <div
                     key={slot.slotId}
-                    className="py-2 flex items-center justify-between gap-2 text-[13px]"
+                    className="py-2.5 flex items-center justify-between gap-2 text-[13.5px]"
                   >
                     <div className="flex items-center gap-2.5 min-w-0">
                       <span className="w-4 text-[12px] font-medium text-ink-tertiary tabular-nums">
@@ -823,107 +903,92 @@ export const HomeView: React.FC<HomeViewProps> = ({
                 );
               })}
             </div>
-
-            {/* 3-Way Session Mode Selector (Normal | Wenig Schlaf | 35 Min. Express) */}
-            <div className="space-y-2">
-              <div className="grid grid-cols-3 rounded-full bg-black/45 p-1">
-                <button
-                  type="button"
-                  onClick={() => setSessionMode('normal')}
-                  className={`h-8 rounded-full text-[12px] font-semibold transition-colors ${
-                    sessionMode === 'normal'
-                      ? 'bg-surface-3 text-white'
-                      : 'text-ink-secondary'
-                  }`}
-                >
-                  Normal
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setSessionMode('low_sleep')}
-                  className={`h-8 rounded-full text-[12px] font-semibold flex items-center justify-center gap-1 transition-colors ${
-                    sessionMode === 'low_sleep'
-                      ? 'bg-accent-amber/20 text-accent-amber'
-                      : 'text-ink-secondary'
-                  }`}
-                >
-                  <Moon className="h-3 w-3" />
-                  Wenig Schlaf
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setSessionMode('express')}
-                  className={`h-8 rounded-full text-[12px] font-semibold flex items-center justify-center gap-1 transition-colors ${
-                    sessionMode === 'express'
-                      ? 'bg-accent-blue/20 text-accent-blue'
-                      : 'text-ink-secondary'
-                  }`}
-                >
-                  <Zap className="h-3 w-3" />
-                  35-Min Express
-                </button>
-              </div>
-              {sessionMode !== 'normal' && (
-                <p className="text-center text-[11px] text-ink-secondary">
-                  {sessionMode === 'low_sleep'
-                    ? 'Heute -1 Satz pro Übung · Fokus auf saubere 2 RIR'
-                    : 'Kürzere Pausen (60–90s) & gestraffte Isolationssätze'}
-                </p>
-              )}
-            </div>
-
-            {/* Optional Comeback Mode (>= 10 days break) */}
-            {comebackInfo.isComeback && (
+            {activeTemplate.slots.length > 3 && (
               <button
                 type="button"
-                onClick={() => setComebackEnabled(!isComebackActive)}
-                className={`w-full rounded-2xl px-3.5 py-2.5 flex items-center justify-between text-left transition-colors ${
-                  isComebackActive ? 'bg-accent-blue/15' : 'bg-black/35'
-                }`}
+                onClick={() => setExercisePreviewExpanded((expanded) => !expanded)}
+                aria-expanded={exercisePreviewExpanded}
+                className="inline-flex min-h-10 items-center gap-1.5 text-[12.5px] font-medium text-ink-secondary active:opacity-75"
               >
-                <div className="flex items-center gap-2">
-                  <Sparkles className="h-4 w-4 text-accent-blue shrink-0" />
-                  <div>
-                    <p className="text-[13px] font-medium text-white">
-                      Sanfter Wiedereinstieg (-10 % Gewicht)
-                    </p>
-                    <p className="text-[11px] text-ink-secondary">
-                      {comebackInfo.daysPaused} Tage Pause – schützt vor starkem Muskelkater
-                    </p>
-                  </div>
-                </div>
-                <span className="text-[12px] font-semibold text-accent-blue">
-                  {isComebackActive ? 'Aktiv' : 'Aus'}
-                </span>
+                {exercisePreviewExpanded
+                  ? 'Weniger anzeigen'
+                  : `Mehr anzeigen (${activeTemplate.slots.length - 3})`}
+                {exercisePreviewExpanded ? (
+                  <ChevronUp className="h-3.5 w-3.5" />
+                ) : (
+                  <ChevronDown className="h-3.5 w-3.5" />
+                )}
               </button>
             )}
+          </div>
 
-            {/* Time-Aware Systemic Recovery Note (< 18h since last session, non-blocking) */}
-            {timeRecovery.kind === 'too_soon_after_session' && (
-              <div className="rounded-2xl bg-black/40 px-3.5 py-2.5 flex items-start gap-2.5">
-                <Clock className="h-4 w-4 text-accent-amber shrink-0 mt-0.5" />
-                <div className="min-w-0">
-                  <p className="text-[13px] font-medium text-white">
-                    {timeRecovery.headline}
-                  </p>
-                  <p className="text-[11px] text-ink-secondary leading-snug mt-0.5">
-                    {timeRecovery.detail}
+          {/* Optional Comeback Mode (>= 10 days break) */}
+          {comebackInfo.isComeback && (
+            <button
+              type="button"
+              onClick={() => setComebackEnabled(!isComebackActive)}
+              className="w-full rounded-2xl px-3.5 py-2.5 flex items-center justify-between text-left transition-colors border border-white/[0.06]"
+              style={{
+                backgroundColor: isComebackActive
+                  ? 'rgba(var(--app-action-rgb), 0.15)'
+                  : 'rgba(0, 0, 0, 0.35)',
+              }}
+            >
+              <div className="flex items-center gap-2">
+                <Sparkles
+                  className="h-4 w-4 shrink-0"
+                  style={{ color: 'var(--app-action)' }}
+                />
+                <div>
+                  <p className="text-[13px] font-medium text-white">Startlast anpassen</p>
+                  <p className="text-[11px] text-ink-secondary">
+                    Nach {comebackInfo.daysPaused} Tagen Pause · optional
                   </p>
                 </div>
               </div>
-            )}
+              <span
+                className="text-[12px] font-semibold"
+                style={{ color: 'var(--app-action)' }}
+              >
+                {isComebackActive ? 'Aktiv' : 'Aus'}
+              </span>
+            </button>
+          )}
 
-            {/* High-Contrast Apple White Pill Start CTA */}
+          {/* Time-Aware Systemic Recovery Note (< 18h since last session, non-blocking) */}
+          {timeRecovery.kind === 'too_soon_after_session' && (
+            <div className="rounded-2xl bg-black/40 px-3.5 py-2.5 flex items-start gap-2.5">
+              <Clock className="h-4 w-4 text-accent-amber shrink-0 mt-0.5" />
+              <div className="min-w-0">
+                <p className="text-[13px] font-medium text-white">{timeRecovery.headline}</p>
+                <p className="text-[11px] text-ink-secondary leading-snug mt-0.5">
+                  {timeRecovery.detail}
+                </p>
+              </div>
+            </div>
+          )}
+
+          {/* Primary CTA */}
+          {isRestOrDoneMode ? (
+            <button
+              type="button"
+              onClick={() => setForcePullForward(true)}
+              className="w-full h-[50px] rounded-full bg-white/[0.11] border border-white/[0.12] text-[15px] font-semibold text-white flex items-center justify-center gap-2 active:scale-[0.98] transition-transform"
+            >
+              <Play className="h-4 w-4 fill-current" />
+              Trotzdem heute vorziehen
+            </button>
+          ) : (
             <button
               type="button"
               onClick={handleStart}
-              className="w-full h-[54px] rounded-full bg-white text-[16px] font-semibold text-black flex items-center justify-center gap-2 shadow-[0_8px_24px_rgba(255,255,255,0.12)] active:scale-[0.98] transition-transform"
+              className="w-full h-[52px] rounded-full bg-white text-[15.5px] font-semibold text-black flex items-center justify-center gap-2 shadow-[0_8px_24px_rgba(255,255,255,0.12)] active:scale-[0.98] transition-transform"
             >
               <Play className="h-4 w-4 fill-current" />
               Training starten
             </button>
-          </section>
-        )
+          )}
+        </section>
       )}
 
       {/* Clean Borderless Körper-Check-In */}
@@ -964,18 +1029,28 @@ export const HomeView: React.FC<HomeViewProps> = ({
             className="w-full py-2.5 flex items-center justify-between text-left active:opacity-75"
           >
             <span className="text-[14px] text-ink-secondary">
-              Bauchumfang (alle 14 T.)
+              {focusMeasureMeta.shortLabel} (alle 2–4 Wo.)
             </span>
             <span className="text-[16px] font-semibold text-white tabular-nums">
-              {todayMetric?.waistCm
-                ? `${formatWeight(todayMetric.waistCm)} cm`
-                : waistSummary.latestWaistCm
-                  ? `${formatWeight(waistSummary.latestWaistCm)} cm`
-                  : 'Eintragen'}
+              {(focusMeasure === 'waist'
+                ? todayMetric?.waistCm
+                : todayMetric?.extraMeasures?.[focusMeasure])
+                ? `${formatWeight(
+                    (focusMeasure === 'waist'
+                      ? todayMetric?.waistCm
+                      : todayMetric?.extraMeasures?.[focusMeasure])!,
+                  )} cm`
+                : latestFocusMeasureVal
+                  ? `${formatWeight(latestFocusMeasureVal)} cm`
+                  : focusMeasure === 'waist' && waistSummary.latestWaistCm
+                    ? `${formatWeight(waistSummary.latestWaistCm)} cm`
+                    : 'Eintragen'}
             </span>
           </button>
         </div>
       </section>
+
+      {onOpenLook && <StoneLookRow stone={stone} onOpen={onOpenLook} />}
 
       {/* Template Switcher Modal (live syncs weekly queue & calendar!) */}
       <ModalSheet
@@ -1226,18 +1301,24 @@ export const HomeView: React.FC<HomeViewProps> = ({
         title={
           padTarget === 'weight'
             ? 'Morgengewicht (nüchtern)'
-            : 'Bauchumfang (Bauchnabelhöhe)'
+            : `${focusMeasureMeta.label} (${focusMeasureMeta.tip})`
         }
         unitLabel={padTarget === 'weight' ? 'kg' : 'cm'}
         initialValue={
           padTarget === 'weight'
             ? todayMetric?.weightKg ?? weightSummary.latestRawKg ?? 80
-            : todayMetric?.waistCm ?? waistSummary.latestWaistCm ?? 85
+            : (focusMeasure === 'waist'
+                ? todayMetric?.waistCm ?? waistSummary.latestWaistCm
+                : todayMetric?.extraMeasures?.[focusMeasure]) ??
+              latestFocusMeasureVal ??
+              85
         }
         quickAdds={padTarget === 'weight' ? [0.1, 0.5, 1] : [0.5, 1, 2]}
         onConfirm={(val) => {
-          if (padTarget) {
-            void handleSaveBodyMetric(padTarget, val);
+          if (padTarget === 'weight') {
+            void handleSaveBodyMetric('weight', val);
+          } else if (padTarget === 'waist') {
+            void handleSaveBodyMetric(focusMeasure, val);
           }
         }}
         onClose={() => setPadTarget(null)}

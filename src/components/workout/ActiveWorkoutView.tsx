@@ -594,9 +594,9 @@ export const ActiveWorkoutView: React.FC<ActiveWorkoutViewProps> = ({
 
   const modeBadge =
     active.sessionMode === 'express'
-      ? 'Express'
-      : active.lowSleepMode
-        ? 'Erholung'
+      ? { label: 'Express', className: 'bg-accent-blue/15 text-accent-blue' }
+      : active.sessionMode === 'low_sleep' || active.lowSleepMode
+        ? { label: 'Wenig Schlaf', className: 'bg-accent-amber/15 text-accent-amber' }
         : null;
 
   return (
@@ -609,8 +609,8 @@ export const ActiveWorkoutView: React.FC<ActiveWorkoutViewProps> = ({
               {currentTemplate?.code ?? 'Training'}
             </span>
             {modeBadge && (
-              <span className="rounded-full bg-white/[0.08] px-2 py-0.5 text-[10px] font-semibold text-ink-secondary">
-                {modeBadge}
+              <span className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${modeBadge.className}`}>
+                {modeBadge.label}
               </span>
             )}
           </div>

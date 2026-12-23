@@ -22,15 +22,29 @@ import {
 import { ProgressView } from './components/progress/ProgressView';
 import { PlanAndDataView } from './components/plan/PlanAndDataView';
 import { DesignLabV3View } from './components/lab/DesignLabV3View';
+import {
+  StoneAppBackground,
+  StoneThemeSheet,
+  loadStoneTheme,
+  saveStoneTheme,
+  type StoneTheme,
+} from './components/ui/StoneAppBackground';
 
 export function App() {
   const [seeded, setSeeded] = useState(false);
   const [activeTab, setActiveTab] = useState<AppTab>('training');
   const [summary, setSummary] = useState<WorkoutSummaryData | null>(null);
+  const [stone, setStone] = useState<StoneTheme>(() => loadStoneTheme());
+  const [lookOpen, setLookOpen] = useState(false);
   const [designLabOpen, setDesignLabOpen] = useState<boolean>(() => {
     if (typeof window === 'undefined') return false;
     return new URLSearchParams(window.location.search).get('lab') === 'v3';
   });
+
+  useEffect(() => {
+    document.documentElement.dataset.stone = stone;
+    saveStoneTheme(stone);
+  }, [stone]);
 
   useEffect(() => {
     void ensureSeeded().then(() => setSeeded(true));
@@ -44,7 +58,11 @@ export function App() {
   const settings =
     useLiveQuery(() => db.settings.get('app'), [seeded]) ?? DEFAULT_SETTINGS;
 
+  const profileIds = useLiveQuery(() => db.profiles.toCollection().primaryKeys(), [seeded]);
+  const progressProfile =
+    settings.activeProfileId ?? (profileIds?.length === 1 ? profileIds[0] : undefined);
   const hasActiveWorkout = Boolean(activeWorkout);
+  const isActiveWorkoutScreen = activeTab === 'training' && hasActiveWorkout;
 
   // Always reset scroll position to top on tab switch or workout start/finish
   useEffect(() => {
@@ -183,7 +201,76 @@ export function App() {
   }
 
   return (
-    <div className="min-h-dvh bg-base text-white">
+    <div
+      data-stone={stone}
+      className={`relative isolate min-h-dvh text-white ${
+        isActiveWorkoutScreen ? 'workout-mode-background' : 'bg-[#08090c]'
+      }`}
+    >
+      <StoneAppBackground visible={!isActiveWorkoutScreen} />
+
+      <svg
+        aria-hidden="true"
+        width="0"
+        height="0"
+        className="pointer-events-none fixed opacity-0"
+      >
+        <defs>
+          <filter
+            id="main-antique-glass"
+            x="-12%"
+            y="-12%"
+            width="124%"
+            height="124%"
+            colorInterpolationFilters="sRGB"
+          >
+            <feTurbulence
+              type="fractalNoise"
+              baseFrequency="0.014 0.019"
+              numOctaves="2"
+              seed="12"
+              result="cast"
+            />
+            <feGaussianBlur in="cast" stdDeviation="3.2" result="smoothCast" />
+            <feDisplacementMap
+              in="SourceGraphic"
+              in2="smoothCast"
+              scale="38"
+              xChannelSelector="R"
+              yChannelSelector="G"
+              result="refracted"
+            />
+            <feGaussianBlur in="refracted" stdDeviation="2" />
+          </filter>
+          <filter
+            id="home-antique-glass"
+            x="-12%"
+            y="-12%"
+            width="124%"
+            height="124%"
+            colorInterpolationFilters="sRGB"
+          >
+            <feTurbulence
+              type="fractalNoise"
+              baseFrequency="0.014 0.019"
+              numOctaves="2"
+              seed="12"
+              result="cast"
+            />
+            <feGaussianBlur in="cast" stdDeviation="3.2" result="smoothCast" />
+            <feDisplacementMap
+              in="SourceGraphic"
+              in2="smoothCast"
+              scale="38"
+              xChannelSelector="R"
+              yChannelSelector="G"
+              result="refracted"
+            />
+            <feGaussianBlur in="refracted" stdDeviation="3.5" />
+          </filter>
+        </defs>
+      </svg>
+
       {/* Solid OLED black top shield over iPhone 16 Pro Dynamic Island safe area */}
       <div
         aria-hidden="true"
@@ -191,47 +278,60 @@ export function App() {
         style={{ height: 'env(safe-area-inset-top, 0px)' }}
       />
 
-      {activeTab === 'training' &&
-        (activeWorkout ? (
-          <ActiveWorkoutView
-            active={activeWorkout}
-            templates={templates}
-            exercisesMap={exercisesMap}
-            allExercises={exercises}
-            logs={logs}
-            userBodyweightKg={userBodyweightKg}
-            onRequestFinish={handleFinishWorkout}
-            onDiscardWorkout={handleDiscardWorkout}
-          />
-        ) : (
-          <HomeView
-            templates={templates}
-            exercisesMap={exercisesMap}
+      <div
+        className={`relative z-10 ${isActiveWorkoutScreen ? 'workout-glass-context' : 'app-glass-context'}`}
+      >
+        {activeTab === 'training' &&
+          (activeWorkout ? (
+            <ActiveWorkoutView
+              active={activeWorkout}
+              templates={templates}
+              exercisesMap={exercisesMap}
+              allExercises={exercises}
+              logs={logs}
+              userBodyweightKg={userBodyweightKg}
+              onRequestFinish={handleFinishWorkout}
+              onDiscardWorkout={handleDiscardWorkout}
+            />
+          ) : (
+            <HomeView
+              templates={templates}
+              exercisesMap={exercisesMap}
+              logs={logs}
+              bodyMetrics={bodyMetrics}
+              settings={settings}
+              stone={stone}
+              onOpenLook={() => setLookOpen(true)}
+            />
+          ))}
+
+        {activeTab === 'progress' && (
+          <ProgressView
+            key={progressProfile}
+            settings={
+              progressProfile === settings.activeProfileId
+                ? settings
+                : { ...settings, activeProfileId: progressProfile }
+            }
+            includeLegacy={profileIds?.length === 1 && profileIds[0] === progressProfile}
             logs={logs}
             bodyMetrics={bodyMetrics}
-            settings={settings}
+            exercises={exercises}
+            exercisesMap={exercisesMap}
+            templates={templates}
           />
-        ))}
+        )}
 
-      {activeTab === 'progress' && (
-        <ProgressView
-          logs={logs}
-          bodyMetrics={bodyMetrics}
-          exercises={exercises}
-          exercisesMap={exercisesMap}
-          templates={templates}
-        />
-      )}
-
-      {activeTab === 'plan' && (
-        <PlanAndDataView
-          templates={templates}
-          exercises={exercises}
-          exercisesMap={exercisesMap}
-          settings={settings}
-          onOpenDesignLab={() => setDesignLabOpen(true)}
-        />
-      )}
+        {activeTab === 'plan' && (
+          <PlanAndDataView
+            templates={templates}
+            exercises={exercises}
+            exercisesMap={exercisesMap}
+            settings={settings}
+            onOpenDesignLab={() => setDesignLabOpen(true)}
+          />
+        )}
+      </div>
 
       <FloatingRestTimer
         timer={activeWorkout?.restTimer ?? null}
@@ -248,9 +348,13 @@ export function App() {
         onChange={setActiveTab}
       />
 
-      <WorkoutSummaryModal
-        summary={summary}
-        onClose={() => setSummary(null)}
+      <WorkoutSummaryModal summary={summary} onClose={() => setSummary(null)} />
+
+      <StoneThemeSheet
+        open={lookOpen}
+        stone={stone}
+        onSelect={setStone}
+        onClose={() => setLookOpen(false)}
       />
     </div>
   );

@@ -3,6 +3,8 @@ import {
   AlertCircle,
   Award,
   Calendar,
+  Check,
+  ChevronDown,
   ChevronRight,
   Plus,
   Trash2,
@@ -35,7 +37,7 @@ import {
 } from '../../engine/workoutActions';
 import {
   MUSCLE_LABELS,
-  type BodyMetric,
+  type BodyMetric, type AppSettings,
   type Exercise,
   type WorkoutLog,
   type WorkoutTemplate,
@@ -47,7 +49,12 @@ import { RollingNumber } from '../ui/RollingNumber';
 import { StrengthTierBar } from '../ui/StrengthTierBar';
 import { VolumeZoneBar } from '../ui/VolumeZoneBar';
 
+import { profileRows } from './dashboardData';
+import { buildDemoProfile, type DemoProfileKind } from './demoProfiles';
+const Dashboard = React.lazy(() => import('./Dashboard'));
 interface ProgressViewProps {
+  settings: AppSettings;
+  includeLegacy: boolean;
   logs: WorkoutLog[];
   bodyMetrics: BodyMetric[];
   exercises: Exercise[];
@@ -65,9 +72,7 @@ const SEGMENTS: Array<[Segment, string]> = [
 
 function formatDateDe(tsOrDate: number | string): string {
   const d =
-    typeof tsOrDate === 'number'
-      ? new Date(tsOrDate)
-      : new Date(tsOrDate + 'T12:00:00');
+    typeof tsOrDate === 'number' ? new Date(tsOrDate) : new Date(tsOrDate + 'T12:00:00');
   return d.toLocaleDateString('de-DE', {
     day: '2-digit',
     month: '2-digit',
@@ -76,17 +81,50 @@ function formatDateDe(tsOrDate: number | string): string {
 }
 
 export const ProgressView: React.FC<ProgressViewProps> = ({
-  logs,
-  bodyMetrics,
+  logs: allLogs,
+  bodyMetrics: allMetrics,
+  settings,
+  includeLegacy,
   exercises,
   exercisesMap,
   templates,
 }) => {
-  const [segment, setSegment] = useState<Segment>('overview');
-  const [dayFilter, setDayFilter] = useState<string>('torso_a');
-  const [selectedExerciseId, setSelectedExerciseId] = useState<string>(
-    'incline_chest_press',
+  const profile = settings.activeProfileId;
+  const logs = useMemo(
+    () => profileRows(allLogs, profile, includeLegacy),
+    [allLogs, profile, includeLegacy],
   );
+  const bodyMetrics = useMemo(
+    () => profileRows(allMetrics, profile, includeLegacy),
+    [allMetrics, profile, includeLegacy],
+  );
+  const preference = 'progress-layout:' + profile;
+  const [modern, choose] = useState(() => {
+    try {
+      return localStorage.getItem(preference) !== 'classic';
+    } catch {
+      return true;
+    }
+  });
+  const [segment, setSegment] = useState<Segment>('overview');
+  const [historyPeriod, setHistoryPeriod] = useState<7 | 28 | 90 | 'all'>('all');
+  const [demoMode, setDemoMode] = useState<DemoProfileKind>('real');
+  const [viewMenuOpen, setViewMenuOpen] = useState(false);
+  const demoData = useMemo(
+    () => (demoMode === 'real' ? null : buildDemoProfile(demoMode, exercisesMap)),
+    [demoMode, exercisesMap],
+  );
+  const activeLogs = demoData ? demoData.logs : logs;
+  const activeMetrics = demoData ? demoData.metrics : bodyMetrics;
+  const filteredHistoryLogs = useMemo(() => {
+    const base = [...activeLogs].sort((a, b) => b.finishedAt - a.finishedAt);
+    if (historyPeriod === 'all') return base;
+    const cutoff = Date.now() - historyPeriod * 86400000;
+    return base.filter((l) => l.finishedAt >= cutoff);
+  }, [activeLogs, historyPeriod]);
+  const [dayFilter, setDayFilter] = useState<string>('torso_a');
+  const [selectedExerciseId, setSelectedExerciseId] = useState<string>('incline_chest_press');
+  const [deleteId, confirmDelete] = useState<string>();
   const [selectedLog, setSelectedLog] = useState<WorkoutLog | null>(null);
   const [metricPad, setMetricPad] = useState<'weight' | 'waist' | null>(null);
   const [editSetState, setEditSetState] = useState<{
@@ -105,20 +143,9 @@ export const ProgressView: React.FC<ProgressViewProps> = ({
     [templates],
   );
 
-  const sortedLogs = useMemo(
-    () => [...logs].sort((a, b) => b.finishedAt - a.finishedAt),
-    [logs],
-  );
+  const userBw = useMemo(() => getLatestUserBodyweightKg(bodyMetrics), [bodyMetrics]);
 
-  const userBw = useMemo(
-    () => getLatestUserBodyweightKg(bodyMetrics),
-    [bodyMetrics],
-  );
-
-  const weightStats = useMemo(
-    () => calculateRolling7DayWeight(bodyMetrics),
-    [bodyMetrics],
-  );
+  const weightStats = useMemo(() => calculateRolling7DayWeight(bodyMetrics), [bodyMetrics]);
   const waistStats = useMemo(() => calculateWaistDelta(bodyMetrics), [bodyMetrics]);
   const weeklyVolume = useMemo(
     () => calculateWeeklyMuscleVolume(logs, exercisesMap),
@@ -210,16 +237,11 @@ export const ProgressView: React.FC<ProgressViewProps> = ({
   }, [activeExercise, logs, userBw]);
 
   const activeExerciseHistoryNewest = useMemo(
-    () =>
-      activeExercise ? getHistoryForExercise(activeExercise.id, logs) : [],
+    () => (activeExercise ? getHistoryForExercise(activeExercise.id, logs) : []),
     [activeExercise, logs],
   );
   const activePlateau = useMemo(
-    () =>
-      detectPlateau(
-        activeExerciseHistoryNewest,
-        activeExercise?.weightUnit ?? 'total',
-      ),
+    () => detectPlateau(activeExerciseHistoryNewest, activeExercise?.weightUnit ?? 'total'),
     [activeExerciseHistoryNewest, activeExercise],
   );
 
@@ -265,6 +287,7 @@ export const ProgressView: React.FC<ProgressViewProps> = ({
           }
         : {
             id: `bm_${todayStr}_${Date.now()}`,
+            profileId: profile,
             date: todayStr,
             ...(field === 'weight' ? { weightKg: val } : { waistCm: val }),
             createdAt: Date.now(),
@@ -330,21 +353,35 @@ export const ProgressView: React.FC<ProgressViewProps> = ({
   };
 
   return (
-    <div className="mx-auto max-w-md px-4 pt-safe pb-28 space-y-4">
-      <header className="pt-1 cascade-1">
-        <p className="text-[13px] font-medium text-ink-secondary">
-          Kraft, Ästhetik & Körperentwicklung
-        </p>
-        <h1 className="text-[34px] font-bold tracking-tight text-white leading-tight">
-          Verlauf
+    <div className="mx-auto max-w-md px-4 pt-safe pb-28 space-y-3">
+      <header className="flex items-center justify-between gap-2 pt-1 cascade-1">
+        <h1 className="text-[32px] font-bold tracking-[-0.04em] text-white leading-tight">
+          Fortschritt
         </h1>
+        <button
+          type="button"
+          aria-haspopup="dialog"
+          className="inline-flex min-h-9 items-center gap-1.5 rounded-full border border-white/[0.10] bg-white/[0.06] px-3 text-[12px] font-medium text-white active:opacity-75"
+          onClick={() => setViewMenuOpen(true)}
+        >
+          <span>
+            {demoMode === 'male'
+              ? 'Demo · Mann'
+              : demoMode === 'female'
+                ? 'Demo · Frau'
+                : modern
+                  ? 'Ansicht'
+                  : 'Klassisch'}
+          </span>
+          <ChevronDown className="h-3.5 w-3.5 text-ink-secondary" />
+        </button>
       </header>
 
-      {/* Sliding iOS 18 Segmented Control */}
-      <div className="relative grid grid-cols-3 rounded-full bg-[#151517] p-1 cascade-1">
+      {/* Labor-Style Sliding Pill Segmented Control */}
+      <div className="relative grid grid-cols-3 rounded-full border border-white/[0.09] bg-black/55 p-1 cascade-1">
         <div
           aria-hidden="true"
-          className="absolute top-1 bottom-1 left-1 w-[calc((100%-8px)/3)] rounded-full bg-surface-3 shadow"
+          className="absolute top-1 bottom-1 left-1 w-[calc((100%-8px)/3)] rounded-full bg-[#23262e] shadow-[inset_0_1px_0_rgba(255,255,255,0.10)]"
           style={{
             transform: `translate3d(${segmentIndex * 100}%, 0, 0)`,
             transition: 'transform 280ms cubic-bezier(0.22, 1, 0.36, 1)',
@@ -354,8 +391,9 @@ export const ProgressView: React.FC<ProgressViewProps> = ({
           <button
             key={id}
             type="button"
+            aria-pressed={segment === id}
             onClick={() => setSegment(id)}
-            className={`relative z-10 h-8 rounded-full text-[13px] font-semibold transition-colors ${
+            className={`relative z-10 min-h-11 rounded-full text-[13px] font-semibold transition-colors ${
               segment === id ? 'text-white' : 'text-ink-secondary'
             }`}
           >
@@ -364,14 +402,33 @@ export const ProgressView: React.FC<ProgressViewProps> = ({
         ))}
       </div>
 
+      {segment === 'overview' && modern && (
+        <React.Suspense fallback={<p role="status">Dashboard lädt …</p>}>
+          <Dashboard
+            logs={activeLogs}
+            metrics={activeMetrics}
+            exercises={exercisesMap}
+            templates={sortedTemplates}
+            settings={settings}
+            forcedFemale={demoMode === 'female' ? true : demoMode === 'male' ? false : undefined}
+            showStrength={(id) => {
+              setSelectedExerciseId(id);
+              setDayFilter('all');
+              setSegment('strength');
+              window.scrollTo(0, 0);
+            }}
+            showHistory={() => {
+              setSegment('history');
+              window.scrollTo(0, 0);
+            }}
+          />
+        </React.Suspense>
+      )}
       {/* SEGMENT 1: OVERVIEW */}
-      {segment === 'overview' && (
+      {segment === 'overview' && !modern && (
         <div className="space-y-4">
           {/* Minimalist Aesthetic Front/Back Body Heatmap */}
-          <MuscleHeatmap
-            weeklyVolume={weeklyVolume}
-            muscleGroups={muscleRankings.groups}
-          />
+          <MuscleHeatmap weeklyVolume={weeklyVolume} muscleGroups={muscleRankings.groups} />
 
           {/* Gesamt-Kraftlevel & Muskelgruppen-Ranking */}
           <section className="apple-surface rounded-[24px] p-4 space-y-3.5 cascade-2">
@@ -410,9 +467,7 @@ export const ProgressView: React.FC<ProgressViewProps> = ({
               {muscleRankings.groups.map((g) => (
                 <div key={g.id} className="space-y-1">
                   <div className="flex items-center justify-between gap-2 text-[13px]">
-                    <span className="text-white/95 font-medium truncate">
-                      {g.label}
-                    </span>
+                    <span className="text-white/95 font-medium truncate">{g.label}</span>
                     <div className="flex items-center gap-1.5 shrink-0">
                       {g.gainPctSinceStart !== null && g.gainPctSinceStart > 0 && (
                         <span className="text-[11px] font-semibold text-accent-green tabular-nums">
@@ -444,8 +499,7 @@ export const ProgressView: React.FC<ProgressViewProps> = ({
                         className="relative h-full rounded-full overflow-hidden"
                         style={{
                           width: `${Math.max(6, g.progressPct)}%`,
-                          transition:
-                            'width 650ms cubic-bezier(0.22, 1, 0.36, 1)',
+                          transition: 'width 650ms cubic-bezier(0.22, 1, 0.36, 1)',
                         }}
                       >
                         <div
@@ -471,7 +525,8 @@ export const ProgressView: React.FC<ProgressViewProps> = ({
                 Wochenvolumen (letzte 7 Tage)
               </h2>
               <p className="text-[12px] text-ink-secondary">
-                Rot = noch offen · Blau = Aufbau · Grün = optimal
+                Jeder Satz zählt nur für den hinterlegten Hauptmuskel · Zielwerte sind
+                Richtwerte.
               </p>
             </div>
 
@@ -499,23 +554,15 @@ export const ProgressView: React.FC<ProgressViewProps> = ({
 
             <div className="grid grid-cols-2 gap-2.5">
               <div className="rounded-2xl bg-black/45 p-3">
-                <p className="text-[11px] text-ink-secondary">
-                  Einheiten gesamt
-                </p>
+                <p className="text-[11px] text-ink-secondary">Einheiten gesamt</p>
                 <p className="mt-1 text-[22px] font-bold text-white">
                   <RollingNumber value={dayOneStats.totalWorkouts} />
                 </p>
               </div>
               <div className="rounded-2xl bg-black/45 p-3">
-                <p className="text-[11px] text-ink-secondary">
-                  Bewegtes Gewicht
-                </p>
+                <p className="text-[11px] text-ink-secondary">Bewegtes Gewicht</p>
                 <p className="mt-1 text-[22px] font-bold text-white">
-                  <RollingNumber
-                    value={dayOneStats.totalTons}
-                    decimals={1}
-                    suffix=" t"
-                  />
+                  <RollingNumber value={dayOneStats.totalTons} decimals={1} suffix=" t" />
                 </p>
               </div>
             </div>
@@ -527,9 +574,7 @@ export const ProgressView: React.FC<ProgressViewProps> = ({
                     key={g.exerciseId}
                     className="py-2 flex items-center justify-between gap-2 text-[13px]"
                   >
-                    <span className="text-white/90 truncate">
-                      {g.exerciseName}
-                    </span>
+                    <span className="text-white/90 truncate">{g.exerciseName}</span>
                     <span className="shrink-0 font-semibold text-accent-green tabular-nums">
                       {g.deltaWeightKg > 0
                         ? `${g.isAssisted ? '-' : '+'}${formatWeight(g.deltaWeightKg)} kg `
@@ -541,7 +586,8 @@ export const ProgressView: React.FC<ProgressViewProps> = ({
               </div>
             ) : (
               <p className="text-[12px] text-ink-secondary">
-                Ab deiner 2. Woche erscheinen hier automatisch deine stärksten Kraftsprünge seit Tag 1.
+                Ab deiner 2. Woche erscheinen hier automatisch deine stärksten Kraftsprünge
+                seit Tag 1.
               </p>
             )}
           </section>
@@ -550,9 +596,7 @@ export const ProgressView: React.FC<ProgressViewProps> = ({
           <section className="apple-surface rounded-[24px] p-4 space-y-3 cascade-4">
             <div className="flex items-start justify-between gap-2">
               <div>
-                <p className="text-[12px] font-medium text-accent-blue">
-                  Recomp-Radar
-                </p>
+                <p className="text-[12px] font-medium text-accent-blue">Recomp-Radar</p>
                 <h2 className="mt-0.5 text-[17px] font-semibold text-white">
                   {recompEval.title}
                 </h2>
@@ -638,9 +682,7 @@ export const ProgressView: React.FC<ProgressViewProps> = ({
                     if (firstSlot) setSelectedExerciseId(firstSlot);
                   }}
                   className={`h-8 px-3.5 rounded-full text-[12px] font-semibold shrink-0 transition-colors ${
-                    isSelected
-                      ? 'bg-white text-black'
-                      : 'bg-[#18181B] text-ink-secondary'
+                    isSelected ? 'bg-white text-black' : 'bg-[#18181B] text-ink-secondary'
                   }`}
                 >
                   {tpl.code}
@@ -651,9 +693,7 @@ export const ProgressView: React.FC<ProgressViewProps> = ({
               type="button"
               onClick={() => setDayFilter('all')}
               className={`h-8 px-3.5 rounded-full text-[12px] font-semibold shrink-0 transition-colors ${
-                dayFilter === 'all'
-                  ? 'bg-white text-black'
-                  : 'bg-[#18181B] text-ink-secondary'
+                dayFilter === 'all' ? 'bg-white text-black' : 'bg-[#18181B] text-ink-secondary'
               }`}
             >
               Alle
@@ -693,9 +733,7 @@ export const ProgressView: React.FC<ProgressViewProps> = ({
                   }`}
                 >
                   <div className="min-w-0 flex-1">
-                    <p className="text-[14px] font-semibold text-white truncate">
-                      {ex.name}
-                    </p>
+                    <p className="text-[14px] font-semibold text-white truncate">{ex.name}</p>
                     <p className="text-[12px] text-ink-secondary tabular-nums mt-0.5">
                       {latest && bestSet
                         ? `Aktuell: ${formatWeight(bestSet.weightKg)} kg × ${bestSet.reps}`
@@ -734,9 +772,7 @@ export const ProgressView: React.FC<ProgressViewProps> = ({
                   <p className="text-[12px] text-ink-secondary">
                     {MUSCLE_LABELS[activeExercise.primaryMuscle]}
                   </p>
-                  <h2 className="text-[18px] font-bold text-white">
-                    {activeExercise.name}
-                  </h2>
+                  <h2 className="text-[18px] font-bold text-white">{activeExercise.name}</h2>
                 </div>
                 <TrendingUp className="h-5 w-5 text-accent-blue shrink-0" />
               </div>
@@ -746,7 +782,8 @@ export const ProgressView: React.FC<ProgressViewProps> = ({
                   <StrengthTierBar level={activeExerciseStrengthLevel} />
                   {exerciseStrengthSeries.length === 0 && (
                     <p className="text-[11px] text-ink-tertiary pt-1">
-                      Vorschau basierend auf deinem {formatWeight(userBw)}-kg-Richtwert – nach dem 1. Training zeigt der Balken deinen echten Stand.
+                      Vorschau basierend auf deinem {formatWeight(userBw)}-kg-Richtwert – nach
+                      dem 1. Training zeigt der Balken deinen echten Stand.
                     </p>
                   )}
                 </div>
@@ -754,8 +791,8 @@ export const ProgressView: React.FC<ProgressViewProps> = ({
 
               {activePlateau && (
                 <div className="rounded-2xl bg-accent-amber/12 px-3.5 py-2.5 text-[12px] text-accent-amber flex items-center gap-2">
-                  <AlertCircle className="h-4 w-4 shrink-0" />
-                  3 Einheiten ohne Kraft- oder Wiederholungs-Plus.
+                  <AlertCircle className="h-4 w-4 shrink-0" />3 Einheiten ohne Kraft- oder
+                  Wiederholungs-Plus.
                 </div>
               )}
 
@@ -763,14 +800,10 @@ export const ProgressView: React.FC<ProgressViewProps> = ({
                 <>
                   <div className="grid grid-cols-2 gap-2.5">
                     <div className="rounded-2xl bg-black/45 p-3">
-                      <p className="text-[11px] text-ink-secondary">
-                        Bestes e1RM (Epley)
-                      </p>
+                      <p className="text-[11px] text-ink-secondary">Bestes e1RM (Epley)</p>
                       <p className="mt-1 text-[20px] font-semibold text-accent-green tabular-nums">
                         {formatWeight(
-                          Math.max(
-                            ...exerciseStrengthSeries.map((p) => p.bestE1Rm),
-                          ),
+                          Math.max(...exerciseStrengthSeries.map((p) => p.bestE1Rm)),
                         )}{' '}
                         kg
                       </p>
@@ -784,12 +817,8 @@ export const ProgressView: React.FC<ProgressViewProps> = ({
                       <p className="mt-1 text-[20px] font-semibold text-white tabular-nums">
                         {formatWeight(
                           activeExercise.weightUnit === 'assisted'
-                            ? Math.min(
-                                ...exerciseStrengthSeries.map((p) => p.maxWeight),
-                              )
-                            : Math.max(
-                                ...exerciseStrengthSeries.map((p) => p.maxWeight),
-                              ),
+                            ? Math.min(...exerciseStrengthSeries.map((p) => p.maxWeight))
+                            : Math.max(...exerciseStrengthSeries.map((p) => p.maxWeight)),
                         )}{' '}
                         {activeExercise.weightUnit === 'assisted'
                           ? 'kg Hilfe'
@@ -833,24 +862,56 @@ export const ProgressView: React.FC<ProgressViewProps> = ({
 
       {/* SEGMENT 3: HISTORY */}
       {segment === 'history' && (
-        <div className="space-y-2.5 animate-view-in">
-          {sortedLogs.length === 0 ? (
+        <div className="space-y-3 animate-view-in">
+          <div className="flex items-center justify-between gap-2">
+            <div className="inline-flex rounded-full border border-white/[0.08] bg-black/45 p-0.5">
+              {(
+                [
+                  [7, '7 T.'],
+                  [28, '28 T.'],
+                  [90, '90 T.'],
+                  ['all', 'Alle'],
+                ] as const
+              ).map(([p, lbl]) => {
+                const active = historyPeriod === p;
+                return (
+                  <button
+                    key={String(p)}
+                    type="button"
+                    aria-pressed={active}
+                    onClick={() => setHistoryPeriod(p)}
+                    className={`min-h-8 rounded-full px-3 text-[12px] font-semibold transition-colors ${
+                      active ? 'bg-white/[0.14] text-white' : 'text-ink-secondary'
+                    }`}
+                  >
+                    {lbl}
+                  </button>
+                );
+              })}
+            </div>
+            <span className="text-[12px] text-ink-secondary tabular-nums">
+              {filteredHistoryLogs.length} Einh.
+            </span>
+          </div>
+
+          {filteredHistoryLogs.length === 0 ? (
             <div className="apple-surface rounded-[24px] p-8 text-center space-y-1.5">
               <Calendar className="h-6 w-6 text-ink-tertiary mx-auto" />
-              <p className="text-[15px] font-medium text-white">
-                Noch kein Training geloggt
-              </p>
+              <p className="text-[15px] font-medium text-white">Keine Einheiten im Zeitraum</p>
               <p className="text-[13px] text-ink-secondary">
-                Starte deine erste Einheit im Tab „Training“.
+                Wähle einen größeren Zeitraum oder starte ein Training.
               </p>
             </div>
           ) : (
             <div className="apple-surface rounded-[24px] divide-y divide-white/[0.06] overflow-hidden">
-              {sortedLogs.map((log) => (
+              {filteredHistoryLogs.map((log) => (
                 <button
                   key={log.id}
                   type="button"
-                  onClick={() => setSelectedLog(log)}
+                  onClick={() => {
+                    confirmDelete(undefined);
+                    setSelectedLog(log);
+                  }}
                   className="w-full p-4 flex items-center justify-between gap-3 text-left active:bg-white/[0.05] transition-colors"
                 >
                   <div className="min-w-0">
@@ -895,9 +956,7 @@ export const ProgressView: React.FC<ProgressViewProps> = ({
                 className="rounded-2xl bg-white/[0.06] p-3 space-y-2"
               >
                 <div className="flex items-center justify-between gap-2">
-                  <p className="text-[14px] font-semibold text-white">
-                    {entry.exerciseName}
-                  </p>
+                  <p className="text-[14px] font-semibold text-white">{entry.exerciseName}</p>
                   {entry.isPr && (
                     <span className="rounded-full bg-accent-green/15 px-2 py-0.5 text-[10px] font-semibold text-accent-green">
                       PR
@@ -910,9 +969,7 @@ export const ProgressView: React.FC<ProgressViewProps> = ({
                       key={sIdx}
                       className="flex items-center justify-between text-[13px] rounded-xl bg-black/40 px-3 py-2"
                     >
-                      <span className="text-ink-secondary tabular-nums">
-                        Satz {sIdx + 1}
-                      </span>
+                      <span className="text-ink-secondary tabular-nums">Satz {sIdx + 1}</span>
                       <div className="flex items-center gap-2">
                         <button
                           type="button"
@@ -954,28 +1011,41 @@ export const ProgressView: React.FC<ProgressViewProps> = ({
               </div>
             ))}
 
-            <button
-              type="button"
-              onClick={() => handleDeleteLog(selectedLog.id)}
-              className="w-full h-12 rounded-full bg-white/[0.08] text-[14px] font-medium text-accent-red flex items-center justify-center gap-2"
-            >
-              <Trash2 className="h-4 w-4" />
-              Eintrag aus Historie löschen
-            </button>
+            {deleteId === selectedLog.id ? (
+              <div className="space-y-2 text-center">
+                <p>Diese Einheit und alle zugehörigen Sätze endgültig löschen?</p>
+                <button
+                  className="h-12 w-full rounded-full bg-white/10 text-accent-red"
+                  onClick={() => handleDeleteLog(selectedLog.id)}
+                >
+                  Endgültig löschen
+                </button>
+                <button className="h-12 w-full" onClick={() => confirmDelete(undefined)}>
+                  Abbrechen
+                </button>
+              </div>
+            ) : (
+              <button
+                type="button"
+                onClick={() => confirmDelete(selectedLog.id)}
+                className="w-full h-12 rounded-full bg-white/[0.08] text-[14px] font-medium text-accent-red flex items-center justify-center gap-2"
+              >
+                <Trash2 className="h-4 w-4" />
+                Eintrag aus Historie löschen
+              </button>
+            )}
           </div>
         )}
       </ModalSheet>
 
       <NumberPadSheet
         open={metricPad !== null}
-        title={
-          metricPad === 'weight' ? 'Morgengewicht (kg)' : 'Bauchumfang (cm)'
-        }
+        title={metricPad === 'weight' ? 'Morgengewicht (kg)' : 'Bauchumfang (cm)'}
         unitLabel={metricPad === 'weight' ? 'kg' : 'cm'}
         initialValue={
           metricPad === 'weight'
-            ? weightStats.latestRawKg ?? 80
-            : waistStats.latestWaistCm ?? 85
+            ? (weightStats.latestRawKg ?? 80)
+            : (waistStats.latestWaistCm ?? 85)
         }
         quickAdds={metricPad === 'weight' ? [0.1, 0.5, 1] : [0.5, 1, 2]}
         onConfirm={(v) => {
@@ -990,12 +1060,116 @@ export const ProgressView: React.FC<ProgressViewProps> = ({
         unitLabel={editSetState?.field === 'weight' ? 'kg' : 'Wdh.'}
         initialValue={editSetState?.value ?? 0}
         allowDecimal={editSetState?.field === 'weight'}
-        quickAdds={
-          editSetState?.field === 'weight' ? [1.25, 2.5, 5] : [1, 2, 5]
-        }
+        quickAdds={editSetState?.field === 'weight' ? [1.25, 2.5, 5] : [1, 2, 5]}
         onConfirm={(v) => void handleEditLoggedSet(v)}
         onClose={() => setEditSetState(null)}
       />
+
+      <ModalSheet
+        open={viewMenuOpen}
+        title="Ansicht & Testprofile"
+        subtitle="Testprofile zeigen realistischen 8-Wochen-Fortschritt nur als Vorschau – deine echten Daten bleiben unberührt."
+        onClose={() => setViewMenuOpen(false)}
+      >
+        <div className="space-y-4 pb-2">
+          <div className="space-y-2">
+            <p className="text-[12px] font-semibold uppercase tracking-wide text-ink-secondary">
+              Datenquelle
+            </p>
+            {(
+              [
+                {
+                  id: 'real',
+                  title: 'Echte Daten',
+                  sub: 'Deine gespeicherten Trainings & Körperwerte',
+                },
+                {
+                  id: 'male',
+                  title: 'Testprofil · Männlich',
+                  sub: '8 Wochen Torso/Limbs · Steigerungen, Rekord, Plateau & 3D-Modell Mann',
+                },
+                {
+                  id: 'female',
+                  title: 'Testprofil · Weiblich',
+                  sub: '8 Wochen Lower/Upper · Gesäß-Fokus, Rekord & 3D-Modell Frau',
+                },
+              ] as const
+            ).map((opt) => {
+              const active = demoMode === opt.id;
+              return (
+                <button
+                  key={opt.id}
+                  type="button"
+                  onClick={() => {
+                    setDemoMode(opt.id);
+                    if (opt.id !== 'real' && !modern) choose(true);
+                    setViewMenuOpen(false);
+                  }}
+                  className={`w-full rounded-2xl p-3.5 text-left flex items-center justify-between gap-3 transition-colors border ${
+                    active
+                      ? 'border-white/20 bg-white/[0.10]'
+                      : 'border-white/[0.06] bg-white/[0.04]'
+                  }`}
+                >
+                  <div className="min-w-0">
+                    <p className="text-[14px] font-semibold text-white">{opt.title}</p>
+                    <p className="text-[12px] text-ink-secondary leading-snug mt-0.5">{opt.sub}</p>
+                  </div>
+                  {active && <Check className="h-4 w-4 shrink-0 text-white" />}
+                </button>
+              );
+            })}
+          </div>
+
+          <div className="space-y-2">
+            <p className="text-[12px] font-semibold uppercase tracking-wide text-ink-secondary">
+              Darstellung
+            </p>
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                aria-pressed={modern}
+                onClick={() => {
+                  choose(true);
+                  try {
+                    localStorage.setItem(preference, 'dashboard');
+                  } catch {
+                    /* ignore */
+                  }
+                  setViewMenuOpen(false);
+                }}
+                className={`min-h-11 rounded-full text-[13px] font-semibold border transition-colors ${
+                  modern
+                    ? 'border-white/25 bg-white/[0.12] text-white'
+                    : 'border-white/[0.08] bg-white/[0.04] text-ink-secondary'
+                }`}
+              >
+                Modern
+              </button>
+              <button
+                type="button"
+                aria-pressed={!modern}
+                onClick={() => {
+                  choose(false);
+                  try {
+                    localStorage.setItem(preference, 'classic');
+                  } catch {
+                    /* ignore */
+                  }
+                  setViewMenuOpen(false);
+                }}
+                className={`min-h-11 rounded-full text-[13px] font-semibold border transition-colors ${
+                  !modern
+                    ? 'border-white/25 bg-white/[0.12] text-white'
+                    : 'border-white/[0.08] bg-white/[0.04] text-ink-secondary'
+                }`}
+              >
+                Klassisch
+              </button>
+            </div>
+          </div>
+        </div>
+      </ModalSheet>
     </div>
   );
 };

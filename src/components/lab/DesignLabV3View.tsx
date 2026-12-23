@@ -1,8 +1,8 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   ArrowLeft,
-  Check,
   ChevronDown,
+  ChevronUp,
   Moon,
   Play,
   Scale,
@@ -17,6 +17,10 @@ import {
   formatGermanFullDate,
 } from '../../engine/schedule';
 import { calculateWeeklyStreak } from '../../engine/standards';
+import {
+  estimateWorkoutMinutes,
+  resolveSlotForSessionMode,
+} from '../../engine/workoutActions';
 import type {
   AppSettings,
   BodyMetric,
@@ -26,6 +30,7 @@ import type {
   WorkoutTemplate,
 } from '../../types/training';
 import { ActivityRing } from '../ui/ActivityRing';
+import { generateCrispMarbleUrl } from '../ui/marbleTexture';
 
 interface DesignLabV3ViewProps {
   templates: WorkoutTemplate[];
@@ -38,6 +43,20 @@ interface DesignLabV3ViewProps {
 
 type LabTab = 'training' | 'progress' | 'plan';
 type GlassStyleId = 'fluted' | 'liquid' | 'antique' | 'etched';
+type FitnessLevelId = 'base' | 'bronze' | 'silver' | 'gold' | 'platinum';
+
+const FITNESS_LEVELS: Array<{
+  id: FitnessLevelId;
+  label: string;
+  rgb: [number, number, number];
+  secondaryRgb?: [number, number, number];
+}> = [
+  { id: 'base', label: 'Basis', rgb: [242, 242, 247] },
+  { id: 'bronze', label: 'Bronze', rgb: [196, 106, 66] },
+  { id: 'silver', label: 'Silber', rgb: [98, 216, 245] },
+  { id: 'gold', label: 'Gold', rgb: [232, 174, 76] },
+  { id: 'platinum', label: 'Platin', rgb: [76, 213, 255], secondaryRgb: [183, 142, 255] },
+];
 
 const GLASS_PRESETS: Array<{
   id: GlassStyleId;
@@ -48,177 +67,14 @@ const GLASS_PRESETS: Array<{
   defaultRefraction: number;
 }> = [
   {
-    id: 'fluted',
-    label: 'Riffelglas',
-    desc: 'Vertikale Architektur-Glaszylinder mit gerichteter Lichtbrechung (wie V3)',
-    defaultBlur: 2,
-    defaultDim: 58,
-    defaultRefraction: 26,
-  },
-  {
-    id: 'liquid',
-    label: 'Liquid Lens',
-    desc: 'Weiche, dicke Kristallglas-Wölbung – biegt die Marmorader beim Scrollen flüssig',
-    defaultBlur: 3,
-    defaultDim: 56,
-    defaultRefraction: 34,
-  },
-  {
     id: 'antique',
     label: 'Antikglas',
-    desc: 'Organisch gegossenes Wellenglas mit lebendiger Verzerrung beim Scrollen',
+    desc: 'Organisch gegossenes Wellenglas mit lebendiger Verzerrung',
     defaultBlur: 2,
-    defaultDim: 60,
-    defaultRefraction: 28,
-  },
-  {
-    id: 'etched',
-    label: 'Matt-Kristall',
-    desc: 'Fein geätztes Satin-Rauchglas (wie mattiertes Apple Pro-Glas auf der Rückseite)',
-    defaultBlur: 8,
-    defaultDim: 64,
-    defaultRefraction: 12,
+    defaultDim: 81,
+    defaultRefraction: 32,
   },
 ];
-
-function hash2d(x: number, y: number): number {
-  const n = Math.sin(x * 127.1 + y * 311.7) * 43758.5453123;
-  return n - Math.floor(n);
-}
-
-function valueNoise(x: number, y: number): number {
-  const xi = Math.floor(x);
-  const yi = Math.floor(y);
-  const xf = x - xi;
-  const yf = y - yi;
-  const u = xf * xf * (3 - 2 * xf);
-  const v = yf * yf * (3 - 2 * yf);
-  const a = hash2d(xi, yi);
-  const b = hash2d(xi + 1, yi);
-  const c = hash2d(xi, yi + 1);
-  const d = hash2d(xi + 1, yi + 1);
-  return (a * (1 - u) + b * u) * (1 - v) + (c * (1 - u) + d * u) * v;
-}
-
-function fbm(x: number, y: number, octaves = 5): number {
-  let val = 0;
-  let amp = 0.5;
-  let freq = 1;
-  for (let i = 0; i < octaves; i++) {
-    val += amp * valueNoise(x * freq, y * freq);
-    freq *= 2.04;
-    amp *= 0.5;
-  }
-  return val;
-}
-
-/**
- * Generates an Apple-grade, authentic metamorphic dark marble stone texture (Inigo Quilez
- * double domain-warped geological strata):
- * - Soft, deep charcoal/obsidian stone clouds (not flat void + electric lightning bolt!)
- * - Natural asymmetric mineral seams in muted platinum-smoke & subtle warm champagne-quartz
- *   that organically taper into the stone without overloading the screen.
- */
-function generateCrispMarbleUrl(vw: number, vh: number): string {
-  const dpr = Math.min(2, window.devicePixelRatio || 2);
-  const w = Math.max(380, Math.round(Math.min(vw, 600) * dpr));
-  const h = Math.max(680, Math.round(vh * dpr));
-
-  const canvas = document.createElement('canvas');
-  canvas.width = w;
-  canvas.height = h;
-  const ctx = canvas.getContext('2d')!;
-  const img = ctx.createImageData(w, h);
-  const data = img.data;
-
-  const aspect = h / w;
-
-  for (let py = 0; py < h; py++) {
-    const ny = (py / h) * aspect;
-    const vNorm = py / h;
-    for (let px = 0; px < w; px++) {
-      const nx = px / w;
-
-      // Rotated gentle geological flow coordinates (flowing softly bottom-left -> top-right)
-      const u = nx * 1.45 + ny * 0.75;
-      const v = -nx * 0.65 + ny * 1.25;
-
-      // Pass 1 & Pass 2 Domain Warping -> authentic folded metamorphic stone clouds
-      const qx = fbm(u * 1.35 + 0.4, v * 1.35 + 0.9, 4);
-      const qy = fbm(u * 1.35 + 5.2, v * 1.35 + 1.3, 4);
-
-      const rx = fbm(u * 1.5 + 2.4 * qx + 1.7, v * 1.5 + 2.4 * qy + 9.2, 5);
-      const ry = fbm(u * 1.5 + 2.4 * qx + 8.3, v * 1.5 + 2.4 * qy + 2.8, 5);
-
-      const strata = fbm(u * 1.4 + 2.1 * rx, v * 1.4 + 2.1 * ry, 5);
-      const microStone = fbm(nx * 18, ny * 18, 3);
-
-      // 1. Rich, serene dark polished stone base (#050507 .. #15161B cloudy depth)
-      const cloudShade = Math.pow(Math.max(0, strata), 1.45);
-      let r = 5 + cloudShade * 18 + microStone * 2.2;
-      let g = 5 + cloudShade * 18.5 + microStone * 2.2;
-      let b = 7 + cloudShade * 21 + microStone * 2.6;
-
-      // Regional calm mask: keeps center restful and lets natural stone seams emerge gently
-      const regionMask =
-        0.35 +
-        0.65 *
-          Math.max(
-            0,
-            Math.min(1, Math.sin(nx * 2.6 + vNorm * 2.1) * 0.5 + 0.55),
-          );
-
-      // 2. Soft smoky quartz strata shelf (asymmetric geological fold, NOT a glowing lightning line!)
-      const foldField = strata * 0.68 + rx * 0.32;
-      const d1 = foldField - 0.545;
-      // Asymmetric falloff: crisp mineral edge on one side, soft cloudy bleed on the other
-      const asymmetricShelf =
-        d1 > 0
-          ? Math.exp(-d1 * 28) * Math.min(1, d1 * 190)
-          : Math.exp(d1 * 75) * 0.5;
-
-      // Second calm delicate mineral seam in a neighboring stratum
-      const d2 = rx * 0.6 + qy * 0.4 - 0.585;
-      const fineSeam =
-        Math.exp(-Math.abs(d2) * 95) *
-        Math.max(0, Math.min(1, (strata - 0.38) * 3.2)) *
-        0.52;
-
-      // Internal natural stone breaks so seams taper and breathe organically
-      const seamBreak = Math.pow(
-        Math.max(0, fbm(u * 6.5 + 3.1, v * 6.5 + 7.4, 4)),
-        1.15,
-      );
-
-      const veinStrength =
-        Math.min(1, (asymmetricShelf * 0.85 + fineSeam) * (0.35 + 0.95 * seamBreak)) *
-        regionMask;
-
-      // Muted architectural palette: cool platinum-slate with subtle warm champagne-travertine pockets
-      const warmHint = Math.max(
-        0,
-        Math.min(1, (qy - 0.47) * 3.2),
-      );
-      const vr = 128 + warmHint * 36; // 128..164 (restrained luxury stone, never blinding 255!)
-      const vg = 131 + warmHint * 20; // 131..151
-      const vb = 139 - warmHint * 18; // 139..121
-
-      r = r * (1 - veinStrength * 0.72) + vr * veinStrength * 0.72;
-      g = g * (1 - veinStrength * 0.72) + vg * veinStrength * 0.72;
-      b = b * (1 - veinStrength * 0.72) + vb * veinStrength * 0.72;
-
-      // Subtle Apple studio top-to-bottom vignette for calm depth
-      const vignette = 1 - Math.pow(Math.hypot(nx - 0.5, vNorm - 0.42) * 0.78, 2) * 0.28;
-      const idx = (py * w + px) * 4;
-      data[idx] = Math.min(255, Math.max(0, r * vignette));
-      data[idx + 1] = Math.min(255, Math.max(0, g * vignette));
-      data[idx + 2] = Math.min(255, Math.max(0, b * vignette));
-      data[idx + 3] = 255;
-    }
-  }
-  ctx.putImageData(img, 0, 0);
-  return canvas.toDataURL('image/jpeg', 0.94);
-}
 
 /**
  * Real-time GPU-composited Glass Card:
@@ -301,30 +157,25 @@ export const DesignLabV3View: React.FC<DesignLabV3ViewProps> = ({
   const [animClass, setAnimClass] = useState<string>('');
   const [sessionMode, setSessionMode] = useState<SessionMode>('normal');
   const [controlsOpen, setControlsOpen] = useState(true);
+  const [previewExercisesOpen, setPreviewExercisesOpen] = useState(false);
 
-  const [glassStyle, setGlassStyle] = useState<GlassStyleId>('fluted');
+  const [glassStyle] = useState<GlassStyleId>('antique');
   const [blurPx, setBlurPx] = useState<number>(2);
-  const [dimPct, setDimPct] = useState<number>(58);
-  const [refractionScale, setRefractionScale] = useState<number>(26);
+  const [dimPct, setDimPct] = useState<number>(81);
+  const [refractionScale, setRefractionScale] = useState<number>(32);
   const [ribWidthPx, setRibWidthPx] = useState<number>(9);
-  const [bgMarbleOpacity, setBgMarbleOpacity] = useState<number>(85);
+  const [bgMarbleOpacity, setBgMarbleOpacity] = useState<number>(55);
+  const [fitnessLevel, setFitnessLevel] = useState<FitnessLevelId>('base');
 
   const [previewTemplateIdx, setPreviewTemplateIdx] = useState<number | null>(null);
-  const [marbleUrl, setMarbleUrl] = useState<string>('');
+  const [marbleLayers, setMarbleLayers] = useState<{ stone: string; shimmer: string } | null>(null);
 
   useEffect(() => {
-    setMarbleUrl(generateCrispMarbleUrl(window.innerWidth, window.innerHeight));
-  }, []);
-
-  const selectGlassPreset = (id: GlassStyleId) => {
-    const preset = GLASS_PRESETS.find((p) => p.id === id);
-    setGlassStyle(id);
-    if (preset) {
-      setBlurPx(preset.defaultBlur);
-      setDimPct(preset.defaultDim);
-      setRefractionScale(preset.defaultRefraction);
-    }
-  };
+    const level = FITNESS_LEVELS.find((item) => item.id === fitnessLevel) ?? FITNESS_LEVELS[0];
+    setMarbleLayers(
+      generateCrispMarbleUrl(window.innerWidth, window.innerHeight, level.rgb, level.secondaryRgb),
+    );
+  }, [fitnessLevel]);
 
   const now = useMemo(() => new Date(), []);
   const todayFullDate = useMemo(() => formatGermanFullDate(now), [now]);
@@ -391,31 +242,15 @@ export const DesignLabV3View: React.FC<DesignLabV3ViewProps> = ({
     triggerKineticTransition('right');
   };
 
-  const filteredSlots = useMemo(
-    () =>
-      (activeTemplate?.slots ?? []).filter(
-        (s) => s.primaryExerciseId !== 'reverse_pec_deck',
-      ),
+  const templateSlots = useMemo(
+    () => activeTemplate?.slots ?? [],
     [activeTemplate],
   );
 
-  const realisticMinutes = useMemo(() => {
-    let mins = 0;
-    for (const s of filteredSlots) {
-      const sets =
-        sessionMode === 'low_sleep'
-          ? Math.max(1, s.targetSets - 1)
-          : sessionMode === 'express'
-            ? s.warmupEnabled
-              ? Math.min(3, s.targetSets)
-              : Math.max(2, s.targetSets - 1)
-            : s.targetSets;
-      const restMin = (sessionMode === 'express' ? 70 : s.restSeconds) / 60;
-      const workAndSetup = (s.warmupEnabled ? 3.5 : 2.0) + sets * 0.85;
-      mins += workAndSetup + Math.max(0, sets - 1) * restMin;
-    }
-    return Math.round(mins / 5) * 5;
-  }, [filteredSlots, sessionMode]);
+  const realisticMinutes = useMemo(
+    () => estimateWorkoutMinutes(templateSlots, sessionMode),
+    [templateSlots, sessionMode],
+  );
 
   // Compute live SVG filter parameters per chosen glass mode
   const fluteFreqX = (1 / Math.max(4, ribWidthPx * 1.45)).toFixed(4);
@@ -574,15 +409,26 @@ export const DesignLabV3View: React.FC<DesignLabV3ViewProps> = ({
         aria-hidden="true"
         className="pointer-events-none fixed inset-0 z-0 flex items-center justify-center"
       >
-        {marbleUrl && (
+        {marbleLayers && (
           <img
-            src={marbleUrl}
+            src={marbleLayers.stone}
             alt=""
             className="h-full w-full object-cover select-none"
             style={{ opacity: bgMarbleOpacity / 100 }}
           />
         )}
+        {marbleLayers && (
+          <img
+            src={marbleLayers.shimmer}
+            alt=""
+            className="absolute inset-0 h-full w-full object-cover select-none"
+          />
+        )}
       </div>
+      <div
+        aria-hidden="true"
+        className="pointer-events-none fixed inset-x-0 top-0 z-[1] h-[260px] bg-gradient-to-b from-[#040406]/75 via-[#040406]/40 to-transparent"
+      />
 
       {/* Top Lab Bar + Full Live Glass & Fine-Tuning Panel */}
       <div className="relative z-20 mx-auto max-w-md px-4 pt-safe">
@@ -618,25 +464,48 @@ export const DesignLabV3View: React.FC<DesignLabV3ViewProps> = ({
           <div className="mt-2 rounded-2xl border border-white/[0.09] bg-[#101014]/92 backdrop-blur-xl p-3.5 space-y-3">
             {/* 4 Glass Material Switcher Pills */}
             <div className="space-y-1.5">
-              <div className="grid grid-cols-4 gap-1 rounded-full bg-black/60 p-1">
+              <div className="rounded-full bg-black/60 p-1">
                 {GLASS_PRESETS.map((p) => (
-                  <button
+                  <span
                     key={p.id}
-                    type="button"
-                    onClick={() => selectGlassPreset(p.id)}
-                    className={`h-7 rounded-full text-[11px] font-semibold transition-colors ${
-                      glassStyle === p.id
-                        ? 'bg-white text-black'
-                        : 'text-ink-secondary active:text-white'
-                    }`}
+                    className="inline-flex h-7 items-center rounded-full bg-white px-4 text-[11px] font-semibold text-black"
                   >
                     {p.label}
-                  </button>
+                  </span>
                 ))}
               </div>
               <p className="text-[11px] text-ink-secondary px-1">
                 {currentPreset.desc}
               </p>
+            </div>
+
+            <div className="space-y-1.5 border-t border-white/[0.07] pt-2">
+              <p className="px-1 text-[12px] font-medium text-white">Level-Akzent im Marmor</p>
+              <div className="grid grid-cols-5 gap-1 rounded-full bg-black/50 p-1">
+                {FITNESS_LEVELS.map((level) => (
+                  <button
+                    key={level.id}
+                    type="button"
+                    onClick={() => setFitnessLevel(level.id)}
+                    aria-pressed={fitnessLevel === level.id}
+                    className={`h-8 rounded-full text-[10px] font-semibold transition-colors ${
+                      fitnessLevel === level.id ? 'bg-white text-black' : 'text-ink-secondary active:text-white'
+                    }`}
+                  >
+                    <span
+                      aria-hidden="true"
+                      className="mr-1 inline-block h-2 w-2 rounded-full"
+                      style={{
+                        background: level.secondaryRgb
+                          ? `linear-gradient(135deg, rgb(${level.rgb.join(',')}), rgb(${level.secondaryRgb.join(',')}))`
+                          : `rgb(${level.rgb.join(',')})`,
+                      }}
+                    />
+                    {level.label}
+                  </button>
+                ))}
+              </div>
+              <p className="px-1 text-[11px] text-ink-secondary">Die Metallfarbe liegt nur in wenigen Adern; der Stein bleibt rauchgrau.</p>
             </div>
 
             {/* Sliders: Blur, Card Dimming, Refraction, Rib Width / Marble Brightness */}
@@ -752,13 +621,6 @@ export const DesignLabV3View: React.FC<DesignLabV3ViewProps> = ({
                 <h1 className="text-[34px] font-bold tracking-tight text-white leading-tight">
                   Training
                 </h1>
-                <p className="mt-0.5 text-[12px] text-ink-secondary tabular-nums">
-                  {schedule.weekTarget < 4
-                    ? `Startwoche · ${schedule.weekTarget} ${
-                        schedule.weekTarget === 1 ? 'Einheit' : 'Einheiten'
-                      } geplant`
-                    : `${weekCount}/${schedule.weekTarget} diese Woche erledigt`}
-                </p>
               </div>
 
               <ActivityRing
@@ -798,25 +660,30 @@ export const DesignLabV3View: React.FC<DesignLabV3ViewProps> = ({
                         {day.shortLabel}
                       </span>
 
-                      <div className="my-1.5 flex h-7 w-7 items-center justify-center rounded-full">
-                        {day.status === 'completed' ? (
-                          <div className="flex h-6 w-6 items-center justify-center rounded-full bg-accent-green text-black">
-                            <Check className="h-3.5 w-3.5" strokeWidth={3} />
-                          </div>
-                        ) : day.status === 'due_today' ? (
-                          <div className="flex h-6 w-6 items-center justify-center rounded-full bg-white text-[9px] font-bold text-black tabular-nums">
-                            {shortCode ?? day.dayOfMonth}
-                          </div>
-                        ) : day.status === 'planned' ? (
-                          <div className="flex h-6 w-6 items-center justify-center rounded-full bg-white/[0.11] text-[9px] font-semibold text-white/85 tabular-nums">
-                            {shortCode ?? day.dayOfMonth}
-                          </div>
-                        ) : (
-                          <span className="text-[12px] font-medium text-ink-tertiary tabular-nums">
-                            {day.dayOfMonth}
-                          </span>
-                        )}
+                      <div
+                        className={`my-1 flex h-7 w-7 items-center justify-center rounded-full text-[12px] font-semibold tabular-nums ${
+                          day.status === 'completed'
+                            ? 'bg-accent-green/15 text-accent-green'
+                            : day.isToday
+                              ? 'border border-white/45 bg-white/[0.08] text-white'
+                              : day.status === 'planned'
+                                ? 'bg-white/[0.08] text-white/90'
+                                : 'text-ink-secondary'
+                        }`}
+                      >
+                        {day.dayOfMonth}
                       </div>
+                      <span className={`min-h-[14px] text-[9px] font-semibold tabular-nums ${
+                        day.status === 'completed'
+                          ? 'text-accent-green'
+                          : day.status === 'planned'
+                            ? 'text-accent-blue'
+                            : shortCode
+                              ? 'text-ink-secondary'
+                              : 'text-transparent'
+                      }`}>
+                        {shortCode ?? '·'}
+                      </span>
                     </div>
                   );
                 })}
@@ -825,10 +692,10 @@ export const DesignLabV3View: React.FC<DesignLabV3ViewProps> = ({
               <div className="border-t border-white/[0.08] pt-3 flex items-start justify-between gap-3">
                 <div className="min-w-0">
                   <p className="text-[15px] font-semibold text-white">
-                    {schedule.headline}
+                    {schedule.headline.replace('Heute fällig', 'Heute dran')}
                   </p>
                   <p className="mt-0.5 text-[12px] leading-relaxed text-ink-secondary">
-                    {schedule.subline}
+                    {schedule.subline.replace(/\s*\([^)]*\)\.?$/, '')}
                   </p>
                 </div>
 
@@ -859,7 +726,7 @@ export const DesignLabV3View: React.FC<DesignLabV3ViewProps> = ({
                     <h2 className="mt-1.5 text-[24px] font-bold tracking-tight text-white">
                       {activeTemplate.code}
                     </h2>
-                    <p className="text-[14px] text-ink-secondary">
+                  <p className="text-[14px] text-white/70">
                       {activeTemplate.title}
                     </p>
                   </div>
@@ -875,16 +742,12 @@ export const DesignLabV3View: React.FC<DesignLabV3ViewProps> = ({
                 </div>
 
                 <div className="divide-y divide-white/[0.08]">
-                  {filteredSlots.map((slot, idx) => {
+                  {(previewExercisesOpen ? templateSlots : templateSlots.slice(0, 3)).map((slot, idx) => {
                     const ex = exercisesMap.get(slot.primaryExerciseId);
-                    const setsCount =
-                      sessionMode === 'low_sleep'
-                        ? Math.max(1, slot.targetSets - 1)
-                        : sessionMode === 'express'
-                          ? slot.warmupEnabled
-                            ? Math.min(3, slot.targetSets)
-                            : Math.max(2, slot.targetSets - 1)
-                          : slot.targetSets;
+                    const { targetSets: setsCount } = resolveSlotForSessionMode(
+                      slot,
+                      sessionMode,
+                    );
 
                     return (
                       <div
@@ -892,7 +755,7 @@ export const DesignLabV3View: React.FC<DesignLabV3ViewProps> = ({
                         className="py-2.5 flex items-center justify-between gap-2 text-[13px]"
                       >
                         <div className="flex items-center gap-2.5 min-w-0">
-                          <span className="w-4 text-[12px] font-medium text-ink-tertiary tabular-nums">
+                          <span className="w-4 text-[12px] font-medium text-ink-secondary tabular-nums">
                             {idx + 1}
                           </span>
                           <span className="text-white/95 truncate">
@@ -907,13 +770,32 @@ export const DesignLabV3View: React.FC<DesignLabV3ViewProps> = ({
                   })}
                 </div>
 
-                <div className="grid grid-cols-3 rounded-full bg-black/60 p-1">
+                {templateSlots.length > 3 && (
+                  <button
+                    type="button"
+                    onClick={() => setPreviewExercisesOpen((open) => !open)}
+                    aria-expanded={previewExercisesOpen}
+                    className="inline-flex min-h-10 items-center gap-1.5 rounded-full border border-white/[0.12] bg-white/[0.05] px-3 text-[13px] font-medium text-white/85 active:bg-white/[0.1]"
+                  >
+                    {previewExercisesOpen
+                      ? 'Weniger anzeigen'
+                      : `Weitere ${templateSlots.length - 3} Übungen anzeigen`}
+                    {previewExercisesOpen ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
+                  </button>
+                )}
+
+                <div className="space-y-1.5">
+                  <div>
+                    <p className="text-[13px] font-semibold text-white/90">Trainingsmodus</p>
+                    <p className="text-[11px] text-white/65">Passt Satzanzahl und Pausen an.</p>
+                  </div>
+                  <div className="grid grid-cols-3 rounded-full bg-black/60 p-1">
                   <button
                     type="button"
                     onClick={() => setSessionMode('normal')}
                     className={`h-8 rounded-full text-[12px] font-semibold transition-colors ${
                       sessionMode === 'normal'
-                        ? 'bg-[#2C2C30] text-white'
+                        ? 'bg-white/[0.12] text-white'
                         : 'text-ink-secondary'
                     }`}
                   >
@@ -936,19 +818,20 @@ export const DesignLabV3View: React.FC<DesignLabV3ViewProps> = ({
                     onClick={() => setSessionMode('express')}
                     className={`h-8 rounded-full text-[12px] font-semibold flex items-center justify-center gap-1 transition-colors ${
                       sessionMode === 'express'
-                        ? 'bg-white/15 text-white'
+                        ? 'bg-white/[0.12] text-white'
                         : 'text-ink-secondary'
                     }`}
                   >
                     <Zap className="h-3 w-3" />
                     Express
                   </button>
+                  </div>
                 </div>
 
                 <button
                   type="button"
                   onClick={cycleTemplateWithMotion}
-                  className="w-full h-[54px] rounded-full bg-white text-[16px] font-semibold text-black flex items-center justify-center gap-2 active:scale-[0.98] transition-transform"
+                  className="w-full h-[54px] rounded-full border border-white/25 bg-gradient-to-b from-[#45474E] to-[#393B42] text-[16px] font-semibold text-white flex items-center justify-center gap-2 shadow-[inset_0_1px_0_rgba(255,255,255,0.12),0_5px_16px_rgba(0,0,0,0.32)] active:scale-[0.98] transition-transform"
                 >
                   <Play className="h-4 w-4 fill-current" />
                   Training starten

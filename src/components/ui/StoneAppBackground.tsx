@@ -1,0 +1,115 @@
+import React from 'react';
+import { Check, ChevronRight } from 'lucide-react';
+import { ModalSheet } from './ModalSheet';
+
+export type StoneTheme = 'graphite' | 'blue' | 'beige' | 'rose';
+
+export const STONE_LABELS: Record<StoneTheme, string> = {
+  graphite: 'Graphit',
+  blue: 'Blau',
+  beige: 'Beige',
+  rose: 'Rosé',
+};
+
+export const STONE_ORDER: readonly StoneTheme[] = ['graphite', 'blue', 'beige', 'rose'];
+
+const STORAGE_KEY = 'app-stone-theme';
+
+export function loadStoneTheme(): StoneTheme {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY);
+    if (raw === 'graphite' || raw === 'blue' || raw === 'beige' || raw === 'rose') return raw;
+  } catch {
+    /* ignore */
+  }
+  return 'graphite';
+}
+
+export function saveStoneTheme(stone: StoneTheme) {
+  try {
+    localStorage.setItem(STORAGE_KEY, stone);
+  } catch {
+    /* ignore */
+  }
+}
+
+export const StoneAppBackground: React.FC<{ visible: boolean }> = ({ visible }) => {
+  if (!visible) return null;
+  return <div className="app-stone-bg" aria-hidden="true" />;
+};
+
+export const StoneLookRow: React.FC<{
+  stone: StoneTheme;
+  onOpen: () => void;
+}> = ({ stone, onOpen }) => (
+  <button
+    type="button"
+    onClick={onOpen}
+    className="apple-surface w-full rounded-[22px] px-4 py-3.5 flex items-center justify-between gap-3 text-left active:scale-[0.99] transition-transform"
+  >
+    <div className="min-w-0">
+      <p className="text-[14px] font-semibold text-white">Dein Look</p>
+      <p className="text-[12px] text-ink-secondary">{STONE_LABELS[stone]}</p>
+    </div>
+    <div className="flex items-center gap-2">
+      <span className="flex items-center gap-1.5" aria-hidden="true">
+        {STONE_ORDER.map((id) => (
+          <span
+            key={id}
+            data-stone={id}
+            className={`app-stone-swatch h-5 w-5 rounded-full ${
+              id === stone ? 'ring-2 ring-white/80 scale-105' : 'opacity-75'
+            }`}
+          />
+        ))}
+      </span>
+      <ChevronRight className="h-4 w-4 text-ink-secondary" />
+    </div>
+  </button>
+);
+
+export const StoneThemeSheet: React.FC<{
+  open: boolean;
+  stone: StoneTheme;
+  onSelect: (stone: StoneTheme) => void;
+  onClose: () => void;
+}> = ({ open, stone, onSelect, onClose }) => (
+  <ModalSheet open={open} title="Erscheinungsbild" onClose={onClose}>
+    <div className="space-y-4 pb-2">
+      <p className="text-[13px] leading-relaxed text-ink-secondary">
+        Wähle deine Steinfarbe. Akzentfarben, Lichtquelle und 3D-Modell passen sich automatisch an.
+      </p>
+      <div className="grid grid-cols-2 gap-2.5" role="group" aria-label="Hintergrund">
+        {STONE_ORDER.map((id) => {
+          const active = id === stone;
+          return (
+            <button
+              key={id}
+              type="button"
+              data-stone={id}
+              aria-pressed={active}
+              onClick={() => onSelect(id)}
+              className={`app-stone-tile relative flex min-h-[76px] items-end justify-between rounded-[18px] p-3 text-left transition-transform active:scale-[0.98] ${
+                active
+                  ? 'ring-2 ring-white/85 shadow-[0_8px_24px_rgba(0,0,0,0.45)]'
+                  : 'border border-white/10'
+              }`}
+            >
+              <span className="text-[14px] font-semibold text-white drop-shadow">
+                {STONE_LABELS[id]}
+              </span>
+              {active && <Check className="h-4 w-4 text-white drop-shadow" strokeWidth={2.6} />}
+            </button>
+          );
+        })}
+      </div>
+      <button
+        type="button"
+        onClick={onClose}
+        className="w-full h-12 rounded-full bg-white text-black text-[15px] font-semibold active:scale-[0.98] transition-transform"
+      >
+        Fertig
+      </button>
+    </div>
+  </ModalSheet>
+);

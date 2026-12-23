@@ -28,7 +28,7 @@ export const VolumeZoneBar: React.FC<VolumeZoneBarProps> = ({
 
   const zone =
     rawPct >= 80
-      ? { text: 'Optimal', cls: 'text-accent-green' }
+      ? { text: 'Zielbereich', cls: 'text-accent-green' }
       : rawPct >= 40
         ? { text: 'Aufbau', cls: 'text-accent-blue' }
         : rawPct > 0

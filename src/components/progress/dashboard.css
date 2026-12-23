@@ -1,0 +1,1160 @@
+.progress-modern {
+  --ink: #ffffff;
+  --secondary: #8e8e93;
+  --action: var(--app-action, #0a84ff);
+  --positive: #30d158;
+  --hair: 1px solid rgba(255, 255, 255, 0.09);
+  --line: rgba(255, 255, 255, 0.09);
+  --hint-bg: rgba(255, 255, 255, 0.045);
+  --raised: #1c1c1e;
+  --apple-spring: cubic-bezier(0.22, 1, 0.36, 1);
+  --atlas-0: transparent;
+  --atlas-sub: #7a3b2e;
+  --atlas-1: #bf3b2b;
+  --atlas-2: #ea6b24;
+  --atlas-3: #ffa333;
+  --atlas-4: #ffe588;
+  display: grid;
+  gap: 14px;
+  min-width: 0;
+  grid-template-columns: minmax(0, 1fr);
+  color: var(--ink);
+  font-size: 15px;
+  line-height: 1.4;
+  container-type: inline-size;
+  overflow-wrap: anywhere;
+}
+.progress-modern.detail {
+  padding-bottom: 18px;
+}
+.progress-modern .panel {
+  border-radius: 24px;
+  padding: 16px 18px;
+  background-color: rgba(12, 12, 15, 0.84);
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  box-shadow:
+    0 12px 34px rgba(0, 0, 0, 0.24),
+    inset 0 1px 0 rgba(255, 255, 255, 0.055);
+  -webkit-backdrop-filter: blur(4px) saturate(140%);
+  backdrop-filter: url(#main-antique-glass) saturate(135%);
+}
+.progress-modern .between,
+.progress-modern .row,
+.progress-modern .choices,
+.progress-modern .week-open {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.progress-modern small,
+.progress-modern p {
+  display: block;
+  color: var(--secondary);
+  font-size: 0.84rem;
+  line-height: 1.48;
+}
+.progress-modern p {
+  margin-block: 10px;
+}
+.progress-modern h2 {
+  font-size: 1.2rem;
+  letter-spacing: -0.03em;
+  font-weight: 650;
+}
+.progress-modern h3 {
+  font-weight: 600;
+}
+.progress-modern button {
+  min-height: 44px;
+  touch-action: manipulation;
+  transition: opacity 120ms ease;
+}
+.progress-modern button:active {
+  opacity: 0.68;
+}
+.progress-modern button:focus-visible,
+.progress-modern summary:focus-visible {
+  outline: 2px solid var(--action);
+  outline-offset: 2px;
+}
+.progress-modern button.text,
+.progress-modern .range,
+.progress-modern .choices button,
+.progress-modern .primary {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  color: var(--action);
+  font-weight: 600;
+  font-size: 0.88rem;
+}
+.progress-modern .range,
+.progress-modern .choices button,
+.progress-modern .primary {
+  border-radius: 26px;
+  background: #ffffff0d;
+  border: var(--hair);
+  padding: 6px 13px;
+  color: var(--ink);
+  flex: none;
+}
+.progress-modern .choices button {
+  flex: 1;
+}
+.progress-modern button[aria-pressed='true'] {
+  color: var(--action);
+}
+.progress-modern .choices button[aria-pressed='true'] {
+  background: rgba(var(--app-action-rgb, 10, 132, 255), 0.16);
+  border-color: rgba(var(--app-action-rgb, 10, 132, 255), 0.55);
+}
+.progress-modern .primary {
+  width: 100%;
+  margin-top: 4px;
+  background: #ffffff;
+  color: #000000;
+  border-color: transparent;
+}
+.progress-modern .row {
+  width: 100%;
+  text-align: left;
+  border-top: var(--hair);
+  padding-block: 12px;
+}
+.progress-modern .row > span:first-of-type,
+.progress-modern .week-open {
+  width: 100%;
+  text-align: left;
+  gap: 12px;
+  padding-block: 14px;
+}
+.progress-modern .week-open > span {
+  flex: 1;
+  font-weight: 550;
+  min-width: 0;
+}
+.progress-modern .week-open strong {
+  display: block;
+  font-size: 1.06rem;
+}
+.progress-modern .week-open small {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  font-weight: 400;
+}
+.progress-modern .week-open circle:last-child {
+  stroke: var(--action);
+  filter: none !important;
+}
+.progress-modern .row b {
+  font-size: 0.86rem;
+  white-space: nowrap;
+}
+.progress-modern svg {
+  flex-shrink: 0;
+}
+.progress-modern .week-progress {
+  padding-block: 0;
+  background-image: linear-gradient(
+    112deg,
+    rgba(var(--app-action-rgb, 10, 132, 255), 0.11),
+    transparent 72%
+  );
+}
+.progress-modern .week-content {
+  min-height: 86px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 0 6px;
+}
+.progress-modern .week-info {
+  padding-block: 12px;
+}
+.progress-modern .dash-kpi {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.progress-modern .dash-kpi strong {
+  display: block;
+  font-size: 1.06rem;
+  font-weight: 650;
+}
+.progress-modern .dash-kpi circle:last-child {
+  stroke: var(--action);
+  filter: none !important;
+}
+.progress-modern .dash-kpi[data-goal='true'] circle:last-child {
+  stroke: var(--positive);
+}
+.progress-modern .kpi-count {
+  font-size: 1.5rem;
+  font-variant-numeric: tabular-nums;
+}
+.progress-modern .dash-hero-right {
+  display: flex;
+  align-items: flex-start;
+  gap: 2px;
+  padding-block: 4px;
+}
+.progress-modern .hero-customize {
+  width: 30px;
+  height: 30px;
+  min-width: 30px;
+  min-height: 30px;
+  border-radius: 99px;
+  display: grid;
+  place-items: center;
+  color: var(--secondary);
+  background: rgba(255, 255, 255, 0.04);
+  border: var(--hair);
+  opacity: 0.72;
+  margin-top: 6px;
+  transition:
+    opacity 150ms ease,
+    transform 95ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+.progress-modern .hero-customize:active {
+  opacity: 1;
+  transform: scale(0.92);
+}
+
+/* Pure diffused blue ambient light (no dot, no orb, no ring) */
+.progress-modern .companion-stage {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+}
+.progress-modern .companion-trigger {
+  padding: 2px;
+  border-radius: 20px;
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  min-height: 44px;
+  transition: transform 95ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+.progress-modern .companion-trigger[data-pressed='true'] {
+  transform: scale(0.93);
+}
+.progress-modern .ambient-light {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: clamp(68px, 21cqi, 84px);
+  aspect-ratio: 1;
+}
+.progress-modern .ambient-light.is-preview {
+  width: 112px;
+  margin-inline: auto;
+}
+.progress-modern .ambient-halo,
+.progress-modern .ambient-bloom {
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  pointer-events: none;
+}
+.progress-modern .ambient-halo {
+  background: radial-gradient(
+    circle,
+    rgba(var(--app-action-rgb, 10, 132, 255), 0.38) 0%,
+    rgba(var(--app-action-rgb, 10, 132, 255), 0.14) 44%,
+    transparent 72%
+  );
+  filter: blur(6px);
+  opacity: 0.44;
+  animation: mainLightBreathe 5.6s ease-in-out infinite;
+  transition:
+    opacity 460ms ease,
+    transform 540ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+.progress-modern .ambient-bloom {
+  inset: 14%;
+  background: radial-gradient(
+    circle,
+    color-mix(in srgb, #ffffff 30%, var(--action) 70%) 0%,
+    rgba(var(--app-action-rgb, 10, 132, 255), 0.28) 38%,
+    transparent 72%
+  );
+  filter: blur(8px);
+  opacity: 0.32;
+  animation: mainLightCoreBreathe 5.6s ease-in-out infinite;
+  transition:
+    opacity 380ms ease,
+    transform 500ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+.progress-modern .ambient-light[data-active='true'] .ambient-halo {
+  opacity: 0.92;
+  transform: scale(1.26);
+}
+.progress-modern .ambient-light[data-active='true'] .ambient-bloom {
+  opacity: 0.96;
+  transform: scale(1.32);
+}
+@keyframes mainLightBreathe {
+  0%,
+  100% {
+    opacity: 0.32;
+    transform: scale(0.95);
+  }
+  50% {
+    opacity: 0.54;
+    transform: scale(1.05);
+  }
+}
+@keyframes mainLightCoreBreathe {
+  0%,
+  100% {
+    opacity: 0.24;
+    transform: scale(0.94);
+  }
+  50% {
+    opacity: 0.46;
+    transform: scale(1.06);
+  }
+}
+.progress-modern .companion-bubble {
+  position: absolute;
+  right: calc(100% + 8px);
+  top: 50%;
+  transform: translateY(-50%);
+  width: max-content;
+  max-width: min(195px, 52cqi);
+  min-height: 0;
+  padding: 7px 11px;
+  border-radius: 13px;
+  border: var(--hair);
+  background: rgba(28, 28, 30, 0.94);
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+  color: var(--ink);
+  font-size: 0.76rem;
+  font-weight: 520;
+  line-height: 1.3;
+  text-align: left;
+  white-space: normal;
+  box-shadow: 0 10px 26px rgba(0, 0, 0, 0.45);
+  z-index: 6;
+}
+.progress-modern .companion-preview {
+  display: grid;
+  justify-items: center;
+  gap: 8px;
+  text-align: center;
+  padding: 8px 0 6px;
+}
+
+/* 12-week consistency strip (muted horizontal capsules) */
+.progress-modern .consistency-strip {
+  display: grid;
+  gap: 7px;
+  padding: 10px 0 11px;
+  border-top: var(--hair);
+}
+.progress-modern .consistency-meta {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-variant-numeric: tabular-nums;
+}
+.progress-modern .consistency-meta strong {
+  font-size: 0.86rem;
+  font-weight: 590;
+  color: var(--ink);
+}
+.progress-modern .consistency-meta small {
+  font-size: 0.76rem;
+}
+.progress-modern .consistency-bars {
+  display: grid;
+  grid-template-columns: repeat(12, minmax(0, 1fr));
+  gap: 5px;
+  height: 22px;
+  align-items: center;
+}
+.progress-modern .week-pill {
+  position: relative;
+  width: 100%;
+  min-width: 0;
+  height: 100%;
+  min-height: 22px;
+  padding: 6px 0;
+  border-radius: 99px;
+  background: transparent;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  cursor: pointer;
+}
+.progress-modern .week-pill::before {
+  content: '';
+  position: absolute;
+  inset: 6px 1px;
+  border-radius: 99px;
+  background: rgba(255, 255, 255, 0.07);
+}
+.progress-modern .week-pill[data-current='true']::before {
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.22);
+  background: rgba(255, 255, 255, 0.03);
+}
+.progress-modern .week-pill[aria-pressed='true']::before {
+  box-shadow: 0 0 0 1.25px rgba(var(--app-action-rgb, 10, 132, 255), 0.8);
+}
+.progress-modern .week-pill i {
+  position: relative;
+  display: block;
+  width: calc(100% - 2px);
+  height: 100%;
+  border-radius: 99px;
+  transform-origin: bottom center;
+  background: rgba(255, 255, 255, 0.12);
+}
+.progress-modern .week-pill[data-state='hit'] i {
+  background: linear-gradient(
+    180deg,
+    var(--action),
+    rgba(var(--app-action-rgb, 10, 132, 255), 0.72)
+  );
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.28),
+    0 0 8px rgba(var(--app-action-rgb, 10, 132, 255), 0.28);
+}
+.progress-modern .week-pill[data-state='partial'] i {
+  background: rgba(var(--app-action-rgb, 10, 132, 255), 0.48);
+}
+.progress-modern .consistency-axis {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-size: 0.72rem;
+  color: var(--secondary);
+  font-variant-numeric: tabular-nums;
+  min-height: 15px;
+}
+.progress-modern .consistency-detail {
+  color: var(--ink);
+  font-weight: 520;
+}
+
+/* Record highlight & strength rows */
+.progress-modern .progress-highlight,
+.progress-modern .lift-line {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto 16px;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  text-align: left;
+  border-top: var(--hair);
+  padding: 13px 0;
+  font-size: 0.94rem;
+  font-weight: 530;
+  line-height: 1.3;
+}
+.progress-modern .progress-highlight {
+  grid-template-columns: auto minmax(0, 1fr) 16px;
+  padding: 12px 0;
+}
+.progress-modern .progress-highlight small,
+.progress-modern .lift-line small {
+  margin-top: 3px;
+  font-weight: 400;
+}
+.progress-modern .progress-highlight > span:first-child,
+.progress-modern .lift-delta {
+  display: inline-flex;
+  gap: 5px;
+  align-items: center;
+  font-size: 0.84rem;
+  white-space: nowrap;
+  font-weight: 580;
+  font-variant-numeric: tabular-nums;
+}
+.progress-modern .progress-highlight > span:first-child {
+  padding: 6px 10px;
+  background: var(--hint-bg);
+  border-radius: 14px;
+}
+.progress-modern .best {
+  color: #ffd18b;
+}
+.progress-modern .up {
+  color: var(--positive);
+}
+.progress-modern .plateau {
+  color: #f3c178;
+}
+.progress-modern .down {
+  color: var(--secondary);
+}
+.progress-modern .lifts-toggle {
+  width: 100%;
+  justify-content: center;
+  margin-top: 4px;
+  padding-top: 10px;
+  border-top: var(--hair);
+  font-size: 0.86rem;
+}
+.progress-modern .dash-note {
+  font-size: 0.88rem;
+  margin-top: 10px;
+}
+
+/* Body check-ins + Apple Health chart */
+.progress-modern .checkins {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  margin-top: 12px;
+}
+.progress-modern .checkin-card {
+  padding: 13px;
+  background: var(--hint-bg);
+  border-radius: 16px;
+  border: var(--hair);
+  text-align: left;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  transition: transform 95ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+.progress-modern .checkin-card:active {
+  transform: scale(0.98);
+}
+.progress-modern .checkin-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  color: var(--secondary);
+}
+.progress-modern .checkins strong {
+  display: block;
+  font-size: 1.24rem;
+  margin: 5px 0;
+  font-variant-numeric: tabular-nums;
+}
+.progress-modern .body-spark {
+  display: block;
+  width: 100%;
+  height: 28px;
+  margin: 4px 0 6px;
+  overflow: visible;
+}
+.progress-modern .body-delta {
+  color: var(--ink);
+  font-weight: 550;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.progress-modern .plot-pick {
+  display: flex;
+  background: rgba(0, 0, 0, 0.45);
+  padding: 3px;
+  border-radius: 25px;
+  border: var(--hair);
+}
+.progress-modern .plot-pick button {
+  flex: 1 1 auto;
+  min-height: 38px;
+  padding: 5px 12px;
+  border-radius: 99px;
+  font-size: 0.86rem;
+  font-weight: 560;
+  color: var(--secondary);
+}
+.progress-modern .plot-pick [aria-pressed='true'] {
+  color: var(--ink);
+  background: var(--raised);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.1);
+}
+.progress-modern .body-detail-summary {
+  display: grid;
+  gap: 2px;
+}
+.progress-modern .body-detail-summary h3 {
+  font-size: 1.4rem;
+  font-variant-numeric: tabular-nums;
+}
+.progress-modern .graph-card {
+  padding: 12px 12px 10px;
+  border-radius: 16px;
+  background: var(--hint-bg);
+  border: var(--hair);
+}
+.progress-modern .progress-plot {
+  display: block;
+  width: 100%;
+  margin-top: 4px;
+  overflow: visible;
+}
+.progress-modern .progress-plot text {
+  fill: var(--secondary);
+  font-size: 9.5px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+.progress-modern .plot-footnote {
+  display: block;
+  margin-top: 6px;
+  font-size: 0.76rem;
+}
+.progress-modern .history-link {
+  margin-top: 2px;
+}
+@media (prefers-reduced-motion: reduce) {
+  .progress-modern .ambient-halo,
+  .progress-modern .ambient-bloom {
+    animation: none !important;
+  }
+}
+.progress-modern .values,
+.progress-modern .region-counts {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(126px, 100%), 1fr));
+  gap: 8px;
+}
+.progress-modern .values button,
+.progress-modern .region-counts span {
+  padding: 12px;
+  border-radius: 16px;
+  background: var(--hint-bg);
+  text-align: left;
+}
+.progress-modern .values strong,
+.progress-modern .region-counts strong {
+  display: block;
+  font-size: 1.2rem;
+  margin-block: 5px;
+}
+.progress-modern .metric-line {
+  width: 100%;
+  color: var(--action);
+  margin-block: 10px;
+}
+.progress-modern .atlas-help {
+  width: 100%;
+}
+.progress-modern .atlas-tip {
+  text-align: center;
+}
+.progress-modern .region-line {
+  min-height: 50px;
+}
+.progress-modern .region-line small {
+  font-weight: 400;
+}
+.progress-modern .list {
+  padding-inline: 12px;
+  border-radius: 16px;
+  background: var(--hint-bg);
+}
+.progress-modern .list .row:first-child {
+  border-top: none;
+}
+.progress-modern .region-sources .row > small {
+  white-space: nowrap;
+}
+.progress-modern .region-sources .row span small {
+  font-weight: 400;
+}
+.progress-modern .atlas-tools button {
+  min-width: 44px;
+}
+.progress-modern .distribution summary {
+  min-height: 44px;
+}
+.progress-modern .atlas-stage .turn {
+  width: 44px;
+  height: 44px;
+}
+.progress-modern .atlas-stage .turn:active {
+  background: #ffffff24;
+}
+.progress-modern .atlas-plate {
+  width: 100%;
+}
+.progress-modern .region-value {
+  font-variant-numeric: tabular-nums;
+}
+.progress-modern .atlas-key-ticks span {
+  white-space: nowrap;
+}
+.progress-modern .balance-labels {
+  flex-wrap: wrap;
+}
+.progress-modern .atlas-switch {
+  padding: 0 3px;
+}
+
+.progress-modern .atlas-card .between {
+  flex-wrap: wrap;
+  gap: 0 10px;
+}
+.progress-modern .region-line {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto 16px;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  text-align: left;
+  border-top: var(--hair);
+  padding: 13px 0;
+  font-size: 0.94rem;
+  font-weight: 530;
+  line-height: 1.3;
+}
+.progress-modern .region-line small {
+  margin-top: 4px;
+}
+.progress-modern :is(.lift-line, .region-line) > svg {
+  color: var(--secondary);
+}
+.progress-modern .region-value {
+  display: inline-flex;
+  gap: 5px;
+  align-items: center;
+  font-size: 0.875rem;
+  white-space: nowrap;
+  font-weight: 580;
+  font-variant-numeric: tabular-nums;
+}
+.progress-modern .atlas-card {
+  padding: 16px 18px;
+}
+.progress-modern :is(.atlas-card, .data-panel) h2 {
+  font-size: 1.2rem;
+  letter-spacing: -0.025em;
+}
+.progress-modern :is(.atlas-card, .data-panel) > .between {
+  margin-top: -6px;
+}
+.progress-modern .atlas-card > small:first-of-type {
+  margin-top: -4px;
+}
+.progress-modern .atlas-plate {
+  margin: 10px auto 0;
+  max-width: clamp(256px, 34dvh, 348px);
+  background: radial-gradient(
+    ellipse 68% 60% at 50% 44%,
+    rgb(255 255 255 / 0.045),
+    transparent 72%
+  );
+}
+.progress-modern .anatomy {
+  width: 100%;
+  height: auto;
+  display: block;
+}
+.progress-modern .anatomy [data-muscle] {
+  cursor: pointer;
+}
+.progress-modern .atlas-sides,
+.progress-modern .atlas-key {
+  display: flex;
+  justify-content: space-around;
+  flex-wrap: wrap;
+  align-items: center;
+  font-size: 0.8rem;
+  color: var(--secondary);
+}
+.progress-modern .atlas-sides span {
+  flex: 1;
+  text-align: center;
+}
+.progress-modern .atlas-key {
+  display: grid;
+  gap: 7px;
+  color: var(--ink);
+  margin-top: 12px;
+  padding: 10px 11px;
+  background: var(--hint-bg);
+  border-radius: 14px;
+  border: var(--hair);
+}
+.progress-modern .atlas-heatbar {
+  height: 5px;
+  border-radius: 99px;
+  background: linear-gradient(
+    90deg,
+    #4c505a 0%,
+    #4c505a 12%,
+    var(--atlas-1) 34%,
+    var(--atlas-2) 58%,
+    var(--atlas-3) 80%,
+    var(--atlas-4) 100%
+  );
+  box-shadow: 0 0 10px rgb(255 130 48 / 0.25);
+}
+.progress-modern .atlas-key-ticks {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.progress-modern .atlas-key-ticks span {
+  display: inline-flex;
+  gap: 5px;
+  align-items: center;
+  white-space: nowrap;
+  font-size: 0.76rem;
+  color: var(--secondary);
+}
+.progress-modern .atlas-key-ticks span[data-tier='4'] {
+  color: var(--ink);
+  font-weight: 560;
+}
+.progress-modern :is(.atlas-key-ticks, .region-value) i {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  box-shadow: inset 0 0 0 1px #ffffff40;
+  flex: none;
+}
+.progress-modern .atlas-key-ticks span[data-tier='1'] i,
+.progress-modern .region-value[data-tier='1'] i {
+  box-shadow:
+    inset 0 0 0 1px #ffffff38,
+    0 0 6px rgb(191 59 43 / 0.65);
+}
+.progress-modern .atlas-key-ticks span[data-tier='2'] i,
+.progress-modern .region-value[data-tier='2'] i {
+  box-shadow:
+    inset 0 0 0 1px #ffffff44,
+    0 0 7px rgb(234 107 36 / 0.68);
+}
+.progress-modern .atlas-key-ticks span[data-tier='3'] i,
+.progress-modern .region-value[data-tier='3'] i {
+  box-shadow:
+    inset 0 0 0 1px #ffffff55,
+    0 0 8px rgb(255 163 51 / 0.72);
+}
+.progress-modern .atlas-key-ticks span[data-tier='4'] i,
+.progress-modern .region-value[data-tier='4'] i {
+  box-shadow:
+    inset 0 0 0 1px #ffffff88,
+    0 0 9px rgb(255 229 136 / 0.85);
+}
+.progress-modern .atlas-key-ticks span:first-child i {
+  background: #585d68 !important;
+}
+.progress-modern .region-value[data-tier='sub'] i {
+  background: var(--atlas-sub) !important;
+  opacity: 0.72;
+}
+.progress-modern .atlas-help {
+  width: 100%;
+  font-size: 0.86rem;
+}
+.progress-modern .atlas-tip {
+  text-align: center;
+  font-size: 0.81rem;
+}
+.progress-modern .atlas-list {
+  margin-top: 14px;
+}
+.progress-modern .atlas-stage {
+  position: relative;
+}
+.progress-modern .atlas-stage canvas {
+  display: block;
+  width: 100%;
+
+  touch-action: pan-y pinch-zoom;
+  cursor: grab;
+  position: relative;
+}
+.progress-modern .atlas-stage[data-live='false'] canvas {
+  position: absolute;
+  inset: 0;
+  visibility: hidden;
+}
+.progress-modern .atlas-stage canvas:active {
+  cursor: grabbing;
+}
+.progress-modern .atlas-stage[data-live='true']::before {
+  content: '';
+  position: absolute;
+  bottom: 1.5%;
+  width: 52%;
+  height: 4.5%;
+  left: 24%;
+  background: radial-gradient(
+    ellipse,
+    rgb(0 0 0 / 0.65) 18%,
+    rgb(255 255 255 / 0.04) 58%,
+    transparent 72%
+  );
+  border-radius: 50%;
+  pointer-events: none;
+}
+.progress-modern .atlas-stage .turn {
+  position: absolute;
+  top: 44%;
+  border-radius: 50%;
+  background: var(--hint-bg);
+  border: var(--hair);
+  display: grid;
+  place-items: center;
+  color: var(--secondary);
+}
+.progress-modern .atlas-stage .left {
+  left: 0;
+}
+.progress-modern .atlas-stage .right {
+  right: 0;
+}
+.progress-modern .atlas-tools,
+.progress-modern .atlas-tools button {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.progress-modern .atlas-tools button {
+  font-size: 0.82rem;
+  font-weight: 550;
+  padding-inline: 8px;
+  color: var(--action);
+}
+.progress-modern .atlas-tools button:last-child {
+  color: var(--secondary);
+}
+.progress-modern .balance-capsule {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 10px;
+  margin-top: 12px;
+  padding: 11px 13px;
+  border-radius: 14px;
+  background: var(--hint-bg);
+  border: var(--hair);
+}
+.progress-modern .balance-row {
+  display: grid;
+  gap: 6px;
+}
+.progress-modern .balance-labels {
+  display: flex;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 0.76rem;
+  color: var(--secondary);
+}
+.progress-modern .balance-labels strong {
+  color: var(--ink);
+  font-weight: 590;
+  font-variant-numeric: tabular-nums;
+}
+.progress-modern .balance-track {
+  height: 5px;
+  border-radius: 99px;
+  background: rgb(255 255 255 / 0.14);
+  overflow: hidden;
+}
+.progress-modern .balance-track i {
+  display: block;
+  height: 100%;
+  border-radius: 99px;
+  background: var(--action);
+}
+.progress-modern .balance-note {
+  grid-column: 1 / -1;
+  font-size: 0.78rem;
+  color: var(--secondary);
+}
+.progress-modern .distribution summary,
+.progress-modern .secondary-key {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.progress-modern .atlas-stage canvas {
+}
+.progress-modern .atlas-plate {
+  margin-top: 0;
+}
+.progress-modern .atlas-stage .turn {
+  min-width: 44px;
+  min-height: 44px;
+}
+.progress-modern .atlas-key {
+  justify-content: stretch;
+  text-align: center;
+}
+.progress-modern .atlas-key-ticks {
+  justify-content: center;
+  flex-wrap: wrap;
+}
+.progress-modern .secondary-key {
+  justify-content: center;
+  font-size: 0.76rem;
+}
+.progress-modern .secondary-key i {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: #835d59;
+  border: 1px solid #d5a39b;
+}
+.progress-modern .distribution {
+  border-bottom: var(--hair);
+  margin-top: 6px;
+}
+.progress-modern .distribution summary {
+  cursor: pointer;
+  justify-content: space-between;
+  font-size: 0.9rem;
+  font-weight: 550;
+  min-height: 46px;
+}
+.progress-modern .distribution summary::-webkit-details-marker {
+  display: none;
+}
+.progress-modern .distribution summary svg {
+  color: var(--secondary);
+}
+.progress-modern .distribution[open] summary svg {
+  transform: rotate(90deg);
+}
+.progress-modern .distribution .balance-capsule {
+  margin: 0 0 10px;
+}
+.progress-modern .period-comparison {
+  background: var(--hint-bg);
+  padding: 12px;
+  border-radius: 14px;
+}
+.progress-modern .period-comparison strong {
+  color: var(--action);
+}
+.progress-modern .period-comparison small {
+  display: block;
+  margin-top: 3px;
+}
+.progress-modern .atlas-key-ticks {
+  gap: 6px;
+}
+.progress-modern .atlas-key-ticks span {
+  font-size: 0.74rem;
+}
+.progress-modern .atlas-stage canvas {
+  height: clamp(240px, 36dvh, 380px);
+}
+.progress-modern .atlas-tools button {
+  padding-inline: 4px;
+}
+@container (max-width:335px) {
+  .progress-modern .panel {
+    padding-inline: 12px;
+  }
+  .progress-modern .atlas-tools {
+    gap: 1px;
+  }
+  .progress-modern .atlas-tools button {
+    font-size: 0.76rem;
+  }
+  .progress-modern .atlas-key {
+    padding-inline: 4px;
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .progress-modern .atlas-plate[data-reveal='waiting'] .lit {
+    opacity: 0;
+  }
+  .progress-modern .anatomy.reveal .lit {
+    animation: progress-reveal 620ms ease calc(240ms + var(--delay)) backwards;
+  }
+}
+@keyframes progress-reveal {
+  from {
+    opacity: 0;
+  }
+}
+
+.progress-modern .week-open small {
+  gap: 4px;
+}
+.progress-modern .goal-card .row {
+  padding-block: 8px;
+}
+.progress-modern .atlas-card {
+  padding-block: 10px;
+}
+.progress-modern .atlas-tools {
+  gap: 3px;
+}
+.progress-modern .atlas-tools button {
+  font-size: 0.79rem;
+}
+.progress-modern .panel > .row:first-of-type {
+  margin-top: 8px;
+}
+.progress-modern .goal-card .row:first-of-type {
+  margin-top: 0;
+}
+.progress-modern .values button {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+}
+.progress-modern .values button small:last-child {
+  margin-top: auto;
+}
+.progress-modern .metric-line {
+  min-height: 32px;
+}
+.progress-modern .row > span small {
+  font-weight: 400;
+}
+@media (max-height: 760px) {
+  .progress-modern {
+    gap: 9px;
+  }
+  .progress-modern .week-open {
+    padding-block: 8px;
+  }
+  .progress-modern .atlas-stage canvas {
+    height: clamp(195px, 28dvh, 222px);
+  }
+  .progress-modern .atlas-tools button {
+    font-size: 0.73rem;
+    padding-inline: 2px;
+  }
+  .progress-modern .atlas-tools svg {
+    width: 15px;
+  }
+  .progress-modern .range {
+    padding-inline: 9px;
+  }
+}
+
+.progress-modern .range {
+  background: #1b1c21;
+}
+.progress-modern > .between > small {
+  color: #d5d6dd;
+  text-shadow: 0 1px 5px #000;
+}
+.progress-modern .atlas-card {
+  background: #111216f7;
+}
+@container (max-width:335px) {
+  .progress-modern .atlas-tools {
+    gap: 7px;
+  }
+  .progress-modern .week-open small {
+    font-size: 0.77rem;
+  }
+}

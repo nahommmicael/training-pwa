@@ -7,7 +7,6 @@ import {
   Download,
   Plus,
   RotateCcw,
-  Sparkles,
   Upload,
   Volume2,
 } from 'lucide-react';
@@ -15,7 +14,11 @@ import { db } from '../../db/database';
 import { SEED_EXERCISES, SEED_TEMPLATES } from '../../db/seedPlanV2';
 import { playTimerChime, unlockAudio } from '../../engine/hardware';
 import { formatWeight } from '../../engine/progression';
-import { exportFullBackup, importFullBackup } from '../../engine/workoutActions';
+import {
+  estimateWorkoutMinutes,
+  exportFullBackup,
+  importFullBackup,
+} from '../../engine/workoutActions';
 import {
   MUSCLE_LABELS,
   type AppSettings,
@@ -42,7 +45,6 @@ export const PlanAndDataView: React.FC<PlanAndDataViewProps> = ({
   exercises,
   exercisesMap,
   settings,
-  onOpenDesignLab,
 }) => {
   const sortedTemplates = useMemo(
     () => [...templates].sort((a, b) => a.order - b.order),
@@ -235,7 +237,7 @@ export const PlanAndDataView: React.FC<PlanAndDataViewProps> = ({
                       {tpl.code}
                     </span>
                     <span className="text-[12px] text-ink-secondary tabular-nums">
-                      {tpl.slots.length} Übungen · ~{tpl.estimatedMinutes} Min.
+                      {tpl.slots.length} Übungen · ~{estimateWorkoutMinutes(tpl.slots, 'normal')} Min.
                     </span>
                   </div>
                   <p className="text-[13px] text-ink-secondary mt-0.5">
@@ -412,17 +414,6 @@ export const PlanAndDataView: React.FC<PlanAndDataViewProps> = ({
             className="hidden"
           />
         </div>
-
-        {onOpenDesignLab && (
-          <button
-            type="button"
-            onClick={onOpenDesignLab}
-            className="w-full h-11 rounded-full bg-white/[0.07] text-[13px] font-medium text-white flex items-center justify-center gap-1.5 active:bg-white/[0.14]"
-          >
-            <Sparkles className="h-3.5 w-3.5 text-ink-secondary" />
-            V3 Design-Test öffnen (Riffelglas & Marmor)
-          </button>
-        )}
 
         <button
           type="button"

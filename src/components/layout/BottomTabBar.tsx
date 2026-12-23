@@ -21,12 +21,15 @@ export const BottomTabBar: React.FC<BottomTabBarProps> = ({
   }> = [
     { id: 'training', label: hasActiveWorkout ? 'Aktiv' : 'Training', icon: Dumbbell },
     { id: 'progress', label: 'Verlauf', icon: BarChart3 },
-    { id: 'plan', label: 'Plan & Daten', icon: SlidersHorizontal },
+    { id: 'plan', label: 'Plan', icon: SlidersHorizontal },
   ];
 
   return (
-    <nav className="fixed bottom-0 left-0 right-0 z-30 frosted-bar border-t border-white/[0.06] pb-safe">
-      <div className="mx-auto grid max-w-md grid-cols-3 h-[56px]">
+    <nav
+      aria-label="Hauptbereiche"
+      className="fixed left-0 right-0 bottom-[max(12px,var(--safe-bottom))] z-30 flex justify-center px-3 pointer-events-none"
+    >
+      <div className="pointer-events-auto grid w-full max-w-[356px] grid-cols-3 gap-1 rounded-full border border-white/[0.10] bg-[rgba(18,20,26,0.84)] p-1 backdrop-blur-[22px] shadow-[0_12px_32px_rgba(0,0,0,0.52),inset_0_1px_0_rgba(255,255,255,0.08)]">
         {tabs.map((tab) => {
           const Icon = tab.icon;
           const isActive = activeTab === tab.id;
@@ -34,16 +37,26 @@ export const BottomTabBar: React.FC<BottomTabBarProps> = ({
             <button
               key={tab.id}
               type="button"
+              role="tab"
+              aria-selected={isActive}
               onClick={() => onChange(tab.id)}
-              className={`relative flex flex-col items-center justify-center gap-0.5 transition-all active:scale-95 ${
-                isActive ? 'text-white' : 'text-ink-secondary'
+              className={`relative flex min-h-[44px] items-center justify-center gap-1.5 rounded-full px-2.5 transition-all active:scale-[0.96] ${
+                isActive ? 'text-white' : 'text-ink-secondary hover:text-white/85'
               }`}
+              style={
+                isActive
+                  ? {
+                      backgroundColor: 'rgba(var(--app-action-rgb, 10, 132, 255), 0.18)',
+                      boxShadow:
+                        'inset 0 1px 0 rgba(var(--app-action-rgb, 10, 132, 255), 0.30)',
+                    }
+                  : undefined
+              }
             >
-              <div className="relative">
+              <div className="relative flex items-center">
                 <Icon
-                  className={`h-[21px] w-[21px] transition-colors ${
-                    isActive ? 'text-accent-blue' : ''
-                  }`}
+                  className="h-[17px] w-[17px] transition-colors"
+                  style={isActive ? { color: 'var(--app-action, #0A84FF)' } : undefined}
                   strokeWidth={isActive ? 2.15 : 1.75}
                 />
                 {tab.id === 'training' && hasActiveWorkout && (
@@ -51,8 +64,8 @@ export const BottomTabBar: React.FC<BottomTabBarProps> = ({
                 )}
               </div>
               <span
-                className={`text-[11px] font-medium tracking-tight ${
-                  isActive ? 'text-accent-blue' : ''
+                className={`text-[12.5px] tracking-tight truncate ${
+                  isActive ? 'font-semibold text-white' : 'font-medium'
                 }`}
               >
                 {tab.label}
