@@ -61,6 +61,8 @@ export interface TemplateSlot {
 export interface WorkoutTemplate {
   id: string;
   code: string;
+  /** Optional 1-3 character badge for compact calendar pills (auto-derived if omitted) */
+  shortCode?: string;
   title: string;
   subtitle: string;
   estimatedMinutes: number;
@@ -247,11 +249,22 @@ export interface AppSettings {
   forcedTrainingDates?: string[];
 }
 
+export interface ProfileAuthState {
+  mode: 'local' | 'cloud';
+  provider?: 'local' | 'apple' | 'email';
+  userId?: string;
+  email?: string;
+  lastSyncedAt?: number;
+}
+
 export interface LocalProfile {
   id: string;
   name: string;
   activePlanId?: string;
   createdAt: number;
+  onboardingCompletedAt?: number;
+  bodyForm?: 'neutral' | 'male' | 'female';
+  auth?: ProfileAuthState;
   workoutsSinceBackup: number;
   lastBackupAt?: number;
   creatineStartDate?: string;
@@ -276,7 +289,15 @@ export interface TrainingPlan {
   name: string;
   status: 'active' | 'archived';
   revision: number;
-  sourceTemplateKey?: 'aesthetic_torso_limbs' | 'full_body_ab' | 'full_body_abc' | 'custom';
+  sourceTemplateKey?:
+    | 'aesthetic_torso_limbs'
+    | 'full_body_ab'
+    | 'full_body_abc'
+    | 'upper_lower'
+    | 'glute_three'
+    | 'glute_four'
+    | 'ppl_ul'
+    | 'custom';
   sourceTemplateVersion?: number;
   splitRule: 'torso_limbs_standard' | 'free';
   units: WorkoutTemplate[];

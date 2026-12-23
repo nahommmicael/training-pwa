@@ -806,6 +806,38 @@ export const SEED_EXERCISES: Exercise[] = [
     ],
     setup: {},
   },
+  {
+    id: 'hip_thrust_machine',
+    name: 'Hip Thrusts (Maschine / Langhantel)',
+    primaryMuscle: 'glutes',
+    secondaryMuscles: ['hamstrings', 'quads'],
+    weightUnit: 'total',
+    isUnilateral: false,
+    stepKg: 5,
+    defaultStartKg: 40,
+    minWarmupKg: 20,
+    cues: [
+      'Schulterblätter stabil am Polster, Schienbeine am oberen Punkt nahezu senkrecht',
+      'Kinn leicht zur Brust, Hüfte voll strecken ohne ins Hohlkreuz zu fallen',
+    ],
+    setup: { pad: 'Beckenpolster fest', notes: '1 Sek. Peak-Kontraktion oben' },
+  },
+  {
+    id: 'hip_abduction_machine',
+    name: 'Abduktoren-Maschine (Gesäß)',
+    primaryMuscle: 'glutes',
+    secondaryMuscles: [],
+    weightUnit: 'total',
+    isUnilateral: false,
+    stepKg: 2.5,
+    defaultStartKg: 30,
+    minWarmupKg: 15,
+    cues: [
+      'Aufrecht oder leicht nach vorn gelehnt sitzen, Becken ruhig halten',
+      'Beine kontrolliert nach außen drücken und langsam ohne Schwung zurückführen',
+    ],
+    setup: { seat: 'Polster außen an den Knien' },
+  },
 ];
 
 export const SEED_TEMPLATES: WorkoutTemplate[] = [

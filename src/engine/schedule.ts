@@ -81,6 +81,42 @@ const LONG_LABELS = [
 
 export const DEFAULT_TRAINING_WEEKDAYS = [1, 2, 4, 5]; // Mo, Di, Do, Fr
 
+/**
+ * Generates a compact 2-3 character badge for calendar pills (e.g. "TORSO A" -> "TA",
+ * "Ganzkörper B" -> "GB", "Upper A · V-Form" -> "UA", "Push" -> "PU", "Beine & Po" -> "BP").
+ */
+export function getTemplateShortCode(name?: string | null, customShortCode?: string | null): string {
+  const custom = customShortCode?.trim().toUpperCase();
+  if (custom) return custom.slice(0, 3);
+  const raw = (name ?? '').trim();
+  if (!raw) return '•';
+
+  // Strip subtitle after middle dot, dash, or parentheses for clean acronym extraction
+  const main = raw.split(/[·–—(]/)[0].trim();
+  const upper = main.toUpperCase();
+  if (upper.startsWith('TORSO ')) return 'T' + upper.slice(6).trim().slice(0, 2);
+  if (upper.startsWith('LIMBS ')) return 'L' + upper.slice(6).trim().slice(0, 2);
+
+  const words = main
+    .replace(/[&/+]/g, ' ')
+    .split(/\s+/)
+    .filter(Boolean);
+
+  if (words.length >= 2) {
+    const first = words[0][0] ?? '';
+    const last = words[words.length - 1];
+    // If last token is a single letter or number (A, B, C, 1, 2), combine first + last
+    if (/^([A-Za-zÄÖÜäöü]|[0-9]{1,2})$/.test(last)) {
+      return (first + last).toUpperCase().slice(0, 3);
+    }
+    return (first + (words[1][0] ?? '')).toUpperCase();
+  }
+
+  // Single word (e.g. "Push", "Pull", "Legs", "Upper", "Lower")
+  if (upper === 'PULL') return 'PL';
+  return upper.slice(0, 2);
+}
+
 export function toLocalDateKey(date: Date): string {
   const y = date.getFullYear();
   const m = String(date.getMonth() + 1).padStart(2, '0');
