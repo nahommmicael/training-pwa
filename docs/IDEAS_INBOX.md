@@ -14,6 +14,7 @@
 | Lernende Trainingsdauer | ungeprüft | Geschätzte Dauer später aus den echten Zeiten abgeschlossener Einheiten ableiten (Ergänzung zur geplanten dynamischen Berechnung). | Ab wie vielen Einheiten aussagekräftig? Pro Modus getrennt lernen? |
 | Persönlicher Ersatz für Reverse Butterfly | ungeprüft | Reverse Butterfly bleibt allgemein im Katalog, ist aber für den Hauptnutzer im Studio nicht ausführbar. Für ihn persönlich ein Ersatz (z. B. Face Pulls oder Kabel-Reverse-Flys) oder bewusstes Weglassen. | Welche Übung ist an den Geräten im Studio umsetzbar? Reicht die indirekte Abdeckung (Rudern)? Wie wird das persönlich statt global abgebildet? |
 | Dauerhafte Übungs-Favoriten aus Tauschverhalten | ungeprüft | Wenn eine Alternative bei „Gerät besetzt“ häufig gewählt wird, könnte die App vorschlagen, sie dauerhaft zu übernehmen. | Ab welcher Häufigkeit vorschlagen? Wie stört es den bestehenden „Dauerhaft im Plan“-Button nicht? |
+| „Gehirn“ & Empfehlungen über Geräte hinaus erweitern | ungeprüft | Empfehlungs-, Ersatz- und Trainingslogik ist aktuell stark auf Studio-Geräte zugeschnitten. Für Multi-User-Tauglichkeit künftig breiter auf freie Gewichte (Langhantel/Kurzhantel), Kabelzug, Eigengewicht und Home-Gym ausweiten — auch bei automatischen Alternativen und Onboarding-Empfehlungen. | Welche Bewegungsmuster und Mindest-Ausstattungs-Profile braucht es für geprüfte freie/Home-Alternativen? |
 
 ## UI/UX & Design
 | Idee | Status | Beschreibung | Offene Fragen |
