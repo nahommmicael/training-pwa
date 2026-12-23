@@ -1,0 +1,368 @@
+import type {
+  ActiveWorkout,
+  AppSettings,
+  BackupV2Payload,
+  BodyMetric,
+  Exercise,
+  ExercisePreference,
+  LocalProfile,
+  TrainingPlan,
+  WorkoutLog,
+} from '../types/training';
+import { db, DEFAULT_SETTINGS } from './database';
+import { convertV1SnapshotToV2, type V1Snapshot } from './migrationV2';
+
+function hasUniqueIds<T extends { id: string }>(items: T[]): boolean {
+  const seen = new Set<string>();
+  for (const item of items) {
+    if (!item || typeof item.id !== 'string' || !item.id || seen.has(item.id)) {
+      return false;
+    }
+    seen.add(item.id);
+  }
+  return true;
+}
+
+export async function buildBackupV2Payload(): Promise<BackupV2Payload> {
+  return db.transaction(
+    'r',
+    [
+      db.profiles,
+      db.plans,
+      db.exercisePrefs,
+      db.exercises,
+      db.workoutLogs,
+      db.bodyMetrics,
+      db.activeWorkout,
+      db.settings,
+    ],
+    async () => {
+      const settings = (await db.settings.get('app')) ?? DEFAULT_SETTINGS;
+      const profiles = await db.profiles.toArray();
+      const profile =
+        (settings.activeProfileId
+          ? profiles.find((p) => p.id === settings.activeProfileId)
+          : undefined) ?? profiles[0];
+
+      if (!profile) {
+        throw new Error('Kein lokales Profil für Backup gefunden.');
+      }
+
+      const [
+        plans,
+        exercisePrefs,
+        allExercises,
+        allLogs,
+        allMetrics,
+        activeWorkout,
+      ] = await Promise.all([
+        db.plans.where('profileId').equals(profile.id).toArray(),
+        db.exercisePrefs.where('profileId').equals(profile.id).toArray(),
+        db.exercises.toArray(),
+        db.workoutLogs.toArray(),
+        db.bodyMetrics.toArray(),
+        db.activeWorkout.get('current'),
+      ]);
+
+      const customExercises = allExercises.filter(
+        (ex) => ex.isCustom && (!ex.profileId || ex.profileId === profile.id),
+      );
+      const workoutLogs = allLogs.filter(
+        (l) => !l.profileId || l.profileId === profile.id,
+      );
+      const bodyMetrics = allMetrics.filter(
+        (m) => !m.profileId || m.profileId === profile.id,
+      );
+      const profileActiveWorkout =
+        activeWorkout &&
+        (!activeWorkout.profileId || activeWorkout.profileId === profile.id)
+          ? activeWorkout
+          : null;
+
+      return {
+        format: 'training-backup-v2',
+        schemaVersion: 2,
+        exportedAt: new Date().toISOString(),
+        profile,
+        plans,
+        exercisePrefs,
+        customExercises,
+        workoutLogs,
+        bodyMetrics,
+        activeWorkout: profileActiveWorkout,
+        settings: {
+          soundEnabled: settings.soundEnabled,
+          soundVolume: settings.soundVolume,
+          installHintDismissed: settings.installHintDismissed,
+        },
+      };
+    },
+  );
+}
+
+export async function exportFullBackup(): Promise<void> {
+  const payload = await buildBackupV2Payload();
+  const json = JSON.stringify(payload, null, 2);
+  const dateStr = new Date().toISOString().slice(0, 10);
+  const filename = `training-backup-${dateStr}.json`;
+  const blob = new Blob([json], { type: 'application/json' });
+
+  let shared = false;
+  if (typeof navigator !== 'undefined' && navigator.share && navigator.canShare) {
+    try {
+      const file = new File([blob], filename, { type: 'application/json' });
+      if (navigator.canShare({ files: [file] })) {
+        await navigator.share({
+          title: 'Trainings-Backup',
+          files: [file],
+        });
+        shared = true;
+      }
+    } catch {
+      // Fall back to download
+    }
+  }
+
+  if (!shared) {
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+  }
+
+  const settings = await db.settings.get('app');
+  if (settings) {
+    await db.settings.put({
+      ...settings,
+      workoutsSinceBackup: 0,
+      lastBackupAt: Date.now(),
+    });
+  }
+}
+
+export async function importFullBackup(
+  fileText: string,
+  options?: { allowOverwriteActiveWorkout?: boolean },
+): Promise<void> {
+  let raw: unknown;
+  try {
+    raw = JSON.parse(fileText);
+  } catch {
+    throw new Error('Ungültige JSON-Backup-Datei.');
+  }
+
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    throw new Error('Ungültige Backup-Datei.');
+  }
+
+  const obj = raw as Record<string, unknown>;
+  const version = obj.schemaVersion;
+
+  if (version !== 1 && version !== 2) {
+    throw new Error('Nicht unterstützte Backup-Version.');
+  }
+
+  let profileToWrite: LocalProfile;
+  let plansToWrite: TrainingPlan[];
+  let prefsToWrite: ExercisePreference[];
+  let customExercisesToWrite: Exercise[];
+  let logsToWrite: WorkoutLog[];
+  let metricsToWrite: BodyMetric[];
+  let activeWorkoutToWrite: ActiveWorkout | null;
+  let soundSettings: Pick<
+    AppSettings,
+    'soundEnabled' | 'soundVolume' | 'installHintDismissed'
+  >;
+
+  if (version === 1) {
+    const v1 = obj as Partial<V1Snapshot> & { schemaVersion: number };
+    if (
+      !Array.isArray(v1.exercises) ||
+      !Array.isArray(v1.templates) ||
+      !Array.isArray(v1.workoutLogs) ||
+      !Array.isArray(v1.bodyMetrics)
+    ) {
+      throw new Error('Ungültige v1-Backup-Datei.');
+    }
+    if (
+      !hasUniqueIds(v1.exercises) ||
+      !hasUniqueIds(v1.templates) ||
+      !hasUniqueIds(v1.workoutLogs) ||
+      !hasUniqueIds(v1.bodyMetrics)
+    ) {
+      throw new Error('Backup enthält doppelte IDs.');
+    }
+
+    const converted = convertV1SnapshotToV2({
+      exercises: v1.exercises,
+      templates: v1.templates,
+      workoutLogs: v1.workoutLogs,
+      bodyMetrics: v1.bodyMetrics,
+      activeWorkout: v1.activeWorkout ?? null,
+      settings: v1.settings ?? null,
+    });
+
+    profileToWrite = converted.profile;
+    plansToWrite = [converted.plan];
+    prefsToWrite = converted.exercisePrefs;
+    customExercisesToWrite = converted.exercises.filter((e) => e.isCustom);
+    logsToWrite = converted.workoutLogs;
+    metricsToWrite = converted.bodyMetrics;
+    activeWorkoutToWrite = converted.activeWorkout;
+    soundSettings = {
+      soundEnabled: converted.settings.soundEnabled,
+      soundVolume: converted.settings.soundVolume,
+      installHintDismissed: converted.settings.installHintDismissed,
+    };
+  } else {
+    const v2 = obj as Partial<BackupV2Payload>;
+    if (
+      v2.format !== 'training-backup-v2' ||
+      !v2.profile ||
+      typeof v2.profile.id !== 'string' ||
+      !v2.profile.id ||
+      !Array.isArray(v2.plans) ||
+      !Array.isArray(v2.exercisePrefs) ||
+      !Array.isArray(v2.customExercises) ||
+      !Array.isArray(v2.workoutLogs) ||
+      !Array.isArray(v2.bodyMetrics)
+    ) {
+      throw new Error('Ungültige v2-Backup-Datei.');
+    }
+    if (
+      !hasUniqueIds(v2.plans) ||
+      !hasUniqueIds(v2.customExercises) ||
+      !hasUniqueIds(v2.workoutLogs) ||
+      !hasUniqueIds(v2.bodyMetrics)
+    ) {
+      throw new Error('Backup enthält doppelte IDs.');
+    }
+    if (v2.plans.some((p) => p.profileId !== v2.profile!.id)) {
+      throw new Error('Backup enthält inkonsistente Profil-Verweise.');
+    }
+
+    profileToWrite = { ...v2.profile, workoutsSinceBackup: 0 };
+    plansToWrite = v2.plans;
+    prefsToWrite = v2.exercisePrefs.map((p) => ({
+      ...p,
+      profileId: profileToWrite.id,
+    }));
+    customExercisesToWrite = v2.customExercises.map((e) => ({
+      ...e,
+      isCustom: true,
+      profileId: profileToWrite.id,
+    }));
+    logsToWrite = v2.workoutLogs.map((l) => ({
+      ...l,
+      profileId: profileToWrite.id,
+    }));
+    metricsToWrite = v2.bodyMetrics.map((m) => ({
+      ...m,
+      profileId: profileToWrite.id,
+    }));
+    activeWorkoutToWrite = v2.activeWorkout
+      ? { ...v2.activeWorkout, id: 'current', profileId: profileToWrite.id }
+      : null;
+    soundSettings = {
+      soundEnabled: v2.settings?.soundEnabled ?? true,
+      soundVolume: v2.settings?.soundVolume ?? 0.75,
+      installHintDismissed: v2.settings?.installHintDismissed ?? false,
+    };
+  }
+
+  await db.transaction(
+    'rw',
+    [
+      db.profiles,
+      db.plans,
+      db.exercisePrefs,
+      db.exercises,
+      db.templates,
+      db.workoutLogs,
+      db.bodyMetrics,
+      db.activeWorkout,
+      db.settings,
+    ],
+    async () => {
+      const currentActive = await db.activeWorkout.get('current');
+      if (currentActive && !options?.allowOverwriteActiveWorkout) {
+        throw new Error(
+          'Bitte beende oder verwirf zuerst dein laufendes Workout, bevor du ein Backup lädst.',
+        );
+      }
+
+      const targetProfileId = profileToWrite.id;
+
+      await db.plans.where('profileId').equals(targetProfileId).delete();
+      await db.exercisePrefs
+        .where('profileId')
+        .equals(targetProfileId)
+        .delete();
+
+      const oldCustomIds = (await db.exercises.toArray())
+        .filter((e) => e.isCustom && (!e.profileId || e.profileId === targetProfileId))
+        .map((e) => e.id);
+      if (oldCustomIds.length > 0) await db.exercises.bulkDelete(oldCustomIds);
+
+      const oldLogIds = (await db.workoutLogs.toArray())
+        .filter((l) => !l.profileId || l.profileId === targetProfileId)
+        .map((l) => l.id);
+      if (oldLogIds.length > 0) await db.workoutLogs.bulkDelete(oldLogIds);
+
+      const oldMetricIds = (await db.bodyMetrics.toArray())
+        .filter((m) => !m.profileId || m.profileId === targetProfileId)
+        .map((m) => m.id);
+      if (oldMetricIds.length > 0) await db.bodyMetrics.bulkDelete(oldMetricIds);
+
+      await db.profiles.put(profileToWrite);
+      if (plansToWrite.length > 0) await db.plans.bulkPut(plansToWrite);
+      if (prefsToWrite.length > 0) await db.exercisePrefs.bulkPut(prefsToWrite);
+      if (customExercisesToWrite.length > 0) {
+        await db.exercises.bulkPut(customExercisesToWrite);
+      }
+      if (logsToWrite.length > 0) await db.workoutLogs.bulkPut(logsToWrite);
+      if (metricsToWrite.length > 0) await db.bodyMetrics.bulkPut(metricsToWrite);
+
+      if (activeWorkoutToWrite) {
+        await db.activeWorkout.put(activeWorkoutToWrite);
+      } else {
+        await db.activeWorkout.delete('current');
+      }
+
+      // Sync Phase-1 compatibility bridge (`templates` & `settings`)
+      const activePlan =
+        plansToWrite.find((p) => p.id === profileToWrite.activePlanId) ??
+        plansToWrite.find((p) => p.status === 'active') ??
+        plansToWrite[0];
+
+      if (activePlan) {
+        await db.templates.clear();
+        await db.templates.bulkPut(activePlan.units);
+      }
+
+      await db.settings.put({
+        ...DEFAULT_SETTINGS,
+        activeProfileId: targetProfileId,
+        nextTemplateId:
+          activePlan?.scheduleState.nextTemplateId ?? DEFAULT_SETTINGS.nextTemplateId,
+        templateQueue:
+          activePlan?.scheduleState.templateQueue ?? DEFAULT_SETTINGS.templateQueue,
+        hasCustomQueue: activePlan?.scheduleState.hasCustomQueue,
+        planStartDateKey: activePlan?.scheduleState.planStartDateKey,
+        trainingWeekdays: activePlan?.scheduleState.trainingWeekdays,
+        weeklyOverride: activePlan?.scheduleState.weeklyOverride,
+        postponedDates: activePlan?.scheduleState.postponedDates ?? [],
+        forcedTrainingDates: activePlan?.scheduleState.forcedTrainingDates ?? [],
+        soundEnabled: soundSettings.soundEnabled,
+        soundVolume: soundSettings.soundVolume,
+        installHintDismissed: soundSettings.installHintDismissed,
+        workoutsSinceBackup: 0,
+        creatineStartDate: profileToWrite.creatineStartDate,
+      });
+    },
+  );
+}

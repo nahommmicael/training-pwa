@@ -42,6 +42,7 @@ export interface Exercise {
   cues: string[];
   setup: EquipmentSetup;
   isCustom?: boolean;
+  profileId?: string;
 }
 
 export interface TemplateSlot {
@@ -102,6 +103,10 @@ export interface RestTimerState {
 
 export interface ActiveWorkout {
   id: 'current';
+  sessionId?: string;
+  profileId?: string;
+  planId?: string;
+  planRevision?: number;
   templateId: string;
   templateTitle: string;
   startedAt: number;
@@ -130,6 +135,9 @@ export interface LoggedExerciseEntry {
 
 export interface WorkoutLog {
   id: string;
+  profileId?: string;
+  planId?: string;
+  planRevision?: number;
   templateId: string;
   templateTitle: string;
   startedAt: number;
@@ -142,11 +150,61 @@ export interface WorkoutLog {
   entries: LoggedExerciseEntry[];
 }
 
+export type CircumferenceKey = 'waist' | 'hip' | 'chest' | 'arm' | 'thigh' | 'shoulder';
+
+export const CIRCUMFERENCE_ORDER: readonly CircumferenceKey[] = [
+  'waist',
+  'hip',
+  'chest',
+  'arm',
+  'thigh',
+  'shoulder',
+];
+
+export const CIRCUMFERENCE_META: Record<
+  CircumferenceKey,
+  { label: string; shortLabel: string; tip: string }
+> = {
+  waist: {
+    label: 'Taille / Bauch',
+    shortLabel: 'Bauchumfang',
+    tip: 'Auf Bauchnabelhöhe, entspannt ausgeatmet, morgens nüchtern.',
+  },
+  hip: {
+    label: 'Hüfte / Po',
+    shortLabel: 'Hüfte / Po',
+    tip: 'Breiteste Stelle um das Gesäß, Maßband waagerecht und locker.',
+  },
+  chest: {
+    label: 'Brust',
+    shortLabel: 'Brust',
+    tip: 'Auf Brustwarzenhöhe, aufrecht stehen, ruhig ausatmen.',
+  },
+  arm: {
+    label: 'Oberarm',
+    shortLabel: 'Oberarm',
+    tip: 'Stärkste Stelle am selben Arm (entspannt oder immer gleich angespannt).',
+  },
+  thigh: {
+    label: 'Oberschenkel',
+    shortLabel: 'Oberschenkel',
+    tip: 'Immer im gleichen Abstand oberhalb des Knies, Bein locker.',
+  },
+  shoulder: {
+    label: 'Schulter',
+    shortLabel: 'Schulter',
+    tip: 'Um die breiteste Stelle der seitlichen Schultern, Arme locker.',
+  },
+};
+
 export interface BodyMetric {
   id: string;
+  profileId?: string;
   date: string; // YYYY-MM-DD
   weightKg?: number;
   waistCm?: number;
+  /** Optional gender-neutral circumference measurements in cm (alle 2–4 Wochen) */
+  extraMeasures?: Partial<Record<Exclude<CircumferenceKey, 'waist'>, number>>;
   steps?: number;
   note?: string;
   createdAt: number;
@@ -163,7 +221,10 @@ export interface WeeklyPlanOverride {
 
 export interface AppSettings {
   id: 'app';
+  activeProfileId?: string;
   nextTemplateId: string;
+  /** Active profile-level circumference measures shown in Körperwerte (default: ['waist']) */
+  trackedMeasures?: CircumferenceKey[];
   /** Rotating 4-workout queue (e.g. ['torso_a', 'limbs_a', 'torso_b', 'limbs_b']) */
   templateQueue?: string[];
   /** True once the user explicitly reordered/chose a workout or finished one */
@@ -184,6 +245,71 @@ export interface AppSettings {
   weeklyOverride?: WeeklyPlanOverride;
   postponedDates?: string[];
   forcedTrainingDates?: string[];
+}
+
+export interface LocalProfile {
+  id: string;
+  name: string;
+  activePlanId?: string;
+  createdAt: number;
+  workoutsSinceBackup: number;
+  lastBackupAt?: number;
+  creatineStartDate?: string;
+  excludedExerciseIds: string[];
+  excludedMovements: string[];
+}
+
+export interface PlanScheduleState {
+  nextTemplateId: string;
+  templateQueue: string[];
+  hasCustomQueue?: boolean;
+  planStartDateKey?: string;
+  trainingWeekdays?: number[];
+  weeklyOverride?: WeeklyPlanOverride;
+  postponedDates?: string[];
+  forcedTrainingDates?: string[];
+}
+
+export interface TrainingPlan {
+  id: string;
+  profileId: string;
+  name: string;
+  status: 'active' | 'archived';
+  revision: number;
+  sourceTemplateKey?: 'aesthetic_torso_limbs' | 'full_body_ab' | 'full_body_abc' | 'custom';
+  sourceTemplateVersion?: number;
+  splitRule: 'torso_limbs_standard' | 'free';
+  units: WorkoutTemplate[];
+  cyclePositionIds: string[];
+  scheduleState: PlanScheduleState;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface ExercisePreference {
+  profileId: string;
+  exerciseId: string;
+  setup: EquipmentSetup;
+  stepKgOverride?: number;
+  excluded?: boolean;
+  updatedAt: number;
+}
+
+export interface BackupV2Payload {
+  format: 'training-backup-v2';
+  schemaVersion: 2;
+  exportedAt: string;
+  profile: LocalProfile;
+  plans: TrainingPlan[];
+  exercisePrefs: ExercisePreference[];
+  customExercises: Exercise[];
+  workoutLogs: WorkoutLog[];
+  bodyMetrics: BodyMetric[];
+  activeWorkout?: ActiveWorkout | null;
+  settings: Pick<
+    AppSettings,
+    'soundEnabled' | 'soundVolume' | 'installHintDismissed'
+  >;
 }
 
 export const MUSCLE_LABELS: Record<MuscleGroup, string> = {

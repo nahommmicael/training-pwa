@@ -15,9 +15,66 @@ import type {
   Exercise,
   LoggedExerciseEntry,
   SessionMode,
+  TemplateSlot,
   WorkoutLog,
   WorkoutTemplate,
 } from '../types/training';
+
+export function resolveSlotForSessionMode(
+  slot: Pick<TemplateSlot, 'targetSets' | 'restSeconds' | 'warmupEnabled'>,
+  sessionMode: SessionMode = 'normal',
+): { targetSets: number; restSeconds: number } {
+  const baseSets = Math.max(0, slot.targetSets);
+  const baseRest = Math.max(0, slot.restSeconds);
+
+  if (sessionMode === 'low_sleep') {
+    return {
+      targetSets: baseSets > 0 ? Math.max(1, baseSets - 1) : 0,
+      restSeconds: baseRest,
+    };
+  }
+
+  if (sessionMode === 'express') {
+    const expressSets = slot.warmupEnabled
+      ? Math.min(3, baseSets)
+      : baseSets > 2
+        ? baseSets - 1
+        : baseSets;
+    const expressRestCap = baseRest >= 120 ? 90 : 60;
+    return {
+      targetSets: expressSets,
+      restSeconds: Math.min(baseRest, expressRestCap),
+    };
+  }
+
+  return {
+    targetSets: baseSets,
+    restSeconds: baseRest,
+  };
+}
+
+export function estimateWorkoutMinutes(
+  slots: Array<Pick<TemplateSlot, 'targetSets' | 'restSeconds' | 'warmupEnabled'>>,
+  sessionMode: SessionMode = 'normal',
+): number {
+  if (slots.length === 0) return 0;
+
+  let mins = 0;
+  for (const slot of slots) {
+    const { targetSets, restSeconds } = resolveSlotForSessionMode(
+      slot,
+      sessionMode,
+    );
+    if (targetSets <= 0) continue;
+
+    const workAndSetupMin =
+      (slot.warmupEnabled ? 3.5 : 2.0) + targetSets * 0.85;
+    const restTotalMin = Math.max(0, targetSets - 1) * (restSeconds / 60);
+    mins += workAndSetupMin + restTotalMin;
+  }
+
+  return Math.max(5, Math.round(mins / 5) * 5);
+}
 
 export function getLatestUserBodyweightKg(metrics: BodyMetric[]): number {
   const withWeight = [...metrics]
@@ -115,17 +172,8 @@ export async function startWorkoutFromTemplate(params: {
 
   const activeExercises: ActiveExerciseState[] = template.slots.map((slot) => {
     const exercise = exercisesMap.get(slot.primaryExerciseId);
-    let effectiveSets = slot.targetSets;
-    let effectiveRest = slot.restSeconds;
-
-    if (sessionMode === 'low_sleep') {
-      effectiveSets = Math.max(1, slot.targetSets - 1);
-    } else if (sessionMode === 'express') {
-      effectiveSets = slot.warmupEnabled
-        ? Math.min(3, slot.targetSets)
-        : Math.max(2, slot.targetSets - 1);
-      effectiveRest = slot.restSeconds >= 120 ? 90 : 60;
-    }
+    const { targetSets: effectiveSets, restSeconds: effectiveRest } =
+      resolveSlotForSessionMode(slot, sessionMode);
 
     const historyNewestFirst = getHistoryForExercise(slot.primaryExerciseId, logs);
 
@@ -162,7 +210,22 @@ export async function startWorkoutFromTemplate(params: {
     };
   });
 
+  const owner = await db.settings.get('app');
+  const profile = owner?.activeProfileId
+    ? await db.profiles.get(owner.activeProfileId)
+    : undefined;
+  const plan = profile?.activePlanId ? await db.plans.get(profile.activePlanId) : undefined;
+  const currentPlan =
+    plan &&
+    plan.profileId === profile?.id &&
+    plan.status === 'active' &&
+    plan.units.some((unit) => unit.id === template.id)
+      ? plan
+      : undefined;
   const active: ActiveWorkout = {
+    profileId: owner?.activeProfileId,
+    planId: currentPlan?.id,
+    planRevision: currentPlan?.revision,
     id: 'current',
     templateId: template.id,
     templateTitle: `${template.code} · ${template.title}`,
@@ -307,6 +370,9 @@ export async function finishActiveWorkout(params: {
 
   const log: WorkoutLog = {
     id: `wl_${finishedAt}`,
+    profileId: active.profileId ?? settings.activeProfileId,
+    planId: active.planId,
+    planRevision: active.planRevision,
     templateId: active.templateId,
     templateTitle: active.templateTitle,
     startedAt: active.startedAt,
@@ -368,116 +434,7 @@ export async function finishActiveWorkout(params: {
   return { log, prs };
 }
 
-export interface BackupPayload {
-  schemaVersion: number;
-  exportedAt: string;
-  exercises: Exercise[];
-  templates: WorkoutTemplate[];
-  workoutLogs: WorkoutLog[];
-  bodyMetrics: BodyMetric[];
-  settings: AppSettings;
-}
-
-export async function exportFullBackup(): Promise<void> {
-  const [exercises, templates, workoutLogs, bodyMetrics, settings] = await Promise.all([
-    db.exercises.toArray(),
-    db.templates.toArray(),
-    db.workoutLogs.toArray(),
-    db.bodyMetrics.toArray(),
-    db.settings.get('app'),
-  ]);
-
-  const payload: BackupPayload = {
-    schemaVersion: 1,
-    exportedAt: new Date().toISOString(),
-    exercises,
-    templates,
-    workoutLogs,
-    bodyMetrics,
-    settings: settings ?? {
-      id: 'app',
-      nextTemplateId: 'torso_a',
-      soundEnabled: true,
-      workoutsSinceBackup: 0,
-      installHintDismissed: false,
-    },
-  };
-
-  const json = JSON.stringify(payload, null, 2);
-  const dateStr = new Date().toISOString().slice(0, 10);
-  const filename = `training-backup-${dateStr}.json`;
-  const blob = new Blob([json], { type: 'application/json' });
-
-  let shared = false;
-  if (typeof navigator !== 'undefined' && navigator.share && navigator.canShare) {
-    try {
-      const file = new File([blob], filename, { type: 'application/json' });
-      if (navigator.canShare({ files: [file] })) {
-        await navigator.share({
-          title: 'Trainings-Backup',
-          files: [file],
-        });
-        shared = true;
-      }
-    } catch {
-      // Fall back to download
-    }
-  }
-
-  if (!shared) {
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = filename;
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
-    URL.revokeObjectURL(url);
-  }
-
-  if (settings) {
-    await db.settings.put({
-      ...settings,
-      workoutsSinceBackup: 0,
-      lastBackupAt: Date.now(),
-    });
-  }
-}
-
-export async function importFullBackup(fileText: string): Promise<void> {
-  const data = JSON.parse(fileText) as Partial<BackupPayload>;
-  if (
-    !data ||
-    typeof data.schemaVersion !== 'number' ||
-    !Array.isArray(data.exercises) ||
-    !Array.isArray(data.templates) ||
-    !Array.isArray(data.workoutLogs) ||
-    !Array.isArray(data.bodyMetrics)
-  ) {
-    throw new Error('Ungültige Backup-Datei.');
-  }
-
-  await db.transaction(
-    'rw',
-    [db.exercises, db.templates, db.workoutLogs, db.bodyMetrics, db.settings, db.activeWorkout],
-    async () => {
-      await db.exercises.clear();
-      await db.templates.clear();
-      await db.workoutLogs.clear();
-      await db.bodyMetrics.clear();
-      await db.activeWorkout.clear();
-
-      await db.exercises.bulkPut(data.exercises!);
-      await db.templates.bulkPut(data.templates!);
-      await db.workoutLogs.bulkPut(data.workoutLogs!);
-      await db.bodyMetrics.bulkPut(data.bodyMetrics!);
-      if (data.settings) {
-        await db.settings.put({
-          ...data.settings,
-          id: 'app',
-          workoutsSinceBackup: 0,
-        });
-      }
-    },
-  );
-}
+export {
+  exportFullBackup,
+  importFullBackup,
+} from '../db/backup';

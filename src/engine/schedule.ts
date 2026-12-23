@@ -740,9 +740,9 @@ export function computeWeeklySchedule(params: {
         templatesById.get(effectiveQueueIds[0])?.code ?? 'dem nächsten Tag'
       } weiter.`;
     } else if (nextFutureDay && readyTomorrowClock) {
-      subline = `Stark durchgezogen – morgen ab ca. ${readyTomorrowClock} Uhr steht ${
+      subline = `Stark durchgezogen – 18-Std.-Richtwert morgen ab ca. ${readyTomorrowClock} Uhr (${
         nextFutureDay.templateCode ?? ''
-      } an.`;
+      }).`;
     } else if (nextFutureDay) {
       subline = `Stark durchgezogen – am ${nextFutureDay.longLabel} steht ${
         nextFutureDay.templateCode ?? ''
@@ -906,12 +906,10 @@ export function checkTimeRecoveryStatus(params: {
       hoursSinceLast: roundedHours,
       lastFinishedClock,
       lastFinishedDayLabel,
-      headline: `${area} noch in Erholung`,
-      detail: `Letztes ${area}-Training war ${lastFinishedDayLabel} um ${lastFinishedClock} Uhr (vor ${roundedHours} Std.).${
-        suggestedTemplate
-          ? ` ${suggestedTemplate.code} wäre heute frischer.`
-          : ''
-      }`,
+      headline: `${area} vor ${roundedHours} Std. trainiert`,
+      detail: suggestedTemplate
+        ? `42-Std.-Richtwert: ${suggestedTemplate.code} als Wechseloption. Starten bleibt möglich.`
+        : '42-Std.-Richtwert noch nicht erreicht. Starten bleibt möglich.',
       suggestedTemplate,
     };
   }
@@ -927,8 +925,8 @@ export function checkTimeRecoveryStatus(params: {
       lastFinishedClock,
       lastFinishedDayLabel,
       optimalReadyClock,
-      headline: `Optimal erholt ab ca. ${optimalReadyClock} Uhr`,
-      detail: `Letztes Training war ${lastFinishedDayLabel} um ${lastFinishedClock} Uhr (vor ${roundedHours} Std.) – du kannst aber trotzdem jetzt starten.`,
+      headline: `Letztes Training vor ${roundedHours} Std.`,
+      detail: `18-Std.-Richtwert um ca. ${optimalReadyClock} Uhr erreicht. Du kannst jetzt starten.`,
     };
   }
 
