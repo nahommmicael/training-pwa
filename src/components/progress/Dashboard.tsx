@@ -31,7 +31,14 @@ import {
   type WorkoutLog,
   type WorkoutTemplate,
 } from '../../types/training';
-import { dashboardData, measurements, localDay, dateLabel, dayNumber } from './dashboardData';
+import {
+  dashboardData,
+  measurements,
+  weeklyInsight,
+  localDay,
+  dateLabel,
+  dayNumber,
+} from './dashboardData';
 import './dashboard.css';
 
 function Sheet({
@@ -299,7 +306,22 @@ export default function Dashboard({
   const streak = useMemo(() => calculateWeeklyStreak(logs).streakWeeks, [logs, today]);
 
   const completedThisWeek = weeks[0]?.count ?? 0;
+  const weekSets = weeks[0]?.sets ?? 0;
   const goalReached = goal > 0 && completedThisWeek >= goal;
+  const insight = useMemo(
+    () =>
+      weeklyInsight({
+        recent,
+        summary,
+        goal,
+        completedThisWeek,
+        weekSets,
+        period,
+        totalSessions,
+        today,
+      }),
+    [recent, summary, goal, completedThisWeek, weekSets, period, totalSessions, today],
+  );
 
   const weightPoints: BodyPoint[] = useMemo(
     () =>
@@ -436,6 +458,8 @@ export default function Dashboard({
             </small>
           </span>
         </button>
+
+        <p className="week-insight">{insight}</p>
 
         {record && (
           <button

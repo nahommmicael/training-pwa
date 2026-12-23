@@ -149,6 +149,18 @@
   stroke: var(--action);
   filter: none !important;
 }
+.progress-modern .week-insight {
+  margin: -2px 0 0;
+  padding: 0 0 13px;
+  font-size: 0.82rem;
+  line-height: 1.38;
+  color: var(--secondary);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  font-variant-numeric: tabular-nums;
+}
 .progress-modern .row b {
   font-size: 0.86rem;
   white-space: nowrap;
@@ -1137,6 +1149,9 @@
   }
   .progress-modern .week-open {
     padding-block: 8px;
+  }
+  .progress-modern .week-insight {
+    padding-bottom: 10px;
   }
   .progress-modern .atlas-stage canvas {
     height: clamp(195px, 28dvh, 222px);

@@ -21,6 +21,7 @@ import {
   regions,
   type Period,
   type Region,
+  type Summary,
 } from '../../../shared/atlas/data';
 
 export type LiftSummary = {
@@ -239,4 +240,103 @@ export function measurements(metrics: BodyMetric[], today: number, period: Perio
     ]),
   ) as Record<CircumferenceKey, Array<{ date: string; value: number }>>;
   return { weight, waist: byMeasure.waist, byMeasure };
+}
+
+const WEEKDAY_ADVERBS = [
+  'sonntags',
+  'montags',
+  'dienstags',
+  'mittwochs',
+  'donnerstags',
+  'freitags',
+  'samstags',
+];
+
+function formatDurationFact(totalSec: number): string {
+  if (totalSec >= 3600) {
+    const hours = totalSec / 3600;
+    const label = hours.toLocaleString('de-DE', {
+      minimumFractionDigits: hours < 10 ? 1 : 0,
+      maximumFractionDigits: hours < 10 ? 1 : 0,
+    });
+    return `${label}\u00a0Std.`;
+  }
+  return `${Math.max(1, Math.round(totalSec / 60))}\u00a0Min.`;
+}
+
+export function weeklyInsight(input: {
+  recent: Array<{ day: number; log: WorkoutLog }>;
+  summary: Summary;
+  goal: number;
+  completedThisWeek: number;
+  weekSets: number;
+  period: Period;
+  totalSessions: number;
+  today: number;
+}): string {
+  const { recent, summary, goal, completedThisWeek, weekSets, period, totalSessions, today } =
+    input;
+  if (totalSessions === 0) {
+    return 'Nach deiner ersten Einheit siehst du hier kurze Fakten zu Zeit und Fortschritt.';
+  }
+  if (recent.length === 0) {
+    return 'In diesem Zeitraum noch keine Einheit — starte, wenn es für dich passt.';
+  }
+
+  const periodText = period === 'all' ? 'insgesamt' : `in ${period} Tagen`;
+  const timed = recent.filter((r) => r.log.durationSec >= 60);
+  const totalSec = timed.reduce((sum, r) => sum + r.log.durationSec, 0);
+  const top = summary.rows[0];
+  const facts: string[] = [];
+
+  if (goal > 0 && completedThisWeek >= goal) {
+    const suffix =
+      weekSets > 0
+        ? ` Diese Woche ${weekSets}\u00a0Arbeitssätze geschafft.`
+        : totalSec >= 60
+          ? ` ${formatDurationFact(totalSec)} ${periodText}.`
+          : '';
+    facts.push(`Wochenziel erfüllt (${completedThisWeek}/${goal}).${suffix}`);
+  } else if (goal > 0 && completedThisWeek > 0) {
+    const left = goal - completedThisWeek;
+    const goalPart =
+      left === 1
+        ? 'Noch 1 Einheit bis zum Wochenziel.'
+        : `Noch ${left} Einheiten bis zum Wochenziel.`;
+    const extra = top && top.sets >= 3 ? ` Fokus: ${regions[top.id]} (${top.sets}\u00a0Sätze).` : '';
+    facts.push(`${goalPart}${extra}`);
+  }
+
+  if (totalSec >= 60) {
+    const countLabel = recent.length === 1 ? '1 Einheit' : `${recent.length} Einheiten`;
+    facts.push(`Du hast ${periodText} ${formatDurationFact(totalSec)} trainiert (${countLabel}).`);
+  }
+
+  if (top && top.sets >= 3) {
+    facts.push(
+      `Stärkster Fokus ${periodText}: ${regions[top.id]} mit ${top.sets} direkten Sätzen.`,
+    );
+  }
+
+  if (timed.length >= 4) {
+    const counts = new Array<number>(7).fill(0);
+    for (const r of timed) counts[new Date(r.log.finishedAt).getDay()]++;
+    const bestDay = counts.reduce((best, n, i) => (n > counts[best] ? i : best), 0);
+    const avgMin = Math.round(totalSec / timed.length / 60);
+    if (counts[bestDay] >= 2) {
+      facts.push(
+        `Meistens trainierst du ${WEEKDAY_ADVERBS[bestDay]} — im Schnitt ${avgMin}\u00a0Min.`,
+      );
+    }
+  }
+
+  if (facts.length === 0) {
+    return `${recent.length} ${recent.length === 1 ? 'Einheit' : 'Einheiten'} ${periodText} dokumentiert.`;
+  }
+
+  // Bei erfülltem Wochenziel im aktuellen Kontext bleibt die Erfolgsmeldung vorn;
+  // sonst rotieren echte Fakten ruhig pro Tag und Zeitraum.
+  if (goal > 0 && completedThisWeek >= goal && period === 7) return facts[0];
+  const offset = period === 'all' ? 3 : period === 90 ? 2 : period === 28 ? 1 : 0;
+  return facts[(Math.abs(today) + offset) % facts.length];
 }

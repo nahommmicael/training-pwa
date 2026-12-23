@@ -1,5 +1,12 @@
 import { describe, it, expect } from 'vitest';
-import { dashboardData, dayNumber, measurements, profileRows, localDay } from './dashboardData';
+import {
+  dashboardData,
+  dayNumber,
+  measurements,
+  profileRows,
+  localDay,
+  weeklyInsight,
+} from './dashboardData';
 import { SEED_EXERCISES } from '../../db/seedPlanV2';
 import type { WorkoutLog } from '../../types/training';
 const ex = SEED_EXERCISES[0];
@@ -91,5 +98,48 @@ describe('Produktverlauf', () => {
     expect(m.waist).toEqual([{ date: '2026-03-29', value: 82 }]);
     expect(m.byMeasure.hip).toEqual([{ date: '2026-03-29', value: 96 }]);
     expect(m.byMeasure.arm).toEqual([{ date: '2026-03-29', value: 35.5 }]);
+  });
+  it('erzeugt ruhige, datenbasierte Hinweise für Wochenziel und Zeitraum', () => {
+    const empty = dashboardData([], exercises, now, 28);
+    expect(
+      weeklyInsight({
+        recent: empty.recent,
+        summary: empty.summary,
+        goal: 3,
+        completedThisWeek: 0,
+        weekSets: 0,
+        period: 28,
+        totalSessions: 0,
+        today: now,
+      }),
+    ).toContain('ersten Einheit');
+
+    const logs = [session(0, 'a'), session(1, 'b'), session(2, 'c'), session(7, 'd')];
+    const d = dashboardData(logs, exercises, now, 7);
+    const done = weeklyInsight({
+      recent: d.recent,
+      summary: d.summary,
+      goal: 3,
+      completedThisWeek: 3,
+      weekSets: 12,
+      period: 7,
+      totalSessions: d.totalSessions,
+      today: now,
+    });
+    expect(done).toContain('Wochenziel erfüllt (3/3)');
+    expect(done).toContain('12\u00a0Arbeitssätze');
+
+    const span = weeklyInsight({
+      recent: d.recent,
+      summary: d.summary,
+      goal: 4,
+      completedThisWeek: 2,
+      weekSets: 8,
+      period: 28,
+      totalSessions: d.totalSessions,
+      today: now,
+    });
+    expect(span.length).toBeGreaterThan(10);
+    expect(span.length).toBeLessThan(95);
   });
 });
