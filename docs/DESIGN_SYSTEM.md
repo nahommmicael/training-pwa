@@ -1,0 +1,59 @@
+# Design System
+
+Dokumentiert das **bestehende visuelle System** der Haupt-App (`tailwind.config.js`, `src/index.css`, `src/components/ui/*`). Dieses Design ist bereits weit entwickelt und dient als feste Basis — keine grundsätzliche Neugestaltung ohne ausdrücklichen Wunsch.
+
+## 1. Visuelle Identität & Dark Mode
+- **Stil:** Schlichtes, ruhiges **Apple iOS 18 OLED-Dark-Mode-Design** (hoher Kontrast, großzügige Abstände, keine überladenen Farbboxen, Farbe nur dort, wo sie Status oder Bedeutung trägt).
+- **Dark Mode:** Ausschließlich Dark Mode (`<html lang="de" class="dark">`, Background `#000000`).
+
+## 2. Farbpalette (`tailwind.config.js`)
+| Token | Hex | Verwendung |
+| :--- | :--- | :--- |
+| `base` | `#000000` | OLED-Hintergrund, Top-Safe-Area-Shield |
+| `apple-surface` (CSS) | `#151517` | Standard-Kartenhintergrund mit `inset 0 1px 0 0 rgba(255,255,255,0.065)` |
+| `surface-1` | `#1C1C1E` | Sekundäre dunkle Flächen, Pills |
+| `surface-2` | `#2C2C2E` | Inputs, sekundäre Buttons |
+| `surface-3` | `#3A3A3C` | Aktive neutrale Segmented-States |
+| `accent-blue` | `#0A84FF` | Aktiver Tab, Torso-Akzent, Infos, geplante Tage |
+| `accent-green` | `#30D158` | Erledigt, PRs, Aufstieg, Limbs-Akzent, aktiver Workout-Dot |
+| `accent-amber` | `#FF9F0A` | Hinweise, Serie, `Wenig Schlaf`, `0 RIR · Limit`, Besetzt |
+| `accent-red` | `#FF453A` | Destruktive Aktionen (z. B. Verwerfen) |
+| `ink-primary` | `#FFFFFF` | Haupttext, primärer CTA-Button-Hintergrund |
+| `ink-secondary` | `#8E8E93` | Sekundärtext, Labels, inaktive Icons |
+| `ink-tertiary` | `#636366` | Dezente Indizes, Platzhalter |
+
+## 3. Typografie
+- **Schriftfamilie:** `-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'SF Pro Text', system-ui, sans-serif`.
+- **Zahlen:** Durchgängig `.tabular-nums` (`font-variant-numeric: tabular-nums`) für Gewichte, Wdh., Timer, Daten und Ringe.
+- **Hierarchie:**
+  - Seitentitel (`h1`): `34px`, Bold, `tracking-tight`.
+  - Karten-/Hero-Titel: `21–24px`, Bold.
+  - Sektionstitel / Sheet-Header: `16–19px`, Semibold.
+  - Body / Listen: `13–15px`, Normal/Medium.
+  - Micro-Labels / Badges: `10–12px`, Medium/Semibold.
+  - Native `<input>`: mindestens `16px` (verhindert iOS-Safari-Auto-Zoom).
+
+## 4. Layout, Safe Areas & Abstände
+- Zentrierte mobile Spalte: `max-w-md mx-auto px-4`.
+- **iPhone 16 Pro Safe Areas (`src/index.css`):**
+  - `.pt-safe`: `padding-top: max(18px, calc(env(safe-area-inset-top, 0px) + 16px))` + festes schwarzes Top-Shield in `App.tsx` gegen den progressiven iOS-Statusbar-Blur.
+  - `.pb-safe`: `padding-bottom: max(12px, env(safe-area-inset-bottom, 0px))`.
+- Untere Tab-Bar: `56px` + Safe Area; Views nutzen `pb-28` (bzw. `pb-44` im aktiven Training wegen schwebendem Timer).
+- Scroll-Verhalten: `overscroll-behavior-y: none`, versteckte Scrollbars (`.no-scrollbar`), Scroll-Reset auf `(0, 0)` bei Tab-, Workout- und Übungswechsel.
+
+## 5. Zentrale UI-Komponenten (`src/components/ui/*` & `layout/*`)
+- **Karten:** Randlose abgerundete Flächen (`rounded-[24px]` bis `rounded-[28px]`, `.apple-surface`), innen bevorzugt flache `divide-y divide-white/[0.06]`-Listen statt „Boxen in Boxen“.
+- **Frosted Glass Bars (`.frosted-bar`):** `rgba(18, 18, 20, 0.78)` + `blur(26px) saturate(180%)` für `BottomTabBar` und `FloatingRestTimer`.
+- **Buttons:** Primärer CTA als kontrastreiche weiße Pill (`h-[54px] rounded-full bg-white text-black font-semibold`). Sekundäre Aktionen als dezente dunkle Pills (`bg-white/[0.08]`). Touch-Targets im Training ≥ `44–52px` (`touch-action: manipulation`).
+- **Overlays:** `ModalSheet` und `NumberPadSheet` rendern via `createPortal(..., document.body)` (`z-50`), damit sie nie hinter `FloatingRestTimer` (`z-40`) verdeckt werden. `ModalSheet` nutzt tiefes `#141416`, Drag-Handle und ruhige Header ohne harte Trennlinie.
+- **Visualisierungen:** `ActivityRing`, `StrengthTierBar`, `VolumeZoneBar`, `MuscleHeatmap`, `RollingNumber`, `TactileNumber`, `SparkleBadge`.
+
+## 6. Animationen & Motion (`src/index.css`)
+- **Easing-Tokens:** `--apple-spring: cubic-bezier(0.22, 1, 0.36, 1)` und `--apple-bounce: cubic-bezier(0.34, 1.56, 0.64, 1)`.
+- **Bestehende Animationen:** Bottom-Sheet-Slide (`animate-sheet`), Backdrop-Fade (`animate-backdrop`), Rest-Timer-Eingang & Completion-Glow (`animate-timer-in`, `animate-timer-done`), Satz-Abhak-Pop/Ripple/Stroke-Draw/Light-Sweep (`animate-check-pop`, `animate-check-ripple`, `animate-stroke-draw`, `animate-set-sweep`), mechanischer Zahlen-Bump (`animate-bump-up`/`down`), PR-Sparkle & Shimmer (`animate-sparkle-dot`, `shimmer-badge`), sanfte Karten-Kaskade (`cascade-1..4`).
+- **Barrierefreiheit:** Vollständiger `@media (prefers-reduced-motion: reduce)`-Block vorhanden.
+
+## 7. Experimentelle Design-Richtung (Nur im Design-Labor `?lab=v3`)
+- Noch **nicht** Teil der Haupt-App (`src/components/lab/DesignLabV3View.tsx`).
+- Testet einen dunklen, domain-warped Stein-/Marmor-Hintergrund (Platin-Schiefer + dezenter Champagner-Quarz-Ton) unter GPU-basierten SVG-Glasfiltern (`Riffelglas`, `Liquid Lens`, `Antikglas`, `Matt-Kristall`) und kinetischen Übergängen.
+- **Nutzerpräferenz (aus Chat):** Schlichtes Apple-Layout & originaler `ActivityRing` sollen bleiben; kein Glanzstreifen am oberen Kartenrand; keine unruhigen Kreuz-Linien im Marmor; noch nicht final abgenommen.

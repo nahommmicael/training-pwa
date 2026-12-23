@@ -1,0 +1,58 @@
+# Feature Backlog
+
+Status-Legende: `Implementiert` · `Teilweise implementiert` · `Offen` · `Geplant`
+
+## A. Trainingsbereich (Kernprodukt — bereits weit entwickelt)
+| Feature | Status | Hinweis |
+| :--- | :--- | :--- |
+| 4-Tage-Split „Aesthetic Torso / Limbs“ (51 Übungen + Alternativen) | **Implementiert** | `src/db/seedPlanV2.ts` |
+| Sportwissenschaftliche Kalibrierung (8–12 / 10–14 / 12–16 Wdh., 22 Sätze Limbs A/B) | **Implementiert** | Migration via `planCalibrationVersion = 2` |
+| Double Progression, `e1RM`, 3-Session-Plateau, >15%-Sprung-Schutz | **Implementiert** | `src/engine/progression.ts` |
+| Biomechanischer Aufwärmrechner (`minWarmupKg`, `stepKg`, `assisted`-Inversion) | **Implementiert** | `src/engine/progression.ts` |
+| 5-stufige 80-kg-Kraftskala inkl. Bodyweight (`Bulgarian Split Squat`, `Goblet Squat`) & Assistierten-Cap | **Implementiert** | `src/engine/standards.ts` |
+| Flexibler Wochenplaner („Woche planen“), 7-Tage-Toggles, Auto-Balance, Domino-Shift inkl. Sa/So | **Implementiert** | `src/engine/schedule.ts`, `HomeView.tsx` |
+| Frischer Do/Fr-Start (`TORSO B → LIMBS B`) & ehrliche Rest-Zählung in Startwoche | **Implementiert** | `src/engine/schedule.ts` |
+| Uhrzeit-bewusste Erholungslogik (18h-/42h-Richtwerte) & präzise Heuristik-/Comeback-Texte (`TRAIN-002`/`UI-002`) | **Implementiert** | Nicht blockierend; `Startlast anpassen`, `Zielbereich` |
+| Live-Coaching im Satz (`Zu leicht`, `0 RIR · Limit (+30s Pause)`, Reduktionsvorschlag `< minReps`) | **Implementiert** | `ActiveWorkoutView.tsx` |
+| Ghost-Pacer, PR-Erkennung, „Gerät besetzt“-Wechsel mit Rücksprung, Geräte-Setup-Speicher | **Implementiert** | `ActiveWorkoutView.tsx` |
+| 3 Session-Modi (`Normal`, `Wenig Schlaf`, `Express`) inkl. gemeinsamer dynamischer Zeit-/Satzberechnung | **Implementiert** | `workoutActions.ts`, `HomeView.tsx`, `PlanAndDataView.tsx` (inkl. 1-Satz-Express-Schutz) |
+| Spotify-sicherer Pausen-Timer mit Web-Audio-Dreiklang & Lautstärkeregler (`10–100 %`) | **Implementiert** | `hardware.ts`, `PlanAndDataView.tsx` |
+| Scroll-Reset bei Tab-, Workout- und Übungswechsel | **Implementiert** | `App.tsx`, `ActiveWorkoutView.tsx` |
+| Verlauf, Muskelgruppen-Levels, Wochen-Serie (≥3/Woche), „Seit Tag 1“-Bilanz, Heatmap, Volumen-Zonen, editierbare Historie | **Implementiert** | `ProgressView.tsx` |
+| 7-Tage-Gewichtsschnitt & Bauchumfang-Delta | **Implementiert** | `recomp.ts`, `HomeView`, `ProgressView` |
+| Plan-Editor, eigene Übungen, JSON-Backup Export/Import + Backup-Reminder | **Implementiert** | `PlanAndDataView.tsx`, `workoutActions.ts` |
+| Screen Wake Lock (Re-Acquire bei `visibilitychange`) | **Implementiert** | `src/engine/hardware.ts` |
+| Persistenter Marmor-Hintergrund in Haupt-App (`UI-003`) & 5 Metall-Ader-Stufen in `?lab=v3` (`UI-001`) | **Implementiert** | `MarbleAppBackground.tsx`, `App.tsx`, `DesignLabV3View.tsx` |
+| Isoliertes UX-Labor `ux-lab/` (`V1.0` für Onboarding/Planwahl) | **Implementiert** *(Labor)* | Separate Vite-App (`npm run dev:ux` / `build:ux`) |
+| Automatisierte Unit-Tests (Vitest) | **Implementiert** | `src/engine/__tests__/*` |
+
+## B. Bekannte Einschränkungen & Offene Probleme
+| Thema | Status | Beschreibung |
+| :--- | :--- | :--- |
+| Hintergrund-Timer-Ton auf iOS (Instagram / Sperrbildschirm) | **Offen** *(Plattform-Limit)* | iOS friert WebKit/PWAs im Hintergrund ein (`endsAt` läuft exakt weiter, aber kein aktiver Ton ohne native App / lokale iOS-Notification). |
+| `Fitness_App_Produkt_und_UX_Planung.md` | **Offen** | Angekündigte Planungsdatei liegt noch nicht im Repo — Abgleich steht aus. |
+| Reverse Butterfly (`reverse_pec_deck`) in `TORSO B` ist für den Hauptnutzer nicht ausführbar | **Offen** | Bleibt gemäß `D-06` neutral im Katalog und Standardplan (globaler Filter in `DesignLabV3View.tsx` entfernt). Persönliche/geräteabhängige Ersatzwahl folgt mit `MAIN-001`/`MAIN-002`. |
+| Lernende Trainingsdauer aus echten Log-Zeiten | **Offen** *(Optional)* | Gemeinsame dynamische Satz-/Pausen-Zeitschätzung ist in `src/` aktiv; spätere Kalibrierung aus realen Studio-Logs optional. |
+| Modus-Tag (`Normal`/`Wenig Schlaf`/`Express`) im aktiven Workout-Header | **Teilweise implementiert** | `ActiveWorkoutView.tsx` zeigt aktuell nur bei `express` und `low_sleep` ein Badge — `Normal` fehlt noch (Anforderung: immer oben anzeigen). |
+| Design-Labor (`?lab=v3`) Finetuning & Übertragung | **Teilweise implementiert** | 4 Glas-Modi & neuer Marmor-Hintergrund sind auf GitHub Pages (`f77b5f8`), aber finale Werte/Glas-Wahl des Nutzers stehen noch aus; kein „Werte kopieren“-Button vorhanden. |
+| `backup`/`settings`: Kreatin-Startdatum (`creatineStartDate`) | **Teilweise implementiert** | Feld existiert in `AppSettings` (`src/types/training.ts`), UI zur Pflege fehlt noch. |
+| Kabelturm-Abstufung im Top Sports Leinfelden | **Offen** *(Prüffrage)* | Unbestätigt, ob `1,25/2,5 kg`- oder `5 kg`-Schritte an den Kabelzügen vorhanden sind. |
+
+## C. Geplante Verbesserungen — Phase 1 (Training)
+- **Reverse Butterfly persönlich/geräteabhängig ersetzen (`D-06`)** *(Priorität Hoch)* — Bleibt neutral im Standardkatalog; persönliche Geräte-/Ersatzwahl über Plan-Kopie bzw. Equipment-Profil (`MAIN-001`/`MAIN-002`).
+- **UX-Labor Iteration `V1.0.1` (`MAIN-002`)** *(Priorität Hoch)* — Im isolierten `ux-lab/`: Nachbar-Tagessperre lösen, ruhige Auswahlzustände, neutrale Standardvorschau, 3 visuelle Richtungen (*Monolith*, *Atelier*, *Prism*).
+- **Persönliche Trainingspläne & Lokales Profil (`MAIN-001` / Dexie `version(2)`)** *(Priorität Hoch, nach `ux-lab`-Entscheidung)* — Lokales Profil, unabhängige Plankopien, abwärtskompatibles Backup, geführter 2-/3-Tage-Ganzkörper-Einstieg & freier Plan-Editor.
+- **Modus-Anzeige immer sichtbar** *(Priorität Mittel)* — Im `ActiveWorkoutView`-Header dauerhaft `Normal`, `Wenig Schlaf` oder `Express` anzeigen.
+- **System für unvollständige/abgebrochene Trainings (`TRAIN-001`)** *(Priorität Mittel)* — Saubere Trennung zwischen regulär erledigt, bewusst gekürzt und offen gelassen ohne verzerrte Progression.
+
+## D. Geplante Erweiterungen — Phase 3 (Ernährung)
+- **Ernährungs-Tracking (Dexie `version(3)`)** *(Geplant)* — Neue Tabellen nach `version(2)` (Profile/Pläne), ohne Trainingsdaten zu gefährden.
+- **Makro- & Kalorien-Orientierung** *(Geplant)* — Vorläufig diskutierte Werte (~2.300–2.400 kcal, 130–150 g Protein, 65–80 g Fett) noch sauber gegen Alltagsaktivität berechnen.
+- **Günstige, einfache Essensroutine** *(Geplant)* — Laktosefrei, ohne Thunfisch/Tofu/Skyr/Magerquark, Berücksichtigung von Papas Mittagessen, Eiern, Vollkorntoast, Sojaprotein-Isolat & Seeberger-Nüssen.
+- **Kreatin-Routine** *(Geplant)* — Tägliche Dosierung festlegen (3–5 g/Tag), Hinweis auf anfängliche Wasser-Gewichtszunahme im Check-In.
+
+## E. Geplante Plattform- & UI-Erweiterungen — Phase 3, 4 & 5
+- **Multi-User-Fähigkeit** *(Geplant, langfristig, Phase 5)* — Ziel des Nutzers: Die App soll am Ende von einer Ein-Personen-App zu einer Multi-User-App werden. Aktueller Code ist auf einen Nutzer ausgelegt (Plan, Startgewichte, 80-kg-Kraftskala, Studio-Annahmen, lokale Daten ohne Konten). Umsetzungsweg (Konten, Synchronisation, Hosting, Datenschutz) ist **offen**; siehe `DECISION_LOG.md`.
+- **Native iOS-App via Capacitor** *(Geplant)* — Lokale `UNUserNotificationCenter`-Timer (funktioniert bei Instagram/Spotify/Sperrbildschirm) + Taptic-Engine-Haptik; Deployment per SideStore/Xcode (0 €, 7-Tage-Signatur) oder TestFlight (99 €/Jahr).
+- **Übernahme des abgestimmten V3-Designs & Kinetic Motion** *(Geplant, nach Nutzer-Feedback)* — Glas-Material + ruhiger Marmor-Hintergrund + Directional-Stretch-Übergänge in die Haupt-App.
+- **Kleine Komfort-Idee:** „Feintuning-Werte kopieren“-Button im Design-Labor.
