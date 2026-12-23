@@ -1,0 +1,365 @@
+:root,
+[data-style='Monolith'] {
+  --base: #08090c;
+  --surface: rgb(19 21 26 / 0.88);
+  --solid: #16181e;
+  --raised: #23262e;
+  --ink: #f5f7fb;
+  --secondary: #aeb3bf;
+  --line: #ffffff16;
+  --action: #8de1d6;
+  --selected: #263c3f;
+  --on-selected: #f7f8fb;
+  --selected-edge: #9deddd3b;
+  --badge-bg: #99e1d8;
+  --badge-ink: #12141a;
+  --hint-bg: rgb(255 255 255 / 0.045);
+  --primary: linear-gradient(112deg, #9ed9d3, #86c6c1 65%, #a2dbd5);
+  --on-primary: #09221f;
+  --edge: #ffffff36;
+  --glint: #f6f7ff;
+  --vein: #939cb4;
+  --corner: 24px;
+  --frost: 6px;
+  --heading: -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
+}
+:root,
+.shell {
+  --hair: 1px solid var(--line);
+  --positive: #a2e8c1;
+  --warning: #ffda9e;
+  --warning-bg: #342719;
+  --focus: var(--glint);
+}
+html,
+body,
+.shell {
+  background-color: var(--base);
+  color: var(--ink);
+  font-optical-sizing: auto;
+}
+.shell {
+  position: relative;
+  background: transparent;
+}
+[data-stone='graphite'] {
+  --rock: #59595d;
+  --shade: #1e1e21;
+}
+/* Interactive colors follow the chosen stone, including portaled sheets. */
+:is(html, .shell, .look-editor)[data-stone='graphite'] {
+  --action: #8de1d6;
+  --accent-soft: rgb(141 225 214 / 0.44);
+  --accent-pill-bg: rgb(141 225 214 / 0.15);
+  --selected: #263c3f;
+  --selected-edge: #9deddd3b;
+  --badge-bg: #99e1d8;
+  --badge-ink: #12141a;
+  --primary: linear-gradient(112deg, #9ed9d3, #86c6c1 65%, #a2dbd5);
+  --on-primary: #09221f;
+}
+[data-stone='blue'] {
+  --rock: #7186ce;
+  --shade: #25244c;
+}
+:is(html, .shell, .look-editor)[data-stone='blue'] {
+  --action: #b8e5f2;
+  --accent-soft: rgb(184 229 242 / 0.44);
+  --accent-pill-bg: rgb(184 229 242 / 0.15);
+  --selected: rgb(166 223 242 / 0.15);
+  --selected-edge: rgb(184 235 252 / 0.34);
+  --badge-bg: #bce7f5;
+  --badge-ink: #0c1826;
+  --primary: linear-gradient(118deg, #b7dfec, #bfcff3 56%, #cbbfee);
+  --on-primary: #0e132b;
+}
+[data-stone='beige'] {
+  --rock: #d4c8bd;
+  --shade: #584e47;
+}
+:is(html, .shell, .look-editor)[data-stone='beige'] {
+  --action: #e8caa2;
+  --accent-soft: rgb(232 202 162 / 0.42);
+  --accent-pill-bg: rgb(232 202 162 / 0.16);
+  --selected: #3c3129;
+  --selected-edge: #ebd0ad47;
+  --badge-bg: #e6ccb0;
+  --badge-ink: #231811;
+  --primary: linear-gradient(180deg, #edd9c0, #d7bb9b);
+  --on-primary: #201610;
+}
+[data-stone='rose'] {
+  --rock: #c8a9ab;
+  --shade: #5a4449;
+}
+:is(html, .shell, .look-editor)[data-stone='rose'] {
+  --action: #e7b6c8;
+  --accent-soft: rgb(231 182 200 / 0.42);
+  --accent-pill-bg: rgb(231 182 200 / 0.16);
+  --selected: #433039;
+  --selected-edge: #e7b6c84a;
+  --badge-bg: #e6b9c9;
+  --badge-ink: #27171e;
+  --primary: linear-gradient(112deg, #eac5d1, #d6a5b8 65%, #e8becd);
+  --on-primary: #2e1823;
+}
+.stone {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: -2;
+  background: linear-gradient(180deg, var(--shade), var(--base) 93%);
+  opacity: 0.64;
+}
+.stone::after,
+.look-preview,
+.look-colors > span,
+.swatches button {
+  background:
+    linear-gradient(0deg, #06070a9c, transparent 58%),
+    url(./grain.svg) repeat,
+    url(./stone.webp) center 38% / cover,
+    url(./strata.svg) center / 100% 100% no-repeat,
+    linear-gradient(130deg, var(--shade), var(--rock) 72%, var(--shade));
+  background-blend-mode: normal, overlay, soft-light, overlay, normal;
+}
+.stone::after {
+  content: '';
+  position: absolute;
+  inset: 0 0 auto;
+  height: clamp(290px, 49dvh, 740px);
+  mask-image: linear-gradient(transparent, #000 36%, transparent);
+  opacity: 0.59;
+}
+.B .stone {
+  opacity: 1;
+}
+.B .stone::after {
+  mask-image: linear-gradient(transparent, #000 28%, #000 57%, transparent 99%);
+  opacity: 0.87;
+}
+.A .stone {
+  opacity: 0.13;
+}
+.home .stone,
+.result .stone {
+  opacity: 0.78;
+}
+.home .stone::after,
+.result .stone::after {
+  opacity: 0.64;
+}
+.shell:not(.B) .stone {
+  background: linear-gradient(180deg, var(--shade), var(--base) 82%);
+}
+.shell:not(.B) .stone::after {
+  mask-image: linear-gradient(transparent, #0007 24%, #000 46%, transparent);
+}
+.heading .goal {
+  background: #08090b54;
+  border-radius: 50%;
+}
+.shell:not(.B) .stone::before {
+  opacity: 0.65;
+}
+.shell:is(.A, .B) .stone::after {
+  height: clamp(235px, 46dvh, 720px);
+}
+.shell .stone::after {
+  pointer-events: none;
+}
+@media (max-height: 740px) {
+  .shell.B .stone::after {
+    height: 35dvh;
+  }
+}
+
+@media (min-width: 700px) {
+  .stone::after {
+    max-width: 980px;
+    margin: auto;
+    mask-image: radial-gradient(ellipse at center, #000 18%, transparent 70%);
+  }
+  .comparison .stone::after {
+    mask-image: linear-gradient(transparent, #000 27%, #000 57%, transparent);
+  }
+}
+.look-row {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  padding: 14px 16px;
+  gap: 12px;
+  text-align: left;
+  font-weight: 560;
+  background: var(--surface);
+  border: var(--hair);
+  border-radius: var(--corner);
+}
+.look-row > svg {
+  color: var(--secondary);
+}
+.look-colors {
+  margin-left: auto;
+  display: flex;
+  gap: 5px;
+}
+.look-colors > span {
+  width: 24px;
+  height: 30px;
+  border-radius: 9px;
+  box-shadow: inset 0 0 0 1px var(--edge);
+}
+.look-colors .chosen {
+  outline: 1.5px solid var(--action);
+  outline-offset: 1px;
+}
+.look-editor {
+  container-type: inline-size;
+}
+.look-preview {
+  display: grid;
+  padding: 14px;
+  gap: 12px;
+  border-radius: 20px;
+  border: var(--hair);
+  color: white;
+  box-shadow: inset 0 0 0 120px #08080b42;
+}
+.look-preview strong {
+  font-family: var(--heading);
+  font-size: 1.35rem;
+  text-shadow: 0 1px 5px #0009;
+}
+.look-week, .look-start {
+  display: flex;
+  align-items: center;
+  padding: 6px;
+  font-size: 0.8rem;
+  font-weight: 600;
+}
+.look-week {
+  border-radius: 14px;
+  background: var(--surface);
+  justify-content: space-around;
+}
+.look-week span {
+  padding: 5px;
+}
+.look-week span:first-child {
+  border-radius: 9px;
+  background: var(--badge-bg);
+  color: var(--badge-ink);
+}
+.look-start {
+  border-radius: 24px;
+  color: var(--on-primary);
+  background: var(--primary);
+  justify-content: center;
+  gap: 6px;
+  min-height: 36px;
+}
+.swatches {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+.swatches button {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  min-height: clamp(72px, 12dvh, 105px);
+  padding: 13px;
+  border-radius: 17px;
+  color: #fff;
+  font-size: 0.95rem;
+  font-weight: 600;
+  box-shadow: inset 0 0 0 1px #ffffff18;
+  text-shadow: 0 1px 4px #000;
+}
+.swatches button[aria-pressed='true'] {
+  box-shadow: inset 0 0 0 2px var(--action);
+}
+.swatches svg {
+  color: var(--action);
+}
+@container (max-width: 17.5rem) {
+  .look-week {
+    flex-wrap: wrap;
+  }
+  .look-week span {
+    flex-basis: 25%;
+    text-align: center;
+  }
+  .look-row {
+    flex-wrap: wrap;
+  }
+  .look-colors {
+    margin-left: 0;
+  }
+  .look-row svg {
+    margin-left: auto;
+  }
+}
+@container (max-width: 14rem) {
+  .swatches {
+    grid-template-columns: 1fr;
+  }
+}
+.shell[data-style='Monolith'] .style-switch button[aria-pressed='true'] {
+  color: var(--action);
+}
+.relief {
+  position: absolute;
+  z-index: -1;
+  pointer-events: none;
+  width: 100%;
+  left: 0;
+  top: calc(var(--top) + 60px);
+  height: clamp(120px, 29vh, 312px);
+  mask-image: linear-gradient(#000 45%, transparent 100%);
+}
+@media (min-width: 449px) {
+  .relief {
+    mask-image: radial-gradient(ellipse at 50% 43%, #000 29%, transparent 74%);
+  }
+}
+.shell[data-style='Monolith'] .panel {
+  box-shadow:
+    inset 0 1px 0 #ffffff12,
+    0 10px 28px #00000038;
+}
+.shell[data-stone='blue'] > .stone::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background:
+    radial-gradient(ellipse at 4% 28%, #4bbdf34d, transparent 50%),
+    radial-gradient(ellipse at 96% 55%, #8956f55e, transparent 50%);
+}
+@media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
+  .stone {
+    display: none;
+  }
+  .shell :is(.list, .panel, .style-switch, nav > button),
+  .look-row, .look-week,
+  .animate-sheet,
+  .animate-backdrop {
+    background: var(--solid) !important;
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
+  }
+  .relief {
+    opacity: 0.4;
+  }
+}
+@media (prefers-contrast: more) {
+  :root,
+  .shell {
+    --secondary: var(--ink);
+    --hair: 1px solid var(--secondary);
+  }
+  .shell :is(.choices button, .days button, .primary, .secondary) {
+    border: 1px solid currentColor;
+  }
+}
