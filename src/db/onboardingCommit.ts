@@ -163,13 +163,13 @@ export async function commitOnboardingPlan(draft: OnboardingDraft): Promise<{
       const profileId = existingProfile?.id ?? 'profile_default';
       savedProfileId = profileId;
 
-      // Save custom exercises added during free-plan onboarding
+      // Save custom exercises added during onboarding (free plan or template swaps)
       const customEntries = Object.entries(draft.custom);
       if (customEntries.length > 0) {
         const customToPut: Exercise[] = customEntries.map(([id, item]) => ({
           id,
           name: item.name.trim(),
-          primaryMuscle: 'chest',
+          primaryMuscle: item.muscle ?? 'chest',
           secondaryMuscles: [],
           weightUnit: mapMeasureToWeightUnit(item.measure),
           isUnilateral: false,

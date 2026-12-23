@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArchiveRestore,
+  ArrowLeftRight,
   ArrowRight,
   Check,
   ChevronDown,
@@ -21,6 +22,7 @@ import {
 import { importFullBackup } from '../../db/backup';
 import { commitOnboardingPlan } from '../../db/onboardingCommit';
 import { getTemplateShortCode } from '../../engine/schedule';
+import { MUSCLE_LABELS, type MuscleGroup } from '../../types/training';
 import {
   allowedExercise,
   alternatives,
@@ -99,7 +101,7 @@ type ActiveSheet =
   | { type: 'device'; id: string }
   | { type: 'swap'; slotId: string }
   | { type: 'catalog' }
-  | { type: 'custom' };
+  | { type: 'custom'; forSlotId?: string };
 
 function toggleItem<T>(list: T[], item: T): T[] {
   return list.includes(item) ? list.filter((x) => x !== item) : [...list, item];
@@ -845,13 +847,17 @@ export const OnboardingFlow: React.FC<OnboardingFlowProps> = ({
         <CatalogPickerSheet
           d={d}
           patch={patch}
-          onOpenCustom={() => setSheet({ type: 'custom' })}
           onClose={() => setSheet(null)}
         />
       )}
 
       {sheet?.type === 'custom' && (
-        <CustomExerciseSheet d={d} patch={patch} onClose={() => setSheet(null)} />
+        <CustomExerciseSheet
+          d={d}
+          forSlotId={sheet.forSlotId}
+          patch={patch}
+          onClose={() => setSheet(null)}
+        />
       )}
     </div>
   );
@@ -1734,51 +1740,96 @@ function UnitAccordion({
     <details className="group">
       <summary className="px-4 py-3.5 flex items-center justify-between gap-2 cursor-pointer list-none">
         <span className="min-w-0">
-          <span className="block text-[15px] font-semibold text-white">{unit.name}</span>
+          <span className="block text-[15px] font-semibold text-white">
+            {editable ? `Übungen (${unit.slots.length})` : unit.name}
+          </span>
           <span className="block text-[12px] text-ink-secondary tabular-nums">
             {totalSetsOf(unit)} Sätze · {unit.time}
           </span>
         </span>
         <ChevronDown className="h-4 w-4 text-ink-tertiary shrink-0 transition-transform group-open:rotate-180" />
       </summary>
-      <div className="px-4 pb-3.5 pt-1 border-t border-white/[0.05] space-y-2.5">
-        <p className="text-[11px] text-ink-tertiary">
-          {[...new Set(unit.slots.map((slot) => describeExercise(d, slot.primaryExerciseId).muscle))].join(
-            ' · ',
-          )}
-        </p>
-        {unit.slots.map((slot, i) => (
-          <div key={slot.slotId} className="flex items-start gap-2.5 text-[13px]">
-            <span className="w-5 text-[12px] text-ink-tertiary tabular-nums pt-0.5">{i + 1}</span>
-            <div className="flex-1 min-w-0">
-              {conflicts.some((c) => c.key === slot.slotId) && (
-                <span className="block text-[11px] font-semibold text-amber-300">Noch offen</span>
-              )}
-              <span className="block font-medium text-white">
-                {describeExercise(d, slot.primaryExerciseId).name}
-              </span>
-              <span className="block text-[12px] text-ink-secondary tabular-nums">
-                {slotPrescription(d, slot)} · {exerciseDetail(d, slot.primaryExerciseId) ?? 'Wdh.'} ·{' '}
-                {slot.restSeconds} s Pause
-              </span>
-              {slot.supersetWithNext && (
-                <span className="block text-[11px] text-ink-tertiary mt-0.5">
-                  Supersatz mit der nächsten Übung
+      <div className="border-t border-white/[0.06]">
+        {editable ? (
+          <p className="px-4 pt-2.5 pb-1.5 text-[11.5px] text-ink-tertiary">
+            Tippe auf eine Übung zum Tauschen.
+          </p>
+        ) : (
+          <p className="px-4 pt-2.5 pb-1.5 text-[11px] text-ink-tertiary">
+            {[
+              ...new Set(unit.slots.map((slot) => describeExercise(d, slot.primaryExerciseId).muscle)),
+            ].join(' · ')}
+          </p>
+        )}
+        <div className="divide-y divide-white/[0.05]">
+          {unit.slots.map((slot, i) => {
+            const customMeta = exerciseDetail(d, slot.primaryExerciseId);
+            const metaLine = customMeta
+              ? `${slotPrescription(d, slot)} · ${customMeta} · ${slot.restSeconds} s`
+              : `${slotPrescription(d, slot)} Wdh. · ${slot.restSeconds} s`;
+            const isSwapped = Boolean(d.swaps[slot.slotId]);
+            const isConflict = conflicts.some((c) => c.key === slot.slotId);
+            const rowContent = (
+              <>
+                <span className="w-4 text-[12px] text-ink-tertiary tabular-nums shrink-0">
+                  {i + 1}
                 </span>
-              )}
-              {editable && onOpenSwap && (
+                <div className="flex-1 min-w-0">
+                  {isConflict && (
+                    <span className="block text-[11px] font-semibold text-amber-300">
+                      Noch offen
+                    </span>
+                  )}
+                  <span className="block text-[13.5px] font-medium text-white leading-snug">
+                    {describeExercise(d, slot.primaryExerciseId).name}
+                  </span>
+                  <span className="block text-[12px] text-ink-secondary tabular-nums mt-0.5">
+                    {metaLine}
+                    {isSwapped && (
+                      <span style={{ color: 'var(--app-action)' }}> · getauscht</span>
+                    )}
+                  </span>
+                  {slot.supersetWithNext && (
+                    <span className="block text-[11px] text-ink-tertiary mt-0.5">
+                      Supersatz mit der nächsten Übung
+                    </span>
+                  )}
+                </div>
+                {editable && onOpenSwap && (
+                  <span
+                    aria-hidden="true"
+                    className="h-8 w-8 rounded-full bg-white/[0.06] flex items-center justify-center shrink-0"
+                  >
+                    <ArrowLeftRight
+                      className="h-3.5 w-3.5"
+                      style={{ color: isSwapped ? 'var(--app-action)' : 'rgba(255,255,255,0.72)' }}
+                    />
+                  </span>
+                )}
+              </>
+            );
+
+            if (editable && onOpenSwap) {
+              return (
                 <button
+                  key={slot.slotId}
                   type="button"
                   onClick={() => onOpenSwap(slot.slotId)}
-                  className="text-[12px] font-medium mt-1"
-                  style={{ color: 'var(--app-action)' }}
+                  aria-label={`${describeExercise(d, slot.primaryExerciseId).name} tauschen`}
+                  className="w-full px-4 py-3 flex items-center gap-3 text-left active:bg-white/[0.04] transition"
                 >
-                  {d.swaps[slot.slotId] ? 'Übung ändern (getauscht)' : 'Übung tauschen'}
+                  {rowContent}
                 </button>
-              )}
-            </div>
-          </div>
-        ))}
+              );
+            }
+
+            return (
+              <div key={slot.slotId} className="px-4 py-2.5 flex items-center gap-3">
+                {rowContent}
+              </div>
+            );
+          })}
+        </div>
       </div>
     </details>
   );
@@ -2392,6 +2443,7 @@ function SwapAlternativeSheet({
   patch: (u: Partial<OnboardingDraft>) => void;
   onClose: () => void;
 }) {
+  const [mode, setMode] = useState<'list' | 'custom'>('list');
   const [query, setQuery] = useState('');
   const { plan, changes, conflicts } = evaluateDraft(d);
   const slotItem = plan.units.flatMap((u) => u.slots).find((s) => s.slotId === slotId);
@@ -2412,7 +2464,10 @@ function SwapAlternativeSheet({
 
   const q = query.trim().toLowerCase();
   const catalogEntries = !isGuided
-    ? [...catalog.entries()].filter(
+    ? [
+        ...Object.keys(d.custom).map((id) => [id, describeExercise(d, id)] as const),
+        ...catalog.entries(),
+      ].filter(
         ([id, e]) =>
           id !== original &&
           !recommended.includes(id) &&
@@ -2421,12 +2476,35 @@ function SwapAlternativeSheet({
     : [];
 
   return (
-    <ModalSheet open title={`Übung tauschen · ${slotId}`} onClose={onClose}>
-      <div className="space-y-3.5 pb-2">
-        <p className="text-[13px] text-ink-secondary">
-          Statt <strong className="text-white">{exercise(original).name}</strong>. Die Satzanzahl
-          bleibt gleich.
-        </p>
+    <ModalSheet
+      open
+      title={mode === 'custom' ? 'Eigene Übung erstellen' : `Übung tauschen · ${slotId}`}
+      onClose={onClose}
+    >
+      {mode === 'custom' ? (
+        <div key="custom" className="animate-step-in space-y-3 pb-2">
+          <button
+            type="button"
+            onClick={() => setMode('list')}
+            className="inline-flex items-center gap-1 -ml-1 text-[13.5px] font-medium text-ink-secondary hover:text-white transition"
+          >
+            <ChevronLeft className="h-4 w-4" />
+            Zurück zur Auswahl
+          </button>
+          <CustomExerciseForm
+            d={d}
+            forSlotId={slotId}
+            initialName={query.trim()}
+            patch={patch}
+            onDone={onClose}
+          />
+        </div>
+      ) : (
+        <div key="list" className="animate-step-in space-y-3.5 pb-2">
+          <p className="text-[13px] text-ink-secondary">
+            Statt <strong className="text-white">{exercise(original).name}</strong>. Die Satzanzahl
+            bleibt gleich.
+          </p>
 
         {recommended.length > 0 ? (
           <div className="space-y-2.5">
@@ -2516,49 +2594,72 @@ function SwapAlternativeSheet({
         )}
 
         {!isGuided && (
-          <details className="rounded-2xl bg-white/[0.03] border border-white/[0.07] p-3.5 space-y-2.5">
-            <summary className="flex items-center justify-between cursor-pointer list-none text-[13.5px] font-semibold text-white">
-              <span>Andere Übung aus dem Katalog</span>
-              <ChevronDown className="h-4 w-4 text-ink-secondary" />
-            </summary>
-            <input
-              type="search"
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-              placeholder="Übung oder Muskel suchen"
-              aria-label="Übung oder Muskel suchen"
-              className="w-full rounded-xl bg-white/[0.06] px-3 py-2 text-[16px] text-white placeholder:text-ink-tertiary mt-2"
-            />
-            <div className="max-h-[30dvh] overflow-y-auto divide-y divide-white/[0.06]">
-              {catalogEntries.length === 0 ? (
-                <p className="py-3 text-[12px] text-ink-secondary">Keine Übung gefunden.</p>
-              ) : (
-                catalogEntries.map(([id, entry]) => (
-                  <button
-                    key={id}
-                    type="button"
-                    onClick={() => {
-                      patch({ swaps: { ...d.swaps, [slotId]: id } });
-                      onClose();
-                    }}
-                    className="w-full py-2.5 flex items-center justify-between gap-2 text-left"
-                  >
-                    <span className="min-w-0">
-                      <span className="block text-[13.5px] font-medium text-white truncate">
-                        {entry.name}
+          <div className="space-y-2.5">
+            <details className="rounded-2xl bg-white/[0.03] border border-white/[0.07] p-3.5 space-y-2.5">
+              <summary className="flex items-center justify-between cursor-pointer list-none text-[13.5px] font-semibold text-white">
+                <span>Andere Übung aus dem Katalog</span>
+                <ChevronDown className="h-4 w-4 text-ink-secondary" />
+              </summary>
+              <input
+                type="search"
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+                placeholder="Übung oder Muskel suchen"
+                aria-label="Übung oder Muskel suchen"
+                className="w-full rounded-xl bg-white/[0.06] px-3 py-2 text-[16px] text-white placeholder:text-ink-tertiary mt-2"
+              />
+              <div className="max-h-[30dvh] overflow-y-auto divide-y divide-white/[0.06]">
+                {catalogEntries.length === 0 ? (
+                  <div className="py-3 space-y-2 text-center">
+                    <p className="text-[12px] text-ink-secondary">
+                      Nicht im Katalog gefunden.
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => setMode('custom')}
+                      className="text-[13px] font-semibold"
+                      style={{ color: 'var(--app-action)' }}
+                    >
+                      + Eigene Übung erstellen
+                    </button>
+                  </div>
+                ) : (
+                  catalogEntries.map(([id, entry]) => (
+                    <button
+                      key={id}
+                      type="button"
+                      onClick={() => {
+                        patch({ swaps: { ...d.swaps, [slotId]: id } });
+                        onClose();
+                      }}
+                      className="w-full py-2.5 flex items-center justify-between gap-2 text-left"
+                    >
+                      <span className="min-w-0">
+                        <span className="block text-[13.5px] font-medium text-white truncate">
+                          {entry.name}
+                        </span>
+                        <span className="block text-[11.5px] text-ink-secondary">{entry.muscle}</span>
                       </span>
-                      <span className="block text-[11.5px] text-ink-secondary">{entry.muscle}</span>
-                    </span>
-                    {d.swaps[slotId] === id ? (
-                      <Check className="h-4 w-4 shrink-0" style={{ color: 'var(--app-action)' }} />
-                    ) : (
-                      <Plus className="h-4 w-4 text-ink-tertiary shrink-0" />
-                    )}
-                  </button>
-                ))
-              )}
-            </div>
-          </details>
+                      {d.swaps[slotId] === id ? (
+                        <Check className="h-4 w-4 shrink-0" style={{ color: 'var(--app-action)' }} />
+                      ) : (
+                        <Plus className="h-4 w-4 text-ink-tertiary shrink-0" />
+                      )}
+                    </button>
+                  ))
+                )}
+              </div>
+            </details>
+
+            <button
+              type="button"
+              onClick={() => setMode('custom')}
+              className="w-full px-2 py-2 flex items-center justify-center gap-1 text-[13px] font-medium text-ink-secondary hover:text-white transition"
+            >
+              <span>Nicht dabei? Eigene Übung erstellen</span>
+              <ChevronRight className="h-3.5 w-3.5 opacity-65 shrink-0" />
+            </button>
+          </div>
         )}
 
         {d.swaps[slotId] && (
@@ -2585,6 +2686,7 @@ function SwapAlternativeSheet({
           Abbrechen
         </button>
       </div>
+      )}
     </ModalSheet>
   );
 }
@@ -2592,14 +2694,13 @@ function SwapAlternativeSheet({
 function CatalogPickerSheet({
   d,
   patch,
-  onOpenCustom,
   onClose,
 }: {
   d: OnboardingDraft;
   patch: (u: Partial<OnboardingDraft>) => void;
-  onOpenCustom: () => void;
   onClose: () => void;
 }) {
+  const [mode, setMode] = useState<'list' | 'custom'>('list');
   const [query, setQuery] = useState('');
   const q = query.trim().toLowerCase();
   const entries = [
@@ -2608,155 +2709,267 @@ function CatalogPickerSheet({
   ].filter(([, e]) => `${e.name} ${e.muscle}`.toLowerCase().includes(q));
 
   return (
-    <ModalSheet open title="Übungen auswählen" onClose={onClose}>
-      <div className="space-y-3 pb-2">
-        <div className="flex gap-2">
+    <ModalSheet
+      open
+      title={mode === 'custom' ? 'Eigene Übung erstellen' : 'Übungen auswählen'}
+      onClose={onClose}
+    >
+      {mode === 'custom' ? (
+        <div key="custom" className="animate-step-in space-y-3 pb-2">
+          <button
+            type="button"
+            onClick={() => setMode('list')}
+            className="inline-flex items-center gap-1 -ml-1 text-[13.5px] font-medium text-ink-secondary hover:text-white transition"
+          >
+            <ChevronLeft className="h-4 w-4" />
+            Zurück zur Auswahl
+          </button>
+          <CustomExerciseForm
+            d={d}
+            initialName={query.trim()}
+            patch={patch}
+            onDone={() => {
+              setQuery('');
+              setMode('list');
+            }}
+          />
+        </div>
+      ) : (
+        <div key="list" className="animate-step-in space-y-3 pb-2">
           <input
             type="search"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             placeholder="Übung oder Muskel suchen"
             aria-label="Übung oder Muskel suchen"
-            className="flex-1 rounded-xl bg-white/[0.06] border border-white/[0.09] px-3 py-2.5 text-[16px] text-white placeholder:text-ink-tertiary"
+            className="w-full rounded-xl bg-white/[0.06] px-3 py-2.5 text-[16px] text-white placeholder:text-ink-tertiary"
           />
+
           <button
             type="button"
-            onClick={onOpenCustom}
-            className="px-3.5 rounded-xl bg-white/[0.08] border border-white/[0.1] text-[13px] font-semibold text-white shrink-0"
+            onClick={onClose}
+            className="w-full h-11 rounded-full bg-white text-black text-[15px] font-semibold"
           >
-            + Neu
+            Fertig · {d.exercises.length} ausgewählt
+          </button>
+
+          <div className="max-h-[40dvh] overflow-y-auto rounded-2xl bg-white/[0.03] border border-white/[0.07] divide-y divide-white/[0.06]">
+            {entries.length === 0 ? (
+              <div className="p-4 text-center space-y-2">
+                <p className="text-[13px] text-ink-secondary">Nicht im Katalog gefunden.</p>
+                <button
+                  type="button"
+                  onClick={() => setMode('custom')}
+                  className="text-[13px] font-semibold"
+                  style={{ color: 'var(--app-action)' }}
+                >
+                  + Eigene Übung erstellen
+                </button>
+              </div>
+            ) : (
+              entries.map(([id, e]) => {
+                const selected = d.exercises.includes(id);
+                return (
+                  <button
+                    key={id}
+                    type="button"
+                    aria-pressed={selected}
+                    onClick={() => patch({ exercises: toggleItem(d.exercises, id) })}
+                    className="w-full px-3.5 py-3 flex items-center justify-between gap-2 text-left"
+                  >
+                    <span className="min-w-0">
+                      <span className="block text-[14px] font-medium text-white truncate">
+                        {e.name}
+                      </span>
+                      <span className="block text-[12px] text-ink-secondary">
+                        {exerciseDetail(d, id) ?? e.muscle}
+                      </span>
+                    </span>
+                    {selected ? (
+                      <Check className="h-4 w-4 shrink-0" style={{ color: 'var(--app-action)' }} />
+                    ) : (
+                      <Plus className="h-4 w-4 text-ink-tertiary shrink-0" />
+                    )}
+                  </button>
+                );
+              })
+            )}
+          </div>
+
+          <button
+            type="button"
+            onClick={() => setMode('custom')}
+            className="w-full px-2 py-2 flex items-center justify-center gap-1 text-[13px] font-medium text-ink-secondary hover:text-white transition"
+          >
+            <span>Nicht dabei? Eigene Übung erstellen</span>
+            <ChevronRight className="h-3.5 w-3.5 opacity-65 shrink-0" />
           </button>
         </div>
-
-        <button
-          type="button"
-          onClick={onClose}
-          className="w-full h-11 rounded-full bg-white text-black text-[15px] font-semibold"
-        >
-          Fertig · {d.exercises.length} ausgewählt
-        </button>
-
-        <div className="max-h-[45dvh] overflow-y-auto rounded-2xl bg-white/[0.03] border border-white/[0.07] divide-y divide-white/[0.06]">
-          {entries.length === 0 ? (
-            <p className="p-4 text-[13px] text-ink-secondary">
-              Keine Übung gefunden. Versuche einen anderen Begriff.
-            </p>
-          ) : (
-            entries.map(([id, e]) => {
-              const selected = d.exercises.includes(id);
-              return (
-                <button
-                  key={id}
-                  type="button"
-                  aria-pressed={selected}
-                  onClick={() => patch({ exercises: toggleItem(d.exercises, id) })}
-                  className="w-full px-3.5 py-3 flex items-center justify-between gap-2 text-left"
-                >
-                  <span className="min-w-0">
-                    <span className="block text-[14px] font-medium text-white truncate">
-                      {e.name}
-                    </span>
-                    <span className="block text-[12px] text-ink-secondary">
-                      {exerciseDetail(d, id) ?? e.muscle}
-                    </span>
-                  </span>
-                  {selected ? (
-                    <Check className="h-4 w-4 shrink-0" style={{ color: 'var(--app-action)' }} />
-                  ) : (
-                    <Plus className="h-4 w-4 text-ink-tertiary shrink-0" />
-                  )}
-                </button>
-              );
-            })
-          )}
-        </div>
-      </div>
+      )}
     </ModalSheet>
+  );
+}
+
+function CustomExerciseForm({
+  d,
+  forSlotId,
+  initialName = '',
+  patch,
+  onDone,
+}: {
+  d: OnboardingDraft;
+  forSlotId?: string;
+  initialName?: string;
+  patch: (u: Partial<OnboardingDraft>) => void;
+  onDone: () => void;
+}) {
+  const [name, setName] = useState(initialName);
+  const [muscle, setMuscle] = useState<MuscleGroup>('chest');
+  const [measure, setMeasure] = useState<MeasureType>('load');
+  const [gearChoice, setGearChoice] = useState(d.kit[0] ?? '');
+
+  return (
+    <form
+      className="space-y-3.5"
+      onSubmit={(e) => {
+        e.preventDefault();
+        const trimmed = name.trim();
+        if (!trimmed) return;
+        let idx = 1;
+        while (d.custom[`own_${idx}`]) idx++;
+        const id = `own_${idx}`;
+        const nextCustom = {
+          ...d.custom,
+          [id]: { name: trimmed, muscle, measure, gear: gearChoice },
+        };
+        if (forSlotId) {
+          patch({
+            custom: nextCustom,
+            swaps: { ...d.swaps, [forSlotId]: id },
+          });
+        } else {
+          patch({
+            custom: nextCustom,
+            exercises: [...d.exercises, id],
+          });
+        }
+        onDone();
+      }}
+    >
+      <label className="block space-y-1">
+        <span className="text-[12px] text-ink-secondary">Übungsname</span>
+        <input
+          required
+          maxLength={72}
+          value={name}
+          onChange={(e) => setName(e.target.value)}
+          placeholder="z. B. Kabel-Überzüge"
+          className="w-full rounded-xl bg-white/[0.06] px-3 py-2.5 text-[16px] text-white"
+        />
+      </label>
+
+      <label className="block space-y-1">
+        <span className="text-[12px] text-ink-secondary">Zielmuskel</span>
+        <div className="relative">
+          <select
+            value={muscle}
+            onChange={(e) => setMuscle(e.target.value as MuscleGroup)}
+            className="w-full appearance-none rounded-xl bg-white/[0.06] px-3.5 py-2.5 pr-9 text-[16px] text-white focus:outline-none focus:ring-1 focus:ring-white/25"
+          >
+            {(Object.entries(MUSCLE_LABELS) as Array<[MuscleGroup, string]>).map(([k, label]) => (
+              <option key={k} value={k} className="bg-[#16171c] text-white">
+                {label}
+              </option>
+            ))}
+          </select>
+          <ChevronDown className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 h-4 w-4 text-ink-secondary" />
+        </div>
+      </label>
+
+      <label className="block space-y-1">
+        <span className="text-[12px] text-ink-secondary">Messart</span>
+        <div className="relative">
+          <select
+            value={measure}
+            onChange={(e) => setMeasure(e.target.value as MeasureType)}
+            className="w-full appearance-none rounded-xl bg-white/[0.06] px-3.5 py-2.5 pr-9 text-[16px] text-white focus:outline-none focus:ring-1 focus:ring-white/25"
+          >
+            {Object.entries(measureTypes).map(([k, label]) => (
+              <option key={k} value={k} className="bg-[#16171c] text-white">
+                {label}
+              </option>
+            ))}
+          </select>
+          <ChevronDown className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 h-4 w-4 text-ink-secondary" />
+        </div>
+      </label>
+
+      <label className="block space-y-1">
+        <span className="text-[12px] text-ink-secondary">Gerät oder Hilfsmittel</span>
+        <div className="relative">
+          <select
+            value={gearChoice}
+            onChange={(e) => setGearChoice(e.target.value)}
+            className="w-full appearance-none rounded-xl bg-white/[0.06] px-3.5 py-2.5 pr-9 text-[16px] text-white focus:outline-none focus:ring-1 focus:ring-white/25"
+          >
+            <option value="" className="bg-[#16171c] text-white">
+              Keine Angabe
+            </option>
+            <option value="Studio-Maschine" className="bg-[#16171c] text-white">
+              Studio-Maschine
+            </option>
+            {extraGearGroups.map((group) => (
+              <optgroup key={group.title} label={group.title} className="bg-[#16171c] text-white">
+                {Object.entries(group.items).map(([k, label]) => (
+                  <option key={k} value={k} className="bg-[#16171c] text-white">
+                    {label}
+                  </option>
+                ))}
+              </optgroup>
+            ))}
+            {d.kit.some((k) => !Object.hasOwn(kitLabels, k)) && (
+              <optgroup label="Eigene Geräte" className="bg-[#16171c] text-white">
+                {d.kit
+                  .filter((k) => !Object.hasOwn(kitLabels, k))
+                  .map((k) => (
+                    <option key={k} value={k} className="bg-[#16171c] text-white">
+                      {k}
+                    </option>
+                  ))}
+              </optgroup>
+            )}
+          </select>
+          <ChevronDown className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 h-4 w-4 text-ink-secondary" />
+        </div>
+      </label>
+
+      <button
+        type="submit"
+        disabled={!name.trim()}
+        className="w-full h-12 rounded-full bg-white text-black text-[15px] font-semibold disabled:opacity-35"
+      >
+        {forSlotId ? 'Übung übernehmen' : 'Zum Plan hinzufügen'}
+      </button>
+    </form>
   );
 }
 
 function CustomExerciseSheet({
   d,
+  forSlotId,
   patch,
   onClose,
 }: {
   d: OnboardingDraft;
+  forSlotId?: string;
   patch: (u: Partial<OnboardingDraft>) => void;
   onClose: () => void;
 }) {
-  const [name, setName] = useState('');
-  const [measure, setMeasure] = useState<MeasureType>('reps');
-  const [gearChoice, setGearChoice] = useState(d.kit[0] ?? '');
-
   return (
-    <ModalSheet open title="Eigene Übung" onClose={onClose}>
-      <form
-        className="space-y-3.5 pb-2"
-        onSubmit={(e) => {
-          e.preventDefault();
-          const trimmed = name.trim();
-          if (!trimmed) return;
-          let idx = 1;
-          while (d.custom[`own_${idx}`]) idx++;
-          const id = `own_${idx}`;
-          patch({
-            custom: { ...d.custom, [id]: { name: trimmed, measure, gear: gearChoice } },
-            exercises: [...d.exercises, id],
-          });
-          onClose();
-        }}
-      >
-        <label className="block space-y-1">
-          <span className="text-[12px] text-ink-secondary">Übungsname</span>
-          <input
-            required
-            maxLength={72}
-            value={name}
-            onChange={(e) => setName(e.target.value)}
-            placeholder="z. B. Liegestütze"
-            className="w-full rounded-xl bg-white/[0.06] border border-white/[0.09] px-3 py-2.5 text-[16px] text-white"
-          />
-        </label>
-
-        <label className="block space-y-1">
-          <span className="text-[12px] text-ink-secondary">Messart</span>
-          <select
-            value={measure}
-            onChange={(e) => setMeasure(e.target.value as MeasureType)}
-            className="w-full rounded-xl bg-white/[0.06] border border-white/[0.09] px-3 py-2.5 text-[16px] text-white"
-          >
-            {Object.entries(measureTypes).map(([k, label]) => (
-              <option key={k} value={k}>
-                {label}
-              </option>
-            ))}
-          </select>
-        </label>
-
-        <label className="block space-y-1">
-          <span className="text-[12px] text-ink-secondary">Gerät oder Hilfsmittel</span>
-          <select
-            value={gearChoice}
-            onChange={(e) => setGearChoice(e.target.value)}
-            className="w-full rounded-xl bg-white/[0.06] border border-white/[0.09] px-3 py-2.5 text-[16px] text-white"
-          >
-            <option value="">Keine Angabe</option>
-            {d.kit.map((k) => (
-              <option key={k} value={k}>
-                {Object.hasOwn(kitLabels, k) ? kitLabels[k] : k}
-              </option>
-            ))}
-          </select>
-        </label>
-
-        <button
-          type="submit"
-          disabled={!name.trim()}
-          className="w-full h-12 rounded-full bg-white text-black text-[15px] font-semibold disabled:opacity-35"
-        >
-          Zum Plan hinzufügen
-        </button>
-      </form>
+    <ModalSheet open title="Eigene Übung erstellen" onClose={onClose}>
+      <div className="pb-2">
+        <CustomExerciseForm d={d} forSlotId={forSlotId} patch={patch} onDone={onClose} />
+      </div>
     </ModalSheet>
   );
 }

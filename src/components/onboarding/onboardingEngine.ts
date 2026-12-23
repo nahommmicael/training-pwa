@@ -609,6 +609,7 @@ export const minutes = [30, 45, 60, 75, 90] as const;
 
 export type CustomExerciseDraft = {
   name: string;
+  muscle?: MuscleGroup;
   measure: MeasureType;
   gear: string;
 };
@@ -678,7 +679,9 @@ export function usableExercise(d: OnboardingDraft, id: string): boolean {
 
 export function describeExercise(d: OnboardingDraft, id: string) {
   const item = d.custom[id];
-  return item ? { name: item.name, muscle: 'Eigener Entwurf' } : exercise(id);
+  return item
+    ? { name: item.name, muscle: item.muscle ? MUSCLE_LABELS[item.muscle] : 'Eigene Übung' }
+    : exercise(id);
 }
 
 export function exerciseDetail(d: OnboardingDraft, id: string): string | undefined {
@@ -834,7 +837,7 @@ export function evaluateDraft(d: OnboardingDraft) {
       const { slotId: key, primaryExerciseId: id, alternativeExerciseIds: alts } = slot;
       const swap = d.swaps[key];
       if (!guided) {
-        if (swap && swap !== id && catalog.has(swap)) {
+        if (swap && swap !== id && (catalog.has(swap) || Object.hasOwn(d.custom, swap))) {
           changes.push({ key, from: id, to: swap });
           slot.primaryExerciseId = swap;
         }
