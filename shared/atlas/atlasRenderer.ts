@@ -37,6 +37,33 @@ function loadAtlasBuffer(female: boolean) {
 }
 
 const HEATMAP_GLSL_HELPERS = `
+float hash31(vec3 p) {
+  p = fract(p * 0.1031);
+  p += dot(p, p.yzx + 33.33);
+  return fract((p.x + p.y) * p.z);
+}
+
+float vnoise3(vec3 x) {
+  vec3 i = floor(x);
+  vec3 f = fract(x);
+  f = f * f * (3.0 - 2.0 * f);
+  float n000 = hash31(i + vec3(0.0, 0.0, 0.0));
+  float n100 = hash31(i + vec3(1.0, 0.0, 0.0));
+  float n010 = hash31(i + vec3(0.0, 1.0, 0.0));
+  float n110 = hash31(i + vec3(1.0, 1.0, 0.0));
+  float n001 = hash31(i + vec3(0.0, 0.0, 1.0));
+  float n101 = hash31(i + vec3(1.0, 0.0, 1.0));
+  float n011 = hash31(i + vec3(0.0, 1.0, 1.0));
+  float n111 = hash31(i + vec3(1.0, 1.0, 1.0));
+  float nx00 = mix(n000, n100, f.x);
+  float nx10 = mix(n010, n110, f.x);
+  float nx01 = mix(n001, n101, f.x);
+  float nx11 = mix(n011, n111, f.x);
+  float nxy0 = mix(nx00, nx10, f.y);
+  float nxy1 = mix(nx01, nx11, f.y);
+  return mix(nxy0, nxy1, f.z);
+}
+
 // Smooth physical blackbody / thermal heatmap ramp:
 // Cool stone -> Deep Ember Red -> Vibrant Thermal Orange -> Solar Amber -> White-Hot Gold Peak
 vec3 thermalColor(float h) {
@@ -81,6 +108,7 @@ export function renderAtlas(canvas: HTMLCanvasElement, female: boolean, fallback
  uniform float heats[${zoneCount}];
  uniform float time;
  varying vec3 normalV;
+ varying vec3 vObjPos;
  varying float vHeat;
  varying float vCoverage;
  vec2 zone(float idx, float weight) {
@@ -91,6 +119,7 @@ export function renderAtlas(canvas: HTMLCanvasElement, female: boolean, fallback
  }
  void main(){
   normalV = normalMatrix * normal;
+  vObjPos = position;
   // Coverage softens the contour. The hue inside it represents the set band.
   vec2 field = zone(muscleIdx.x,muscleWt.x) + zone(muscleIdx.y,muscleWt.y) + zone(muscleIdx.z,muscleWt.z);
   vHeat = field.x;
@@ -100,63 +129,74 @@ export function renderAtlas(canvas: HTMLCanvasElement, female: boolean, fallback
     fragmentShader: `
  uniform vec3 baseTint;
  varying vec3 normalV;
+ varying vec3 vObjPos;
  varying float vHeat;
  varying float vCoverage;
  ${HEATMAP_GLSL_HELPERS}
  void main(){
   vec3 n = normalize(normalV);
 
-  // Architectural gallery studio lighting — brings out every real sculpted muscle contour
-  vec3 keyDir = normalize(vec3(-0.34, 0.64, 0.69));
-  vec3 fillDir = normalize(vec3(0.68, 0.24, 0.42));
-  vec3 rimDir = normalize(vec3(0.15, 0.55, -0.82));
+  // 3D object-space honed basalt / mineral stone micro-texture (rotates naturally with body)
+  float stoneMacro = vnoise3(vObjPos * 16.0);
+  float stoneMid = vnoise3(vObjPos * 42.0 + vec3(4.1, 1.7, 2.9));
+  float stoneFine = vnoise3(vObjPos * 115.0 + vec3(9.3, 5.2, 7.1));
+  float mineralGrain = stoneMacro * 0.42 + stoneMid * 0.34 + stoneFine * 0.24;
 
-  float keyWrap = clamp((dot(n, keyDir) + 0.26) / 1.26, 0.0, 1.0);
-  float fillWrap = clamp((dot(n, fillDir) + 0.16) / 1.16, 0.0, 1.0);
-  float hemi = 0.5 + 0.5 * n.y;
-  float facing = clamp(n.z, 0.0, 1.0);
-  float fresnel = pow(1.0 - facing, 2.3);
+  // Perturb normal slightly for tactile matte stone surface (eliminates smooth plastic feel)
+  vec3 grainN = normalize(n + vec3(stoneFine - 0.5, stoneMid - 0.5, 0.0) * 0.09);
 
-  // Velvety edge darkening for sculptural 3D depth on a single seamless body
-  float edgeDepth = mix(0.48, 1.0, pow(facing, 0.48));
-  float sculptLight = (0.14 + 0.78 * pow(keyWrap, 1.18) + 0.15 * fillWrap + 0.08 * hemi) * edgeDepth;
+  // Sculptural gallery raking light — deeper shadows & crisp muscle contours
+  vec3 keyDir = normalize(vec3(-0.46, 0.68, 0.56));
+  vec3 fillDir = normalize(vec3(0.72, 0.16, 0.38));
+  vec3 rimDir = normalize(vec3(0.22, 0.54, -0.81));
 
-  // Matte architectural clay base with a subtle undertone from the active stone theme
-  vec3 clayAlbedo = baseTint;
-  vec3 surface = clayAlbedo * sculptLight;
+  float keyWrap = clamp((dot(grainN, keyDir) + 0.12) / 1.12, 0.0, 1.0);
+  float fillWrap = clamp((dot(grainN, fillDir) + 0.08) / 1.08, 0.0, 1.0);
+  float hemi = 0.5 + 0.5 * grainN.y;
+  float facing = clamp(grainN.z, 0.0, 1.0);
+  float fresnel = pow(1.0 - facing, 2.75);
 
-  // Subtle sculpted studio highlight & delicate silhouette rim aligned to clay tone
+  // Deep sculptural contrast with velvety basalt shadow falloff
+  float edgeDepth = mix(0.38, 1.0, pow(facing, 0.52));
+  float sculptLight = (0.07 + 0.88 * pow(keyWrap, 1.28) + 0.11 * fillWrap + 0.06 * hemi) * edgeDepth;
+
+  // Honed dark basalt stone albedo modulated by mineral grain & active theme undertone
+  float grainShade = mix(0.84, 1.14, mineralGrain);
+  vec3 basaltAlbedo = baseTint * 0.86 * grainShade;
+  vec3 surface = basaltAlbedo * sculptLight;
+
+  // Rough matte mineral grazing sheen (no wide plastic highlight!) + delicate quartz flecks
   vec3 halfVec = normalize(keyDir + vec3(0.0, 0.0, 1.0));
-  float spec = pow(max(0.0, dot(n, halfVec)), 18.0);
-  surface += mix(vec3(0.66, 0.69, 0.74), baseTint * 2.2, 0.35) * spec * 0.10;
-  float backRim = pow(max(0.0, dot(n, rimDir)), 2.0);
-  surface += mix(vec3(0.38, 0.41, 0.46), baseTint * 1.45, 0.45) * (fresnel * 0.14 + backRim * 0.08);
+  float roughSpec = pow(max(0.0, dot(grainN, halfVec)), 46.0);
+  float micaFlecks = pow(stoneFine, 6.0) * keyWrap * 0.04;
+  surface += mix(vec3(0.58, 0.62, 0.68), baseTint * 2.1, 0.4) * (roughSpec * 0.035 + micaFlecks);
 
-  // Seamless continuous Thermal Heatmap glow radiating smoothly through the sculpted body
+  // Crisp architectural rim light to separate dark stone cleanly from the glass card
+  float backRim = pow(max(0.0, dot(grainN, rimDir)), 2.2);
+  surface += mix(vec3(0.46, 0.50, 0.56), baseTint * 1.9, 0.48) * (fresnel * 0.22 + backRim * 0.11);
+
+  // Thermal Heatmap glowing like warm ember radiating through honed dark basalt
   if (vCoverage > 0.02) {
    float h = vHeat / vCoverage;
    vec3 heatCol = thermalColor(h);
+   float emberGrain = mix(0.90, 1.08, mineralGrain);
 
-   // Smooth organic transition from matte charcoal sculpture into thermal warmth
-   float tintMask = smoothstep(0.02, 0.86, vCoverage) * mix(0.62, 1.0, smoothstep(0.15,0.34,h));
-   vec3 heatedDiffuse = mix(clayAlbedo, heatCol * 0.78, tintMask * 0.94) * (sculptLight * 1.15);
+   float tintMask = smoothstep(0.02, 0.86, vCoverage) * mix(0.62, 1.0, smoothstep(0.15, 0.34, h));
+   vec3 heatedDiffuse = mix(basaltAlbedo, heatCol * 0.82 * emberGrain, tintMask * 0.94) * (sculptLight * 1.18);
 
-   // True self-luminous inner thermal glow (visible even on the shadow side when rotating!)
+   // Self-luminous ember core (stays vivid on shadow side while keeping stone texture)
    float glowStrength = smoothstep(0.05, 1.0, h);
-   float glowMask = 0.56 + 0.44 * keyWrap;
-   vec3 innerEmissive = heatCol * (0.16 + 0.52 * pow(glowStrength, 1.18)) * glowMask * tintMask;
+   float glowMask = 0.54 + 0.46 * keyWrap;
+   vec3 innerEmissive = heatCol * (0.18 + 0.54 * pow(glowStrength, 1.16)) * glowMask * emberGrain * tintMask;
 
-   // Warm thermal Fresnel rim halo around active muscle volumes
-   vec3 thermalRim = heatCol * fresnel * (0.18 + 0.48 * glowStrength) * tintMask;
+   // Warm thermal Fresnel rim halo around active heated muscle groups
+   vec3 thermalRim = heatCol * fresnel * (0.20 + 0.48 * glowStrength) * tintMask;
 
-   // Subtle silky warm specular sheen on active heated muscles
-   vec3 warmSpec = mix(heatCol, vec3(1.0, 0.96, 0.88), 0.55) * spec * (0.08 + 0.12 * glowStrength) * tintMask;
-
-   surface = mix(surface, heatedDiffuse + innerEmissive + thermalRim + warmSpec, tintMask);
+   surface = mix(surface, heatedDiffuse + innerEmissive + thermalRim, tintMask);
   }
 
-  // Soft filmic tone curve for rich luxury glow without harsh clipping
-  surface = surface / (1.0 + surface * 0.28);
+  // Soft filmic tone curve for rich dark basalt contrast without harsh clipping
+  surface = surface / (1.0 + surface * 0.26);
   gl_FragColor = vec4(surface, 1.0);
   #include <colorspace_fragment>
  }`,
