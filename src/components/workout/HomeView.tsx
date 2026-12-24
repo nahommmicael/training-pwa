@@ -926,15 +926,32 @@ export const HomeView: React.FC<HomeViewProps> = ({
             </div>
           </div>
 
-          {/* 3-Way Labor Session Mode Selector */}
-          <div className="grid grid-cols-3 rounded-full bg-black/50 p-1 border border-white/[0.08]">
+          {/* 3-Way Labor Session Mode Selector with Sliding Pill */}
+          <div className="relative grid grid-cols-3 rounded-full bg-black/50 p-1 border border-white/[0.08]">
+            <div
+              aria-hidden="true"
+              className="absolute top-1 bottom-1 left-1 w-[calc((100%-8px)/3)] rounded-full transition-[transform,background-color] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none"
+              style={{
+                transform: `translate3d(${
+                  sessionMode === 'low_sleep' ? 100 : sessionMode === 'express' ? 200 : 0
+                }%, 0, 0)`,
+                backgroundColor:
+                  sessionMode === 'low_sleep'
+                    ? 'rgba(255, 159, 10, 0.20)'
+                    : sessionMode === 'express'
+                      ? 'rgba(var(--app-action-rgb), 0.22)'
+                      : 'rgba(255, 255, 255, 0.14)',
+                boxShadow:
+                  sessionMode === 'normal'
+                    ? 'inset 0 1px 0 rgba(255, 255, 255, 0.12)'
+                    : undefined,
+              }}
+            />
             <button
               type="button"
               onClick={() => setSessionMode('normal')}
-              className={`min-h-[34px] rounded-full text-[12px] font-semibold transition-colors ${
-                sessionMode === 'normal'
-                  ? 'bg-white/[0.14] text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.12)]'
-                  : 'text-ink-secondary'
+              className={`relative z-10 min-h-[34px] rounded-full text-[12px] font-semibold transition-colors ${
+                sessionMode === 'normal' ? 'text-white' : 'text-ink-secondary'
               }`}
             >
               {m.home.normal}
@@ -942,9 +959,9 @@ export const HomeView: React.FC<HomeViewProps> = ({
             <button
               type="button"
               onClick={() => setSessionMode('low_sleep')}
-              className={`min-h-[34px] rounded-full text-[12px] font-semibold flex items-center justify-center gap-1 transition-colors ${
+              className={`relative z-10 min-h-[34px] rounded-full text-[12px] font-semibold flex items-center justify-center gap-1 transition-colors ${
                 sessionMode === 'low_sleep'
-                  ? 'bg-accent-amber/20 text-accent-amber'
+                  ? 'text-accent-amber'
                   : 'text-ink-secondary'
               }`}
             >
@@ -954,17 +971,14 @@ export const HomeView: React.FC<HomeViewProps> = ({
             <button
               type="button"
               onClick={() => setSessionMode('express')}
-              className={`min-h-[34px] rounded-full text-[12px] font-semibold flex items-center justify-center gap-1 transition-colors ${
+              className={`relative z-10 min-h-[34px] rounded-full text-[12px] font-semibold flex items-center justify-center gap-1 transition-colors ${
                 sessionMode === 'express'
                   ? 'text-white'
                   : 'text-ink-secondary'
               }`}
               style={
                 sessionMode === 'express'
-                  ? {
-                      backgroundColor: 'rgba(var(--app-action-rgb), 0.22)',
-                      color: 'var(--app-action)',
-                    }
+                  ? { color: 'var(--app-action)' }
                   : undefined
               }
             >

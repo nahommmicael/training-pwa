@@ -494,16 +494,24 @@ export const OnboardingFlow: React.FC<OnboardingFlowProps> = ({
 
               <section className="space-y-2">
                 <div className="flex items-baseline justify-between px-0.5">
-                  <span className="text-[12px] font-semibold uppercase tracking-wider text-ink-tertiary">
+                  <span className="text-[12px] font-semibold uppercase tracking-wider text-white/65">
                     {m.onboarding.bodyViewLabel}
                   </span>
-                  <span className="text-[11px] text-ink-tertiary">{m.common.optional}</span>
+                  <span className="text-[11px] text-white/50">{m.common.optional}</span>
                 </div>
                 <div
-                  className="grid grid-cols-3 gap-1.5 rounded-full border border-white/[0.09] bg-white/[0.04] p-1"
+                  className="relative grid grid-cols-3 rounded-full border border-white/[0.09] bg-white/[0.04] p-1"
                   role="group"
                   aria-label={m.onboarding.bodyViewLabel}
                 >
+                  <div
+                    aria-hidden="true"
+                    className="absolute top-1 bottom-1 left-1 w-[calc((100%-8px)/3)] rounded-full transition-transform duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none"
+                    style={{
+                      transform: `translate3d(${Math.max(0, bodyForms.indexOf(d.bodyForm)) * 100}%, 0, 0)`,
+                      backgroundColor: 'var(--app-action)',
+                    }}
+                  />
                   {bodyForms.map((form) => {
                     const active = d.bodyForm === form;
                     const formLabel = isEn
@@ -515,10 +523,9 @@ export const OnboardingFlow: React.FC<OnboardingFlowProps> = ({
                         type="button"
                         aria-pressed={active}
                         onClick={() => setGlobalBodyForm(form)}
-                        className="h-9 rounded-full text-[13px] font-semibold transition active:scale-95"
+                        className="relative z-10 h-9 rounded-full text-[13px] font-semibold transition-colors active:scale-95"
                         style={{
-                          backgroundColor: active ? 'var(--app-action)' : 'transparent',
-                          color: active ? '#0b0c0f' : 'rgba(255, 255, 255, 0.7)',
+                          color: active ? '#0b0c0f' : 'rgba(255, 255, 255, 0.72)',
                         }}
                       >
                         {formLabel}

@@ -391,10 +391,9 @@ export const ProgressView: React.FC<ProgressViewProps> = ({
       <div className="relative grid grid-cols-3 rounded-full border border-white/[0.09] bg-black/55 p-1 cascade-1">
         <div
           aria-hidden="true"
-          className="absolute top-1 bottom-1 left-1 w-[calc((100%-8px)/3)] rounded-full bg-[#23262e] shadow-[inset_0_1px_0_rgba(255,255,255,0.10)]"
+          className="absolute top-1 bottom-1 left-1 w-[calc((100%-8px)/3)] rounded-full bg-[#23262e] shadow-[inset_0_1px_0_rgba(255,255,255,0.10)] transition-transform duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none"
           style={{
             transform: `translate3d(${segmentIndex * 100}%, 0, 0)`,
-            transition: 'transform 280ms cubic-bezier(0.22, 1, 0.36, 1)',
           }}
         />
         {segments.map(([id, label]) => (

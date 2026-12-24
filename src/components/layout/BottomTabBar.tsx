@@ -30,12 +30,27 @@ export const BottomTabBar: React.FC<BottomTabBarProps> = ({
     { id: 'plan', label: m.tabs.plan, icon: SlidersHorizontal },
   ];
 
+  const activeIndex = Math.max(
+    0,
+    tabs.findIndex((t) => t.id === activeTab),
+  );
+
   return (
     <nav
       aria-label="Hauptbereiche"
       className="fixed left-0 right-0 bottom-[max(12px,var(--safe-bottom))] z-30 flex justify-center px-3 pointer-events-none"
     >
-      <div className="pointer-events-auto grid w-full max-w-[356px] grid-cols-3 gap-1 rounded-full border border-white/[0.10] bg-[rgba(18,20,26,0.84)] p-1 backdrop-blur-[22px] shadow-[0_12px_32px_rgba(0,0,0,0.52),inset_0_1px_0_rgba(255,255,255,0.08)]">
+      <div className="relative pointer-events-auto grid w-full max-w-[356px] grid-cols-3 rounded-full border border-white/[0.10] bg-[rgba(18,20,26,0.84)] p-1 backdrop-blur-[22px] shadow-[0_12px_32px_rgba(0,0,0,0.52),inset_0_1px_0_rgba(255,255,255,0.08)]">
+        <div
+          aria-hidden="true"
+          className="absolute top-1 bottom-1 left-1 w-[calc((100%-8px)/3)] rounded-full transition-transform duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none"
+          style={{
+            transform: `translate3d(${activeIndex * 100}%, 0, 0)`,
+            backgroundColor: 'rgba(var(--app-action-rgb, 10, 132, 255), 0.18)',
+            boxShadow:
+              'inset 0 1px 0 rgba(var(--app-action-rgb, 10, 132, 255), 0.30)',
+          }}
+        />
         {tabs.map((tab) => {
           const Icon = tab.icon;
           const isActive = activeTab === tab.id;
@@ -46,18 +61,9 @@ export const BottomTabBar: React.FC<BottomTabBarProps> = ({
               role="tab"
               aria-selected={isActive}
               onClick={() => onChange(tab.id)}
-              className={`relative flex min-h-[44px] items-center justify-center gap-1.5 rounded-full px-2.5 transition-all active:scale-[0.96] ${
+              className={`relative z-10 flex min-h-[44px] items-center justify-center gap-1.5 rounded-full px-2.5 transition-colors active:scale-[0.96] ${
                 isActive ? 'text-white' : 'text-ink-secondary hover:text-white/85'
               }`}
-              style={
-                isActive
-                  ? {
-                      backgroundColor: 'rgba(var(--app-action-rgb, 10, 132, 255), 0.18)',
-                      boxShadow:
-                        'inset 0 1px 0 rgba(var(--app-action-rgb, 10, 132, 255), 0.30)',
-                    }
-                  : undefined
-              }
             >
               <div className="relative flex items-center">
                 <Icon

@@ -417,7 +417,19 @@ export const PlanAndDataView: React.FC<PlanAndDataViewProps> = ({
               {m.settings.languageLabel}
             </span>
           </div>
-          <div className="inline-flex rounded-full bg-white/[0.06] p-0.5" role="group" aria-label={m.settings.languageLabel}>
+          <div
+            className="relative grid grid-cols-2 rounded-full bg-white/[0.06] p-0.5"
+            role="group"
+            aria-label={m.settings.languageLabel}
+          >
+            <div
+              aria-hidden="true"
+              className="absolute top-0.5 bottom-0.5 left-0.5 w-[calc((100%-4px)/2)] rounded-full transition-transform duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none"
+              style={{
+                transform: `translate3d(${language === 'en' ? 100 : 0}%, 0, 0)`,
+                backgroundColor: 'var(--app-action)',
+              }}
+            />
             {(
               [
                 ['de', m.settings.languageGerman],
@@ -433,12 +445,10 @@ export const PlanAndDataView: React.FC<PlanAndDataViewProps> = ({
                   onClick={() => {
                     void db.settings.put({ ...settings, language: code });
                   }}
-                  className="h-7 rounded-full px-3 text-[12px] font-semibold transition"
-                  style={
-                    active
-                      ? { backgroundColor: 'var(--app-action)', color: '#0b0c0f' }
-                      : { color: 'rgba(255, 255, 255, 0.72)' }
-                  }
+                  className="relative z-10 h-7 rounded-full px-3 text-[12px] font-semibold transition-colors"
+                  style={{
+                    color: active ? '#0b0c0f' : 'rgba(255, 255, 255, 0.72)',
+                  }}
                 >
                   {label}
                 </button>
