@@ -76,7 +76,7 @@ describe('80-kg strength standards & motivation engine', () => {
     });
 
     expect(lightHelp.tier.index).toBeGreaterThan(heavyHelp.tier.index);
-    expect(heavyHelp.distanceText).toContain('-10 kg Hilfe');
+    expect(heavyHelp.distanceText).toContain('kg weniger Hilfe');
     expect(freeElite.tier.id).toBe('elite');
     expect(freeEight.distanceText).not.toContain('kg Hilfe');
     expect(freeEight.distanceText).toContain('freie Wdh.');
@@ -111,8 +111,40 @@ describe('80-kg strength standards & motivation engine', () => {
     expect(lr15.distanceText).toContain('saubere Wdh.');
   });
 
+  it('computes a 3+ streak by default and a 2x/week streak when target is 2', () => {
+    const thuNow = new Date('2026-12-17T18:00:00Z').getTime();
+    const dayMs = 24 * 60 * 60 * 1000;
+    const mkLog = (id: string, ts: number): WorkoutLog => ({
+      id,
+      templateId: 'torso_a',
+      templateTitle: 'TORSO A',
+      startedAt: ts - 3000000,
+      finishedAt: ts,
+      durationSec: 3000,
+      lowSleepMode: false,
+      totalVolumeKg: 4000,
+      totalSets: 15,
+      entries: [],
+    });
+
+    const logs = [
+      mkLog('w1_1', new Date('2026-12-07T18:00:00Z').getTime()),
+      mkLog('w1_2', new Date('2026-12-10T18:00:00Z').getTime()),
+      mkLog('w2_1', thuNow - 2 * dayMs),
+      mkLog('w2_2', thuNow),
+    ];
+
+    // Nur 2×/Woche: mit weeklyTarget=2 sind beide Wochen gesichert.
+    const res2 = calculateWeeklyStreak(logs, thuNow, 2);
+    expect(res2.streakWeeks).toBe(2);
+    expect(res2.isCurrentWeekSecured).toBe(true);
+
+    // Mit Default-Target 3 ist die Vorwoche (nur 2) nicht gesichert.
+    const res3 = calculateWeeklyStreak(logs, thuNow);
+    expect(res3.streakWeeks).toBe(0);
+  });
+
   it('computes fair weekly streak (3+ workouts/week) without breaking mid-week', () => {
-    // Anchor on a Thursday
     const thuNow = new Date('2026-12-17T18:00:00Z').getTime();
     const dayMs = 24 * 60 * 60 * 1000;
     const mkLog = (id: string, ts: number): WorkoutLog => ({

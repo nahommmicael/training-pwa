@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
-import { ChevronLeft, ChevronRight, Rotate3D, SlidersHorizontal, Check } from 'lucide-react';
-import { SheetFrame, useAtlas } from './ui';
+import { ChevronLeft, ChevronRight, Rotate3D } from 'lucide-react';
+import { useAtlas } from './ui';
 // 2D-Ansicht (./Anatomy.tsx) bewusst im Repo behalten, aber in der Haupt-App
 // pausiert, um ein kurzes 2D->3D-Aufploppen beim Wechseln zu Verlauf zu vermeiden.
 import { band, regionKeys, type Region, type Period, type Summary } from './data';
@@ -12,16 +12,32 @@ type Props = {
   days?: number;
   select: (id: Region) => void;
   phase: string;
+  mode?: 'volume' | 'recovery';
+  readiness?: Record<Region, { readiness: number; lastLoadHours: number | null }>;
 };
-export function AtlasView({ summary, period, days, select, phase }: Props) {
-  const { female, updateProgress } = useAtlas();
+export function AtlasView({
+  summary,
+  period,
+  days,
+  select,
+  phase,
+  mode = 'volume',
+  readiness,
+}: Props) {
+  const { female } = useAtlas();
   const canvas = useRef<HTMLCanvasElement>(null);
-  const [failed, fail] = useState(false),
-    [settings, open] = useState(false);
+  const [failed, fail] = useState(false);
   const [engine, ready] = useState<ReturnType<typeof renderAtlas>>();
   const drag = useRef<{ id: number; x: number; y: number; last: number; moved: boolean }>();
   const levels = regionKeys
-    .map((id) => band(summary.rows.find((row) => row.id === id)!.sets, period, days))
+    .map((id) => {
+      if (mode === 'recovery' && readiness) {
+        // Frische (hohe Readiness) -> kühl = niedriger Level; Ermüdung -> warm = höherer Level.
+        const value = readiness[id]?.readiness ?? 100;
+        return Math.max(0, Math.min(4, Math.round((100 - value) / 25)));
+      }
+      return band(summary.rows.find((row) => row.id === id)!.sets, period, days);
+    })
     .join('');
   const secondary = regionKeys
     .map((id) => {
@@ -134,34 +150,7 @@ export function AtlasView({ summary, period, days, select, phase }: Props) {
             360° · Wischen
           </button>
         )}
-        <button onClick={() => open(true)} aria-haspopup="dialog">
-          <SlidersHorizontal size={15} />
-          Geschlecht ändern
-        </button>
       </div>
-      {settings && (
-        <SheetFrame title="Geschlecht ändern" onClose={() => open(false)}>
-          <div className="list">
-            {['Männlich', 'Weiblich'].map((label, i) => (
-              <button
-                className="row"
-                key={label}
-                aria-pressed={!!female === !!i}
-                onClick={() => updateProgress({ female: !!i })}
-              >
-                {label}
-                {!!female === !!i && <Check size={18} />}
-              </button>
-            ))}
-          </div>
-          <small>
-            Die Körperform verändert nur die Darstellung. Tippe auf 360° für die Vorderansicht.
-          </small>
-          <button className="primary" onClick={() => open(false)}>
-            Fertig
-          </button>
-        </SheetFrame>
-      )}
     </>
   );
 }

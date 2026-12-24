@@ -266,6 +266,8 @@ export function MuscleAtlas({
   days,
   lang = 'de',
   formatExerciseName = (name) => name,
+  mode = 'volume',
+  readiness,
 }: {
   summary: Summary;
   previous?: Summary;
@@ -274,6 +276,8 @@ export function MuscleAtlas({
   days?: number;
   lang?: 'de' | 'en';
   formatExerciseName?: (name: string) => string;
+  mode?: 'volume' | 'recovery';
+  readiness?: Record<Region, { readiness: number; lastLoadHours: number | null }>;
 }) {
   const isEn = lang === 'en';
   const [list, setList] = useState(false);
@@ -418,24 +422,42 @@ export function MuscleAtlas({
               summary={summary}
               period={period}
               days={days}
-              select={(id) => summary.hasData && select(id)}
+              mode={mode}
+              readiness={readiness}
+              select={(id) => (mode === 'recovery' || summary.hasData) && select(id)}
             />
           </div>
           {summary.hasData && (
-            <div className="atlas-key" aria-label="Heatmap nach Sätzen als Hauptziel">
-              <small>Arbeitssätze als Hauptziel</small>
+            <div className="atlas-key" aria-label={mode === 'recovery' ? 'Erholungsgrad' : 'Heatmap nach Sätzen als Hauptziel'}>
+              <small>
+                {mode === 'recovery'
+                  ? isEn
+                    ? 'Readiness (0–100 % recovered)'
+                    : 'Erholung (0–100 % frisch)'
+                  : 'Arbeitssätze als Hauptziel'}
+              </small>
               <div className="atlas-heatbar" aria-hidden="true" />
               <div className="atlas-key-ticks">
                 {[0, ...limits].map((n, i) => (
                   <span key={n} data-tier={i}>
                     <i style={{ background: 'var(--atlas-' + i + ')' }} />
-                    {i === 0 ? (gaps ? '–' : '0') : i === 4 ? n + '+' : n + '–' + (limits[i] - 1)}
+                    {mode === 'recovery'
+                      ? ['Frisch', 'Leicht', 'Mittel', 'Müde', 'Belegt'][i]
+                      : i === 0
+                        ? gaps
+                          ? '–'
+                          : '0'
+                        : i === 4
+                          ? n + '+'
+                          : n + '–' + (limits[i] - 1)}
                   </span>
                 ))}
               </div>
-              <small className="secondary-key">
-                <i /> Nur mitbeteiligt · separat gezählt
-              </small>
+              {mode !== 'recovery' && (
+                <small className="secondary-key">
+                  <i /> Nur mitbeteiligt · separat gezählt
+                </small>
+              )}
             </div>
           )}
           {summary.hasData && (split.pushPull > 0 || split.upperLower > 0) && (

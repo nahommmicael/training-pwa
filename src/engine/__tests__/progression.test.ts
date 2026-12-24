@@ -1,10 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import {
+  applyFollowSetAdjustment,
   calculateE1Rm,
   calculateWarmupSets,
   computeProgressionTarget,
   detectPlateau,
+  estimateSwapWeightKg,
 } from '../progression';
+import type { ActiveSet, Exercise } from '../../types/training';
 import { calculateRolling7DayWeight } from '../recomp';
 import type { BodyMetric, LoggedExerciseEntry } from '../../types/training';
 
@@ -151,10 +154,11 @@ describe('progression engine & machine biomechanics', () => {
   });
 
   it('keeps weight and encourages more reps while building up', () => {
+    // Top set not yet at maxReps -> build reps instead of increasing.
     const res = computeProgressionTarget({
       historyNewestFirst: [
         makeEntry([
-          { weightKg: 45, reps: 10 },
+          { weightKg: 45, reps: 9 },
           { weightKg: 45, reps: 9 },
           { weightKg: 45, reps: 8 },
         ]),
@@ -167,6 +171,67 @@ describe('progression engine & machine biomechanics', () => {
     });
     expect(res.status).toBe('build_reps');
     expect(res.suggestedWeightKg).toBe(45);
+  });
+
+  it('dynamic double progression: top set unlock + others in range increases weight', () => {
+    const res = computeProgressionTarget({
+      historyNewestFirst: [
+        makeEntry([
+          { weightKg: 45, reps: 12 },
+          { weightKg: 45, reps: 10 },
+          { weightKg: 45, reps: 10 },
+        ]),
+      ],
+      targetSets: 3,
+      minReps: 8,
+      maxReps: 12,
+      stepKg: 2.5,
+      weightUnit: 'total',
+    });
+    expect(res.status).toBe('increase_weight');
+    expect(res.suggestedWeightKg).toBe(47.5);
+    expect(res.lastSummary).toBe('45×12 · 45×10 · 45×10');
+  });
+
+  it('consolidates instead of increasing when a limit set is present', () => {
+    const res = computeProgressionTarget({
+      historyNewestFirst: [
+        makeEntry([
+          { weightKg: 45, reps: 12, rir: 'limit' },
+          { weightKg: 45, reps: 10 },
+          { weightKg: 45, reps: 10 },
+        ]),
+      ],
+      targetSets: 3,
+      minReps: 8,
+      maxReps: 12,
+      stepKg: 2.5,
+      weightUnit: 'total',
+    });
+    expect(res.status).toBe('consolidate');
+    expect(res.suggestedWeightKg).toBe(45);
+  });
+
+  it('scales a 64 kg female Day-1 upper-body start weight down into the beginner range', () => {
+    const res = computeProgressionTarget({
+      historyNewestFirst: [],
+      targetSets: 3,
+      minReps: 8,
+      maxReps: 12,
+      stepKg: 2.5,
+      weightUnit: 'total',
+      defaultStartKg: 35,
+      userBodyweightKg: 64,
+      female: true,
+      primaryMuscle: 'chest',
+    });
+    expect(res.suggestedWeightKg).toBe(20);
+    expect(res.status).toBe('first_time');
+  });
+
+  it('excludes time-based exercises (plank) from e1RM', () => {
+    expect(calculateE1Rm(0, 60, { isTimeBased: true })).toBe(0);
+    expect(calculateE1Rm(40, 20)).toBe(calculateE1Rm(40, 15)); // reps capped at 15
   });
 
   it('unlocks +2.5 kg increase once all target sets hit maxReps', () => {
@@ -260,6 +325,157 @@ describe('progression engine & machine biomechanics', () => {
       { weightKg: 50, reps: 8 },
     ]);
     expect(detectPlateau([improved, s, s])).toBe(false);
+  });
+});
+
+describe('follow-set adjustment & swap weight estimation', () => {
+  const baseSet = (
+    id: string,
+    weightKg: number,
+    completed = false,
+  ): ActiveSet => ({
+    id,
+    weightKg,
+    reps: 10,
+    completed,
+    rir: 'optimal',
+  });
+
+  it('propagates +5 kg from the completed set to ALL following open sets', () => {
+    const sets = [
+      baseSet('s1', 50, true),
+      baseSet('s2', 50),
+      baseSet('s3', 50),
+    ];
+    const next = applyFollowSetAdjustment({
+      sets,
+      completedSetId: 's1',
+      deltaKg: 5,
+      rir: 'too_easy',
+    });
+
+    expect(next[0].rir).toBe('too_easy');
+    expect(next[0].weightKg).toBe(50);
+    expect(next[1].weightKg).toBe(55);
+    expect(next[2].weightKg).toBe(55);
+  });
+
+  it('uses the completed set weight as reference, not the following set weight', () => {
+    const sets = [
+      baseSet('s1', 60, true),
+      baseSet('s2', 42.5),
+      baseSet('s3', 100),
+    ];
+    const next = applyFollowSetAdjustment({
+      sets,
+      completedSetId: 's1',
+      deltaKg: 5,
+      rir: 'too_easy',
+    });
+
+    // Both following open sets become 65, not 42.5+5 nor 100+5
+    expect(next[1].weightKg).toBe(65);
+    expect(next[2].weightKg).toBe(65);
+  });
+
+  it('ignores already completed following sets and preserves earlier sets', () => {
+    const sets = [
+      baseSet('s0', 20),
+      baseSet('s1', 50, true),
+      baseSet('s2', 50, true),
+      baseSet('s3', 50),
+    ];
+    const next = applyFollowSetAdjustment({
+      sets,
+      completedSetId: 's1',
+      deltaKg: -5,
+      rir: 'limit',
+    });
+
+    expect(next[0].weightKg).toBe(20); // earlier open set untouched
+    expect(next[1].rir).toBe('limit');
+    expect(next[2].weightKg).toBe(50); // already completed -> untouched
+    expect(next[3].weightKg).toBe(45); // only remaining open following set
+  });
+
+  const makeEx = (
+    id: string,
+    opts: Partial<Exercise> = {},
+  ): Exercise => ({
+    id,
+    name: id,
+    primaryMuscle: 'chest',
+    secondaryMuscles: [],
+    weightUnit: 'total',
+    isUnilateral: false,
+    stepKg: 2.5,
+    setup: {},
+    cues: [],
+    ...opts,
+  });
+
+  it('converts machine press -> dumbbell press per hand with 0.40x and -10% safety', () => {
+    const from = makeEx('incline_chest_press');
+    const to = makeEx('db_incline_press', {
+      weightUnit: 'per_hand',
+      stepKg: 2,
+    });
+    // 40 kg machine -> 16 kg/hand raw -> 14.4 kg -> round to 2 kg step
+    expect(estimateSwapWeightKg({ fromExercise: from, toExercise: to, currentWeightKg: 40 })).toBe(14);
+  });
+
+  it('converts dumbbell press per hand -> machine press with 2.1x', () => {
+    const from = makeEx('flat_db_press', { weightUnit: 'per_hand', stepKg: 2 });
+    const to = makeEx('horizontal_chest_press');
+    // 20 kg/hand -> 42 kg raw -> 37.8 kg -> round to 2.5 kg step
+    expect(
+      estimateSwapWeightKg({ fromExercise: from, toExercise: to, currentWeightKg: 20 }),
+    ).toBe(37.5);
+  });
+
+  it('converts shoulder press machine -> dumbbell shoulder press with 0.41x', () => {
+    const from = makeEx('shoulder_press_machine');
+    const to = makeEx('seated_db_shoulder_press', {
+      weightUnit: 'per_hand',
+      stepKg: 2,
+    });
+    // 30 kg machine -> 12.3 kg/hand raw -> 11.07 kg -> round to 2 kg step
+    expect(estimateSwapWeightKg({ fromExercise: from, toExercise: to, currentWeightKg: 30 })).toBe(12);
+  });
+
+  it('converts leg press <-> squat and leg press <-> single-leg press', () => {
+    expect(
+      estimateSwapWeightKg({
+        fromExercise: makeEx('leg_press_mid', { stepKg: 5 }),
+        toExercise: makeEx('barbell_back_squat', { stepKg: 2.5 }),
+        currentWeightKg: 100,
+      }),
+    ).toBe(37.5); // 42 kg raw -> 37.8 -> 37.5
+
+    expect(
+      estimateSwapWeightKg({
+        fromExercise: makeEx('leg_press_mid', { stepKg: 5 }),
+        toExercise: makeEx('single_leg_press', { stepKg: 5 }),
+        currentWeightKg: 80,
+      }),
+    ).toBe(35); // 40 kg raw -> 36 -> 35
+  });
+
+  it('accounts for bodyweight in squat -> bulgarian split squat conversion', () => {
+    const from = makeEx('barbell_back_squat', { stepKg: 2.5 });
+    const to = makeEx('bulgarian_split_squat', {
+      weightUnit: 'bodyweight_plus',
+      stepKg: 2,
+    });
+    // 60 kg squat, 80 kg bw: 0.3*60 - 0.15*80 = 6 kg -> *0.9 = 5.4 -> round 2 kg step = 6
+    expect(
+      estimateSwapWeightKg({
+        fromExercise: from,
+        toExercise: to,
+        currentWeightKg: 60,
+        userBodyweightKg: 80,
+      }),
+    ).toBe(6);
   });
 });
 

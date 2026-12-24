@@ -1,18 +1,21 @@
 import { describe, expect, it } from 'vitest';
-import { SEED_TEMPLATES } from '../../db/seedPlanV2';
+import { SEED_EXERCISES, SEED_TEMPLATES } from '../../db/seedPlanV2';
+import type { Exercise, WorkoutLog } from '../../types/training';
 import {
   advanceQueueAfterCompletion,
   applyDayTemplateChoiceInWeek,
   applyDominoShiftInWeek,
+  autoBalanceWeekSchedule,
   buildAutoBalancedDayTemplates,
   checkComebackBreak,
   checkMuscleRecoveryGuard,
   checkTimeRecoveryStatus,
+  computeTemplateMuscleOverlap,
   computeWeeklySchedule,
   reorderQueueForChoice,
+  templatesConflictBackToBack,
   toLocalDateKey,
 } from '../schedule';
-import type { WorkoutLog } from '../../types/training';
 
 function makeLog(id: string, templateId: string, localDateStr: string): WorkoutLog {
   const ts = new Date(`${localDateStr}T18:00:00`).getTime();
@@ -396,5 +399,53 @@ describe('smart weekly schedule & recovery engine', () => {
     });
     expect(advice.kind).toBe('same_muscle_soon');
     expect(advice.headline).toContain('Ganzkörper');
+  });
+});
+
+describe('muskelbasierte Kollision & echtes Ausbalancieren', () => {
+  it('erkennt OK:Torso und OK:Limbs als konfliktfrei ohne exercisesMap (Fallback)', () => {
+    const torso = SEED_TEMPLATES.find((t) => t.id === 'torso_a')!;
+    const limbs = SEED_TEMPLATES.find((t) => t.id === 'limbs_a')!;
+    expect(templatesConflictBackToBack(torso, limbs)).toBe(false);
+    expect(templatesConflictBackToBack(torso, torso)).toBe(true);
+  });
+
+  it('computeTemplateMuscleOverlap meldet echte betroffene Gruppen für gleiche Torso-Templates', () => {
+    const exercisesMap = new Map<string, Exercise>(
+      SEED_EXERCISES.map((e) => [e.id, e]),
+    );
+    const torso_a = SEED_TEMPLATES.find((t) => t.id === 'torso_a')!;
+    const torso_b = SEED_TEMPLATES.find((t) => t.id === 'torso_b')!;
+    const overlap = computeTemplateMuscleOverlap(torso_a, torso_b, exercisesMap);
+    expect(overlap.conflict).toBe(true);
+    expect(overlap.affectedGroups.length).toBeGreaterThan(0);
+  });
+
+  it('autoBalanceWeekSchedule verschiebt GA+GB an Do+Fr zu Do+Sa (maximaler Abstand)', () => {
+    const gkA = { ...SEED_TEMPLATES[0], id: 'gk_a', code: 'GA', order: 0 };
+    const gkB = { ...SEED_TEMPLATES[0], id: 'gk_b', code: 'GB', order: 1 };
+    const days = ['Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa', 'So'].map((label, i) => ({
+      dayIndex: i,
+      weekday: i + 1 > 6 ? 0 : i + 1,
+      shortLabel: label,
+      longLabel: label,
+      dateKey: `2026-12-${14 + i}`,
+      dayOfMonth: 14 + i,
+      isToday: i === 3,
+      isPast: i < 3,
+      status: 'rest' as const,
+    }));
+    const res = autoBalanceWeekSchedule({
+      days,
+      openDateKeys: ['2026-12-17', '2026-12-18'], // Do + Fr
+      currentDayTemplates: { '2026-12-17': 'gk_a', '2026-12-18': 'gk_b' },
+      queueIds: ['gk_a', 'gk_b'],
+      templates: [gkA, gkB],
+      todayIndex: 3,
+    });
+    expect(res.changed).toBe(true);
+    expect(res.activeDates).toContain('2026-12-17');
+    expect(res.activeDates).toContain('2026-12-19'); // Sa
+    expect(res.activeDates).not.toContain('2026-12-18');
   });
 });

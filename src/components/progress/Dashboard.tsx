@@ -38,6 +38,8 @@ import {
   localDay,
   dateLabel,
   dayNumber,
+  muscleReadiness,
+  symmetry,
 } from './dashboardData';
 import {
   getMeasureLabel,
@@ -91,6 +93,7 @@ type Props = {
   showStrength: (id: string) => void;
   showHistory: () => void;
   forcedFemale?: boolean;
+  female?: boolean;
 };
 
 const periods = [7, 28, 90, 'all'] as const;
@@ -289,6 +292,7 @@ export default function Dashboard({
   showStrength,
   showHistory,
   forcedFemale,
+  female,
 }: Props) {
   const { m, language, locale } = useI18n();
   const isEn = language === 'en';
@@ -332,6 +336,7 @@ export default function Dashboard({
     };
   }, []);
 
+  const [atlasMode, setAtlasMode] = useState<'volume' | 'recovery'>('volume');
   const {
     record,
     recent,
@@ -345,6 +350,16 @@ export default function Dashboard({
   } = useMemo(
     () => dashboardData(logs, exercises, today, period),
     [logs, exercises, today, period],
+  );
+  // Symmetrie & Erholung immer auf einem 28-Tage-Fenster berechnen.
+  const summary28 = useMemo(
+    () => (period === 28 ? summary : dashboardData(logs, exercises, today, 28).summary),
+    [period, summary, logs, exercises, today],
+  );
+  const bodySymmetry = useMemo(() => symmetry(summary28), [summary28]);
+  const readiness = useMemo(
+    () => muscleReadiness(logs, exercises, Date.now()),
+    [logs, exercises],
   );
   const { weight, byMeasure } = useMemo(
     () => measurements(metrics, today, period),
@@ -537,6 +552,24 @@ export default function Dashboard({
             : insight}
         </p>
 
+        {/* 12-week consistency strip (minimal dots/bars) */}
+        {totalSessions > 0 && (
+          <div className="consistency-strip" aria-label={isEn ? 'Last 12 weeks' : 'Letzte 12 Wochen'}>
+            <div className="consistency-bars">
+              {[...weeks]
+                .reverse()
+                .map((w) => {
+                  const state = w.count >= goal && goal > 0 ? 'hit' : w.count > 0 ? 'partial' : 'empty';
+                  return <span key={w.start} className="week-dot" data-state={state} title={`${w.count} ${isEn ? 'sess.' : 'Einh.'}`} />;
+                })}
+            </div>
+            <div className="consistency-axis">
+              <span>{dateLabel(weeks[weeks.length - 1].start)}</span>
+              <span>{dateLabel(weeks[0].start)}</span>
+            </div>
+          </div>
+        )}
+
         {record && (
           <button
             type="button"
@@ -560,11 +593,31 @@ export default function Dashboard({
         )}
       </section>
 
+      {/* Atlas-Modus-Umschalter (ruhiger 2er-Pill) */}
+      <div className="atlas-mode-switch" role="group" aria-label={isEn ? 'Atlas mode' : 'Atlas-Modus'}>
+        {(['volume', 'recovery'] as const).map((mKey) => (
+          <button
+            key={mKey}
+            type="button"
+            aria-pressed={atlasMode === mKey}
+            onClick={() => setAtlasMode(mKey)}
+          >
+            {mKey === 'volume'
+              ? isEn
+                ? 'Volume'
+                : 'Volumen'
+              : isEn
+                ? 'Recovery'
+                : 'Erholung'}
+          </button>
+        ))}
+      </div>
+
       {/* 3D Muscle Atlas (shared CC0 male/female + Thermal Heatmap + Balance Capsule) */}
       <AtlasContext.Provider
         value={{
           flat: options.flat,
-          female: forcedFemale ?? options.female,
+          female: forcedFemale ?? options.female ?? female,
           updateProgress: update,
           Sheet,
         }}
@@ -576,9 +629,51 @@ export default function Dashboard({
           period={period}
           days={days}
           lang={language}
+          mode={atlasMode}
+          readiness={readiness}
           formatExerciseName={(name) => localizeExerciseByName(name, language)}
         />
       </AtlasContext.Provider>
+
+      {/* Symmetry check card (28-tage fractional balance) */}
+      <section className="panel apple-surface symmetry-card">
+        <h2>{isEn ? 'Balance check' : 'Symmetrie-Check'}</h2>
+        <small>{isEn ? 'Last 28 days · effective sets' : 'Letzte 28 Tage · effektive Sätze'}</small>
+        {(bodySymmetry.push + bodySymmetry.pull > 0) && (
+          <div className="symmetry-row">
+            <div className="symmetry-labels">
+              <span>{isEn ? 'Push' : 'Drücken'} <strong>{bodySymmetry.pushPct} %</strong></span>
+              <span>{isEn ? 'Pull' : 'Ziehen'} <strong>{bodySymmetry.pullPct} %</strong></span>
+            </div>
+            <div className="symmetry-track" aria-hidden="true">
+              <i style={{ width: `${bodySymmetry.pushPct}%` }} />
+            </div>
+          </div>
+        )}
+        {(bodySymmetry.quad + bodySymmetry.ham > 0) && (
+          <div className="symmetry-row">
+            <div className="symmetry-labels">
+              <span>{isEn ? 'Quads' : 'Quadrizeps'} <strong>{bodySymmetry.quadPct} %</strong></span>
+              <span>{isEn ? 'Hamstrings' : 'Beinbeuger'} <strong>{bodySymmetry.hamPct} %</strong></span>
+            </div>
+            <div className="symmetry-track" aria-hidden="true">
+              <i style={{ width: `${bodySymmetry.quadPct}%` }} />
+            </div>
+          </div>
+        )}
+        {bodySymmetry.pushPullStatus === 'push' && (
+          <small>{isEn ? 'Push-heavy' : 'Deutlich drücklastig'}</small>
+        )}
+        {bodySymmetry.pushPullStatus === 'pull' && (
+          <small>{isEn ? 'Pull-heavy' : 'Deutlich zuglastig'}</small>
+        )}
+        {bodySymmetry.quadHamStatus === 'quad' && (
+          <small>{isEn ? 'Quad-heavy' : 'Deutlich quad-dominant'}</small>
+        )}
+        {bodySymmetry.quadHamStatus === 'ham' && (
+          <small>{isEn ? 'Hamstring-heavy' : 'Deutlich beinbeuger-dominant'}</small>
+        )}
+      </section>
 
       {/* Strength Progression */}
       <section className="panel apple-surface data-panel">

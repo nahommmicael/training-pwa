@@ -1,4 +1,5 @@
-import type { LoggedExerciseEntry, WeightUnit } from '../types/training';
+
+import type { Exercise, LoggedExerciseEntry, MuscleGroup, WeightUnit } from '../types/training';
 
 export type ProgressionStatus =
   | 'first_time'
@@ -37,6 +38,20 @@ export function formatWeight(kg: number): string {
     : rounded.toFixed(2).replace(/\.?0+$/, '').replace('.', ',');
 }
 
+const LOWER_BODY_MUSCLES = new Set<MuscleGroup>([
+  'quads',
+  'glutes',
+  'hamstrings',
+  'adductors',
+  'calves',
+  'abs',
+]);
+
+function sexFactor(primaryMuscle: MuscleGroup | undefined, female: boolean): number {
+  if (!female) return 1;
+  return LOWER_BODY_MUSCLES.has(primaryMuscle ?? 'chest') ? 0.78 : 0.62;
+}
+
 export function calculateEffectiveLoadKg(params: {
   weightKg: number;
   weightUnit?: WeightUnit;
@@ -67,9 +82,12 @@ export function calculateE1Rm(
     weightUnit?: WeightUnit;
     userBodyweightKg?: number;
     bodyweightFactor?: number;
+    isTimeBased?: boolean;
   },
 ): number {
-  if (reps <= 0) return 0;
+  if (reps <= 0 || options?.isTimeBased) return 0;
+  // High-rep sets would unrealistically inflate the Epley estimate -> cap at 15.
+  const cappedReps = Math.min(reps, 15);
   const effectiveWeight = options?.weightUnit
     ? calculateEffectiveLoadKg({
         weightKg,
@@ -81,7 +99,7 @@ export function calculateE1Rm(
 
   if (effectiveWeight <= 0) return 0;
   if (reps === 1) return Math.round(effectiveWeight * 10) / 10;
-  return Math.round(effectiveWeight * (1 + reps / 30) * 10) / 10;
+  return Math.round(effectiveWeight * (1 + cappedReps / 30) * 10) / 10;
 }
 
 export function calibrateStartWeight(params: {
@@ -89,34 +107,48 @@ export function calibrateStartWeight(params: {
   stepKg: number;
   weightUnit: WeightUnit;
   userBodyweightKg?: number;
+  female?: boolean;
+  primaryMuscle?: MuscleGroup;
 }): number {
   const {
     defaultStartKg,
     stepKg,
     weightUnit,
     userBodyweightKg = 80,
+    female = false,
+    primaryMuscle,
   } = params;
 
   if (defaultStartKg === undefined || defaultStartKg <= 0) {
     return 0;
   }
 
-  const safeBw = userBodyweightKg > 35 ? userBodyweightKg : 80;
+  const safeBw = userBodyweightKg > 35 ? userBodyweightKg : female ? 64 : 80;
+
   if (weightUnit === 'assisted') {
-    return Math.max(stepKg, roundToStep(defaultStartKg * (safeBw / 80), stepKg));
+    // Assisted machines log the counterweight: more assistance = easier.
+    // Female restarters need realistically more assistance (never too little).
+    const assistance = female
+      ? roundToStep(defaultStartKg * 1.25, stepKg)
+      : roundToStep(defaultStartKg * (safeBw / 80), stepKg);
+    return Math.max(stepKg, assistance);
   }
 
-  // Gentle bodyweight scaling anchored at 80 kg = 1.0x
-  const factor = 0.5 + 0.5 * (safeBw / 80);
+  // Gentle bodyweight scaling anchored at 80 kg = 1.0x, plus sex-specific baseline.
+  const bwFactor = 0.5 + 0.5 * (safeBw / 80);
+  const factor = bwFactor * sexFactor(primaryMuscle, female);
   return Math.max(stepKg, roundToStep(defaultStartKg * factor, stepKg));
 }
 
 export function detectPlateau(
   history: LoggedExerciseEntry[],
   weightUnit: WeightUnit = 'total',
+  userBodyweightKg = 80,
 ): boolean {
-  if (history.length < 3) return false;
-  const [s0, s1, s2] = history;
+  // Ignore low-sleep / comeback sessions (deliberately altered load) for plateau scoring.
+  const comparable = history.filter((e) => !e.lowSleepMode && !e.comebackMode);
+  if (comparable.length < 3) return false;
+  const [s0, s1, s2] = comparable;
 
   const score = (entry: LoggedExerciseEntry) => {
     const e1rm =
@@ -124,7 +156,7 @@ export function detectPlateau(
       Math.max(
         0,
         ...entry.sets.map((s) =>
-          calculateE1Rm(s.weightKg, s.reps, { weightUnit }),
+          calculateE1Rm(s.weightKg, s.reps, { weightUnit, userBodyweightKg }),
         ),
       );
     const totalReps = entry.sets.reduce((sum, s) => sum + s.reps, 0);
@@ -140,12 +172,20 @@ export function detectPlateau(
   const b = score(s1);
   const c = score(s2);
 
+  // A fresh weight increase is progress, never a plateau.
+  const freshWeightIncrease =
+    weightUnit === 'assisted'
+      ? a.bestLoad > b.bestLoad // higher inverted load = less assistance = progress
+      : a.bestLoad > b.bestLoad;
+
   const improvedVsPrev1 =
     a.e1rm > b.e1rm || (a.bestLoad >= b.bestLoad && a.totalReps > b.totalReps);
   const improvedVsPrev2 =
     a.e1rm > c.e1rm || (a.bestLoad >= c.bestLoad && a.totalReps > c.totalReps);
   const prev1ImprovedVsPrev2 =
     b.e1rm > c.e1rm || (b.bestLoad >= c.bestLoad && b.totalReps > c.totalReps);
+
+  if (freshWeightIncrease) return false;
 
   return !improvedVsPrev1 && !improvedVsPrev2 && !prev1ImprovedVsPrev2;
 }
@@ -159,6 +199,8 @@ export function computeProgressionTarget(params: {
   weightUnit: WeightUnit;
   defaultStartKg?: number;
   userBodyweightKg?: number;
+  female?: boolean;
+  primaryMuscle?: MuscleGroup;
   lang?: 'de' | 'en';
 }): ProgressionResult {
   const {
@@ -170,9 +212,12 @@ export function computeProgressionTarget(params: {
     weightUnit,
     defaultStartKg,
     userBodyweightKg = 80,
+    female = false,
+    primaryMuscle,
     lang = 'de',
   } = params;
   const isEn = lang === 'en';
+  const safeBw = userBodyweightKg > 35 ? userBodyweightKg : female ? 64 : 80;
 
   const unitSuffix =
     weightUnit === 'per_hand'
@@ -196,7 +241,9 @@ export function computeProgressionTarget(params: {
       defaultStartKg,
       stepKg,
       weightUnit,
-      userBodyweightKg,
+      userBodyweightKg: safeBw,
+      female,
+      primaryMuscle,
     });
 
     if (weightUnit === 'bodyweight_plus') {
@@ -220,14 +267,14 @@ export function computeProgressionTarget(params: {
         badgeText: isEn ? 'Bodyweight' : 'Körpergewicht',
         headline: isEn
           ? `Bodyweight × ${minReps}–${maxReps} reps`
-          : `Körpergewicht (${formatWeight(userBodyweightKg)} kg) × ${minReps}–${maxReps} Wdh.`,
+          : `Körpergewicht (${formatWeight(safeBw)} kg) × ${minReps}–${maxReps} Wdh.`,
         isPlateau: false,
         isLargeJump: false,
       };
     }
 
     if (weightUnit === 'assisted' && startKg > 0) {
-      const eff = Math.max(5, Math.round(userBodyweightKg - startKg));
+      const eff = Math.max(5, Math.round(safeBw - startKg));
       return {
         status: 'first_time',
         suggestedWeightKg: startKg,
@@ -267,18 +314,24 @@ export function computeProgressionTarget(params: {
     };
   }
 
-  const repsList = validHistory.map((s) => s.reps).join(' / ');
-  const isPlateau = detectPlateau(historyNewestFirst, weightUnit);
+  const isPlateau = detectPlateau(historyNewestFirst, weightUnit, safeBw);
 
   // INVERTED COUNTERWEIGHT PROGRESSION (Assisted Pull-Ups / Assisted Dips)
   if (weightUnit === 'assisted') {
     const bestAssistance = Math.min(...validHistory.map((s) => s.weightKg));
     const setsAtBest = validHistory.filter((s) => s.weightKg === bestAssistance);
-    const effLoad = Math.max(5, Math.round(userBodyweightKg - bestAssistance));
     const lastSummary =
       bestAssistance === 0
-        ? `Letztes Mal: Freies Körpergewicht (${formatWeight(userBodyweightKg)} kg) · ${repsList}`
-        : `Letztes Mal: ${formatWeight(bestAssistance)} kg Hilfe (≈ ${effLoad} kg Last) · ${repsList}`;
+        ? isEn
+          ? `Last time: Free bodyweight (${formatWeight(safeBw)} kg) · ${validHistory
+              .map((s) => s.reps)
+              .join(' / ')}`
+          : `Letztes Mal: Freies Körpergewicht (${formatWeight(safeBw)} kg) · ${validHistory
+              .map((s) => s.reps)
+              .join(' / ')}`
+        : `${formatWeight(bestAssistance)}${unitSuffix} · ${validHistory
+            .map((s) => s.reps)
+            .join(' / ')}`;
 
     const hasEnoughSets = setsAtBest.length >= targetSets;
     const relevantSets = setsAtBest.slice(0, targetSets);
@@ -291,8 +344,10 @@ export function computeProgressionTarget(params: {
           status: 'build_reps',
           suggestedWeightKg: 0,
           suggestedReps: maxReps,
-          badgeText: 'Frei!',
-          headline: `0 kg Hilfe geknackt – freie Wiederholungen ausbauen!`,
+          badgeText: isEn ? 'Free!' : 'Frei!',
+          headline: isEn
+            ? `0 kg assist cracked — build free reps!`
+            : `0 kg Hilfe geknackt – freie Wiederholungen ausbauen!`,
           lastSummary,
           isPlateau: false,
           isLargeJump: false,
@@ -305,17 +360,21 @@ export function computeProgressionTarget(params: {
       );
       const nextEffLoad = Math.max(
         5,
-        Math.round(userBodyweightKg - nextAssistance),
+        Math.round(safeBw - nextAssistance),
       );
       return {
         status: 'increase_weight',
         suggestedWeightKg: nextAssistance,
         suggestedReps: minReps,
-        badgeText: `-${formatWeight(stepKg)} kg Hilfe`,
+        badgeText: `${isEn ? '-' : '-'}${formatWeight(stepKg)}${unitSuffix}`,
         headline:
           nextAssistance === 0
-            ? `Ziel heute: 0 kg Hilfe (Freies Körpergewicht!) × ${minReps}–${maxReps}`
-            : `Ziel heute: ${formatWeight(nextAssistance)} kg Hilfe (≈ ${nextEffLoad} kg Last) × ${minReps}–${maxReps}`,
+            ? isEn
+              ? `Target today: 0 kg assist (Free bodyweight!) × ${minReps}–${maxReps}`
+              : `Ziel heute: 0 kg Hilfe (Freies Körpergewicht!) × ${minReps}–${maxReps}`
+            : isEn
+              ? `Target today: ${formatWeight(nextAssistance)} kg assist (≈ ${nextEffLoad} kg load) × ${minReps}–${maxReps}`
+              : `Ziel heute: ${formatWeight(nextAssistance)} kg Hilfe (≈ ${nextEffLoad} kg Last) × ${minReps}–${maxReps}`,
         lastSummary,
         isPlateau: false,
         isLargeJump: false,
@@ -327,39 +386,49 @@ export function computeProgressionTarget(params: {
       status: 'build_reps',
       suggestedWeightKg: bestAssistance,
       suggestedReps: Math.max(minReps, Math.min(maxReps, lowestRep + 1)),
-      headline: `Ziel heute: ${formatWeight(bestAssistance)} kg Hilfe · +1–2 Wdh. schlagen`,
+      headline: isEn
+        ? `Target today: ${formatWeight(bestAssistance)} kg assist · beat +1–2 reps`
+        : `Ziel heute: ${formatWeight(bestAssistance)} kg Hilfe · +1–2 Wdh. schlagen`,
       lastSummary,
       isPlateau,
       isLargeJump: false,
     };
   }
 
-  // STANDARD & BODYWEIGHT_PLUS PROGRESSION
+  // STANDARD & BODYWEIGHT_PLUS — Dynamic Double Progression
   const topWeight = Math.max(...validHistory.map((s) => s.weightKg));
-  const setsAtTop = validHistory.filter((s) => s.weightKg === topWeight);
-  const lastSummary =
-    topWeight === 0 && weightUnit === 'bodyweight_plus'
-      ? isEn
-        ? `Last time: Bodyweight · ${repsList}`
-        : `Letztes Mal: Körpergewicht · ${repsList}`
-      : isEn
-        ? `Last time: ${formatWeight(topWeight)}${unitSuffix} · ${repsList}`
-        : `Letztes Mal: ${formatWeight(topWeight)}${unitSuffix} · ${repsList}`;
+  const lastSummary = `${validHistory
+    .map((s) => `${formatWeight(s.weightKg)}×${s.reps}`)
+    .join(' · ')}`;
 
   const isLargeJump = topWeight > 0 && stepKg / topWeight > 0.15;
   const unlockThreshold = isLargeJump ? maxReps + 2 : maxReps;
 
-  const hasEnoughSets = setsAtTop.length >= targetSets;
-  const relevantSets = setsAtTop.slice(0, targetSets);
-  const allHitUnlock =
-    hasEnoughSets && relevantSets.every((s) => s.reps >= unlockThreshold);
-  const allHitMax =
-    hasEnoughSets && relevantSets.every((s) => s.reps >= maxReps);
-  const finalTooEasyAtMax =
-    allHitMax && relevantSets[relevantSets.length - 1]?.rir === 'too_easy';
+  const topSet = validHistory[0];
+  const otherSets = validHistory.slice(1);
+  const hasLimit = validHistory.some((s) => s.rir === 'limit');
+  const topHitUnlock = topSet.reps >= unlockThreshold;
+  const othersStayInRange = otherSets.every((s) => s.reps >= minReps);
 
-  if (allHitUnlock || finalTooEasyAtMax) {
-    const nextWeight = roundToStep(topWeight + stepKg, stepKg);
+  const nextWeight = roundToStep(topWeight + stepKg, stepKg);
+
+  // 1) A limit set -> consolidate, never increase.
+  if (hasLimit) {
+    return {
+      status: 'consolidate',
+      suggestedWeightKg: topWeight,
+      suggestedReps: minReps,
+      headline: isEn
+        ? `Consolidate today: ${formatWeight(topWeight)}${unitSuffix} × min. ${minReps} clean reps`
+        : `Heute konsolidieren: ${formatWeight(topWeight)}${unitSuffix} × mind. ${minReps} saubere Wdh.`,
+      lastSummary,
+      isPlateau,
+      isLargeJump,
+    };
+  }
+
+  // 2) Top set unlocks AND all remaining work sets stay in range -> increase.
+  if (topHitUnlock && othersStayInRange) {
     return {
       status: 'increase_weight',
       suggestedWeightKg: nextWeight,
@@ -374,7 +443,8 @@ export function computeProgressionTarget(params: {
     };
   }
 
-  if (isLargeJump && allHitMax) {
+  // 3) Large jump guard: top set hit max but not the extra unlock reps.
+  if (isLargeJump && topSet.reps >= maxReps) {
     return {
       status: 'micro_reps',
       suggestedWeightKg: topWeight,
@@ -390,8 +460,8 @@ export function computeProgressionTarget(params: {
   }
 
   const avgReps =
-    relevantSets.reduce((acc, s) => acc + s.reps, 0) /
-    Math.max(1, relevantSets.length);
+    validHistory.reduce((acc, s) => acc + s.reps, 0) /
+    Math.max(1, validHistory.length);
 
   if (avgReps < minReps) {
     return {
@@ -409,9 +479,9 @@ export function computeProgressionTarget(params: {
 
   const highestLastRep = Math.min(
     maxReps,
-    Math.max(...relevantSets.map((s) => s.reps)),
+    Math.max(...validHistory.map((s) => s.reps)),
   );
-  const lowestLastRep = Math.min(...relevantSets.map((s) => s.reps));
+  const lowestLastRep = Math.min(...validHistory.map((s) => s.reps));
   const targetRep = Math.min(maxReps, lowestLastRep + 1);
 
   return {
@@ -433,6 +503,7 @@ export function computeProgressionTarget(params: {
  * - Respects machine-specific minimum meaningful load (e.g. >= 50 kg on Leg Press for an 80 kg lifter!)
  * - Respects exact equipment stepKg (2 kg dumbbells, 5 kg leg press plates, 2.5 kg Technogym knob)
  * - Collapses to 0 or 1 warmup set when working weight is close to the machine's entry threshold
+ * - Sex-scaled entry floors (female: ~62% upper / ~78% lower)
  */
 export function calculateWarmupSets(
   workingWeightKg: number,
@@ -440,6 +511,9 @@ export function calculateWarmupSets(
   options?: {
     weightUnit?: WeightUnit;
     minWarmupKg?: number;
+    userBodyweightKg?: number;
+    female?: boolean;
+    primaryMuscle?: MuscleGroup;
   },
 ): WarmupSet[] {
   const weightUnit = options?.weightUnit ?? 'total';
@@ -448,11 +522,12 @@ export function calculateWarmupSets(
   }
 
   const safeStep = stepKg > 0 ? stepKg : 2.5;
-  const defaultFloor = weightUnit === 'per_hand' ? 8 : 15;
-  const floorKg = Math.max(
+  const baseFloor = options?.minWarmupKg ?? (weightUnit === 'per_hand' ? 8 : 15);
+  const sexFloor = roundToStep(
+    baseFloor * sexFactor(options?.primaryMuscle, options?.female ?? false),
     safeStep,
-    roundToStep(options?.minWarmupKg ?? defaultFloor, safeStep),
   );
+  const floorKg = Math.max(safeStep, sexFloor);
 
   // Do not show silly light warmup sets if working weight isn't clearly above the machine's entry floor
   if (workingWeightKg <= floorKg + safeStep) {
@@ -478,4 +553,159 @@ export function calculateWarmupSets(
     { label: 'Satz 1', weightKg: w1, reps: 8 },
     { label: 'Satz 2', weightKg: w2, reps: 4 },
   ];
+}
+
+/**
+ * Reine Folgesatz-Gewichtslogik: Ausgangspunkt ist immer der gerade abgehakte
+ * Satz (`completedSet.weightKg + deltaKg`), nicht das bisherige Gewicht des
+ * jeweiligen Folgesatzes. Das neue Gewicht wird auf ALLE offenen Sätze nach
+ * dem abgehakten angewandt (kein Abbruch nach dem ersten offenen Satz).
+ */
+export function applyFollowSetAdjustment<
+  T extends {
+    id: string;
+    completed: boolean;
+    weightKg: number;
+    rir: 'too_easy' | 'optimal' | 'limit';
+  },
+>(params: {
+  sets: T[];
+  completedSetId: string;
+  deltaKg: number;
+  rir: 'too_easy' | 'limit';
+}): T[] {
+  const { sets, completedSetId, deltaKg, rir } = params;
+  const completedIdx = sets.findIndex((set) => set.id === completedSetId);
+  if (completedIdx < 0) return sets;
+  const completedSet = sets[completedIdx];
+  const nextWeight = Math.max(
+    0,
+    Math.round((completedSet.weightKg + deltaKg) * 100) / 100,
+  );
+  return sets.map((set, idx) => {
+    if (set.id === completedSetId) return { ...set, rir };
+    if (idx > completedIdx && !set.completed) {
+      return { ...set, weightKg: nextWeight };
+    }
+    return set;
+  });
+}
+
+const CHEST_PRESS_MACHINE_IDS = new Set([
+  'incline_chest_press',
+  'horizontal_chest_press',
+  'barbell_bench_press',
+  'barbell_incline_bench',
+]);
+const CHEST_PRESS_DUMBBELL_IDS = new Set(['db_incline_press', 'flat_db_press']);
+
+const SHOULDER_PRESS_MACHINE_IDS = new Set([
+  'shoulder_press_machine',
+  'barbell_ohp',
+]);
+const SHOULDER_PRESS_DUMBBELL_IDS = new Set([
+  'seated_db_shoulder_press',
+  'arnold_press',
+]);
+
+const LEG_PRESS_IDS = new Set(['leg_press_mid', 'leg_press_high']);
+const SQUAT_IDS = new Set(['barbell_back_squat', 'smith_squat', 'hack_squat']);
+const SINGLE_LEG_PRESS_IDS = new Set(['single_leg_press']);
+const BULGARIAN_IDS = new Set(['bulgarian_split_squat', 'db_lunges']);
+
+function estimateSquatToSingleLeg(
+  squatWeightKg: number,
+  toExercise: Exercise,
+  userBodyweightKg: number,
+): number {
+  // Konservativ: Zusatzlast pro Bein = 30 % der Kniebeuge minus 15 % Körpergewicht.
+  const totalAdded = Math.max(
+    0,
+    0.3 * squatWeightKg - 0.15 * userBodyweightKg,
+  );
+  // Ausfallschritte/KH-Varianten loggen pro Hand -> Zusatzlast halbieren.
+  return toExercise.weightUnit === 'per_hand' ? totalAdded / 2 : totalAdded;
+}
+
+function estimateSingleLegToSquat(
+  singleLegWeightKg: number,
+  fromExercise: Exercise,
+  userBodyweightKg: number,
+): number {
+  const totalAdded =
+    fromExercise.weightUnit === 'per_hand'
+      ? singleLegWeightKg * 2
+      : singleLegWeightKg;
+  return Math.max(0, (totalAdded + 0.15 * userBodyweightKg) / 0.3);
+}
+
+/**
+ * Reine biomechanische Gewichtsumrechnung für den "Besetzt"-Tausch, wenn die
+ * Ersatzübung noch keine eigene Historie hat. Liefert 0, wenn keine sinnvolle
+ * Zuordnung existiert (dann greift weiter der normale Tag-1-Startwert).
+ */
+export function estimateSwapWeightKg(params: {
+  fromExercise: Exercise;
+  toExercise: Exercise;
+  currentWeightKg: number;
+  userBodyweightKg?: number;
+}): number {
+  const {
+    fromExercise,
+    toExercise,
+    currentWeightKg,
+    userBodyweightKg = 80,
+  } = params;
+
+  if (currentWeightKg <= 0 || fromExercise.id === toExercise.id) return 0;
+
+  const from = fromExercise.id;
+  const to = toExercise.id;
+  const step = toExercise.stepKg > 0 ? toExercise.stepKg : 2.5;
+
+  let raw: number | null = null;
+
+  if (CHEST_PRESS_MACHINE_IDS.has(from) && CHEST_PRESS_DUMBBELL_IDS.has(to)) {
+    raw = currentWeightKg * 0.4; // Maschine/LH -> KH pro Hand
+  } else if (
+    CHEST_PRESS_DUMBBELL_IDS.has(from) &&
+    CHEST_PRESS_MACHINE_IDS.has(to)
+  ) {
+    raw = currentWeightKg * 2.1; // KH pro Hand -> Maschine/LH
+  } else if (
+    SHOULDER_PRESS_MACHINE_IDS.has(from) &&
+    SHOULDER_PRESS_DUMBBELL_IDS.has(to)
+  ) {
+    raw = currentWeightKg * 0.41; // Maschine/LH-Schulter -> KH pro Hand
+  } else if (
+    SHOULDER_PRESS_DUMBBELL_IDS.has(from) &&
+    SHOULDER_PRESS_MACHINE_IDS.has(to)
+  ) {
+    raw = currentWeightKg / 0.41; // KH-Schulter pro Hand -> Maschine/LH
+  } else if (LEG_PRESS_IDS.has(from) && SQUAT_IDS.has(to)) {
+    raw = currentWeightKg * 0.42; // Beinpresse -> Back/Hack Squat
+  } else if (SQUAT_IDS.has(from) && LEG_PRESS_IDS.has(to)) {
+    raw = currentWeightKg / 0.42; // Squat -> Beinpresse
+  } else if (LEG_PRESS_IDS.has(from) && SINGLE_LEG_PRESS_IDS.has(to)) {
+    raw = currentWeightKg * 0.5; // Beinpresse -> einbeinige Beinpresse
+  } else if (SINGLE_LEG_PRESS_IDS.has(from) && LEG_PRESS_IDS.has(to)) {
+    raw = currentWeightKg / 0.5; // einbeinige Beinpresse -> Beinpresse
+  } else if (SQUAT_IDS.has(from) && BULGARIAN_IDS.has(to)) {
+    raw = estimateSquatToSingleLeg(
+      currentWeightKg,
+      toExercise,
+      userBodyweightKg,
+    );
+  } else if (BULGARIAN_IDS.has(from) && SQUAT_IDS.has(to)) {
+    raw = estimateSingleLegToSquat(
+      currentWeightKg,
+      fromExercise,
+      userBodyweightKg,
+    );
+  }
+
+  if (raw === null || raw <= 0) return 0;
+
+  // Erstwechsel: 10 % Sicherheitsabschlag, dann auf Ziel-stepKg runden.
+  return Math.max(0, roundToStep(raw * 0.9, step));
 }

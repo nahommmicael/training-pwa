@@ -1,5 +1,10 @@
 import { SEED_EXERCISES, SEED_TEMPLATES } from '../../db/seedPlanV2';
-import { MUSCLE_LABELS, type MuscleGroup, type TemplateSlot } from '../../types/training';
+import { MUSCLE_LABELS, type Exercise, type MuscleGroup, type TemplateSlot } from '../../types/training';
+import { estimateWorkoutMinutes } from '../../engine/workoutActions';
+
+const SEED_EXERCISES_MAP = new Map<string, Exercise>(
+  SEED_EXERCISES.map((ex) => [ex.id, ex]),
+);
 
 export type CatalogEntry = {
   name: string;
@@ -398,16 +403,14 @@ const STRUCTURED_PLANS: Record<
 };
 
 export function estimateDuration(slots: Slot[], entry = false) {
-  const rest = slots.reduce((n, s) => n + Math.max(0, s.targetSets - 1) * s.restSeconds, 0);
-  const work = slots.reduce(
-    (n, s) => n + s.targetSets * (catalog.get(s.primaryExerciseId)?.isUnilateral ? 2 : 1),
-    0,
-  );
-  const fixed = rest + (entry ? 300 : 0);
-  const moves = Math.max(0, slots.length - 1);
-  const min = Math.floor((480 + fixed + 40 * work + 90 * moves) / 300) * 5;
-  const max = Math.ceil((720 + fixed + 60 * work + 180 * moves) / 300) * 5;
-  return { min, max, mid: Math.round((min + max) / 2), text: `${min}–${max} Min.` };
+  const mid = estimateWorkoutMinutes(
+    slots,
+    'normal',
+    SEED_EXERCISES_MAP,
+  ) + (entry ? 5 : 0);
+  const min = Math.max(5, Math.floor((mid * 0.85) / 5) * 5);
+  const max = Math.max(min + 5, Math.ceil((mid * 1.15) / 5) * 5);
+  return { min, max, mid, text: `${min}–${max} Min.` };
 }
 
 function buildStructured(kind: keyof typeof STRUCTURED_PLANS, level: Level): OnboardingPlan {

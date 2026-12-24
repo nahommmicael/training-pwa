@@ -1,6 +1,6 @@
 import { MotionDisclosure } from '../ui/MotionDisclosure';
 import { SlidingSegmentedControl } from '../ui/SlidingSegmentedControl';
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   ArrowRight,
   CalendarClock,
@@ -30,6 +30,7 @@ import { calculateRolling7DayWeight, calculateWaistDelta } from '../../engine/re
 import {
   applyDayTemplateChoiceInWeek,
   applyDominoShiftInWeek,
+  autoBalanceWeekSchedule,
   buildAutoBalancedDayTemplates,
   checkComebackBreak,
   checkTimeRecoveryStatus,
@@ -43,6 +44,7 @@ import {
   calculateWeeklyStreak,
   getTodayTargetsInReach,
 } from '../../engine/standards';
+import { evaluateCoachInsight, dismissCoachInsight } from '../../engine/insights';
 import {
   estimateWorkoutMinutes,
   exportFullBackup,
@@ -125,7 +127,16 @@ export const HomeView: React.FC<HomeViewProps> = ({
   const [backupBusy, setBackupBusy] = useState(false);
   const [exercisePreviewExpanded, setExercisePreviewExpanded] = useState(false);
 
-  const now = useMemo(() => new Date(), []);
+  const [now, setNow] = useState(() => new Date());
+  useEffect(() => {
+    const refresh = () => setNow(new Date());
+    const timer = window.setInterval(refresh, 30000);
+    document.addEventListener('visibilitychange', refresh);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', refresh);
+    };
+  }, []);
   const todayFullDate = useMemo(() => formatGermanFullDate(now), [now]);
   const todayKey = useMemo(() => toLocalDateKey(now), [now]);
 
@@ -143,11 +154,13 @@ export const HomeView: React.FC<HomeViewProps> = ({
         forcedTrainingDates: settings.forcedTrainingDates,
         trainingWeekdays: settings.trainingWeekdays,
         planStartDateKey: settings.planStartDateKey,
+        exercisesMap,
       }),
     [
       now,
       logs,
       sortedTemplates,
+      exercisesMap,
       settings.nextTemplateId,
       settings.templateQueue,
       settings.hasCustomQueue,
@@ -199,6 +212,34 @@ export const HomeView: React.FC<HomeViewProps> = ({
       userBodyweightKg,
     });
   }, [activeTemplate, logs, exercisesMap, userBodyweightKg]);
+
+  const [coachDismissed, setCoachDismissed] = useState<Record<string, number>>({});
+  const coachInsight = useMemo(() => {
+    if (activeWorkout) return null;
+    return evaluateCoachInsight({
+      logs,
+      templates: sortedTemplates,
+      exercisesMap,
+      schedule,
+      bodyMetrics,
+      nowMs: now.getTime(),
+      dismissedMap: coachDismissed,
+      lang: language,
+    });
+  }, [
+    activeWorkout,
+    logs,
+    sortedTemplates,
+    exercisesMap,
+    schedule,
+    bodyMetrics,
+    now,
+    coachDismissed,
+    language,
+  ]);
+
+  const todayIsSunday =
+    schedule.days.find((d) => d.isToday)?.dayIndex === 6;
 
   const weightSummary = useMemo(
     () => calculateRolling7DayWeight(bodyMetrics),
@@ -400,21 +441,37 @@ export const HomeView: React.FC<HomeViewProps> = ({
     });
   };
 
-  const handleAutoBalanceWeek = async () => {
-    const balancedMap = buildAutoBalancedDayTemplates({
-      openDateKeys: currentOpenDateKeys,
-      completedTemplateIdsThisWeek,
-      queueIds: schedule.templateQueue,
-      templates: sortedTemplates,
-    });
+  const autoBalanceResult = useMemo(
+    () =>
+      autoBalanceWeekSchedule({
+        days: schedule.days,
+        openDateKeys: currentOpenDateKeys,
+        currentDayTemplates: currentOpenDayTemplates,
+        queueIds: schedule.templateQueue,
+        templates: sortedTemplates,
+        exercisesMap,
+        todayIndex: schedule.days.findIndex((d) => d.dateKey === todayKey),
+      }),
+    [
+      schedule.days,
+      currentOpenDateKeys,
+      currentOpenDayTemplates,
+      schedule.templateQueue,
+      sortedTemplates,
+      exercisesMap,
+      todayKey,
+    ],
+  );
 
-    const firstOpenDate = currentOpenDateKeys[0];
+  const handleAutoBalanceWeek = async () => {
+    if (!autoBalanceResult.changed) return;
+    const firstOpenDate = autoBalanceResult.activeDates[0];
     const nextQueue =
-      firstOpenDate && balancedMap[firstOpenDate]
+      firstOpenDate && autoBalanceResult.dayTemplates[firstOpenDate]
         ? reorderQueueForChoice(
             sortedTemplates,
             schedule.templateQueue,
-            balancedMap[firstOpenDate],
+            autoBalanceResult.dayTemplates[firstOpenDate],
             settings.nextTemplateId,
           )
         : schedule.templateQueue;
@@ -425,8 +482,8 @@ export const HomeView: React.FC<HomeViewProps> = ({
       templateQueue: nextQueue,
       weeklyOverride: {
         weekKey: schedule.weekKey,
-        activeDates: currentOpenDateKeys,
-        dayTemplates: balancedMap,
+        activeDates: autoBalanceResult.activeDates,
+        dayTemplates: autoBalanceResult.dayTemplates,
       },
     });
   };
@@ -553,18 +610,13 @@ export const HomeView: React.FC<HomeViewProps> = ({
 
       {/* Labor-Style 7-Day Week Panel with Main-App Glass Surface */}
       <section className="apple-surface rounded-[24px] p-4 space-y-3 cascade-2">
-        <div className="flex items-center justify-between gap-2">
-          <div className="flex items-center gap-2 min-w-0">
-            <strong className="text-[14px] font-semibold text-white tabular-nums">
-              {m.home.weekGoal} · {schedule.weekTarget}×
-            </strong>
-            {streakStats.streakWeeks > 0 && (
-              <span className="text-[12px] text-ink-secondary tabular-nums">
-                · {streakStats.streakWeeks}{' '}
-                {language === 'en' ? 'wk streak' : 'Wo. Serie'}
-              </span>
-            )}
-          </div>
+        <div className="flex items-center justify-end gap-2">
+          {streakStats.streakWeeks > 0 && (
+            <span className="text-[12px] text-ink-secondary tabular-nums">
+              {streakStats.streakWeeks}{' '}
+              {language === 'en' ? 'wk streak' : 'Wo. Serie'}
+            </span>
+          )}
           <button
             type="button"
             onClick={() => setWeekPlannerOpen(true)}
@@ -755,10 +807,57 @@ export const HomeView: React.FC<HomeViewProps> = ({
               }
               className="shrink-0 rounded-full bg-white/[0.1] px-3 py-1.5 text-[12px] font-semibold text-white active:bg-white/[0.16]"
             >
-              Tauschen
+              {language === 'en' ? 'Swap' : 'Tauschen'}
             </button>
           </div>
         )}
+
+      {/* Zentrale Coach-Insight (max. 1 ruhiger Impuls) */}
+      {coachInsight && (
+        <section className="apple-surface rounded-[22px] p-4 space-y-2.5">
+          <div className="flex items-start gap-2.5">
+            <Sparkles className="mt-0.5 h-4 w-4 shrink-0" style={{ color: 'var(--app-action)' }} />
+            <div className="min-w-0">
+              <p className="text-[14px] font-semibold text-white">
+                {coachInsight.headline}
+              </p>
+              <p className="mt-1 text-[12.5px] leading-relaxed text-ink-secondary">
+                {coachInsight.body}
+              </p>
+            </div>
+          </div>
+          <div className="flex items-center justify-end gap-2">
+            {coachInsight.action && (
+              <button
+                type="button"
+                onClick={() => {
+                  if (coachInsight.action === 'low_sleep') {
+                    setSessionMode('low_sleep');
+                  } else if (coachInsight.action === 'open_plan') {
+                    setWeekPlannerOpen(true);
+                  } else if (coachInsight.action === 'swap' && timeRecovery.suggestedTemplate) {
+                    void handleSelectTemplateForToday(timeRecovery.suggestedTemplate.id, false);
+                  }
+                }}
+                className="rounded-full px-3 py-1.5 text-[12px] font-semibold text-white active:opacity-70"
+                style={{ backgroundColor: 'rgba(var(--app-action-rgb), 0.16)' }}
+              >
+                {coachInsight.actionLabel ?? (language === 'en' ? 'Ok' : 'Ok')}
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => {
+                dismissCoachInsight(coachInsight.kind);
+                setCoachDismissed((d) => ({ ...d, [coachInsight.kind]: now.getTime() }));
+              }}
+              className="text-[12px] font-medium text-ink-secondary active:text-white"
+            >
+              {language === 'en' ? 'Dismiss' : 'Wegwischen'}
+            </button>
+          </div>
+        </section>
+      )}
 
       {/* LIVE SESSION CARD (replaces Hero Card while a workout is minimized) */}
       {activeWorkout && onResumeWorkout ? (
@@ -1453,14 +1552,14 @@ export const HomeView: React.FC<HomeViewProps> = ({
           {(currentOpenDateKeys.includes(todayKey) ||
             schedule.hasCustomWeekOverride) && (
             <div className="flex items-center justify-between px-1 pt-0.5">
-              {currentOpenDateKeys.includes(todayKey) ? (
+              {currentOpenDateKeys.includes(todayKey) && !todayIsSunday ? (
                 <button
                   type="button"
                   onClick={() => void handleDominoShiftToday()}
                   className="inline-flex items-center gap-1.5 text-[13px] font-medium text-accent-blue active:opacity-70"
                 >
                   <CalendarClock className="h-3.5 w-3.5" />
-                  Heute auf morgen schieben
+                  {language === 'en' ? 'Move today to tomorrow' : 'Heute auf morgen schieben'}
                 </button>
               ) : (
                 <span />

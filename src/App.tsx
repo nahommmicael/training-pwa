@@ -182,6 +182,7 @@ function AppInner() {
     () => getLatestUserBodyweightKg(bodyMetrics),
     [bodyMetrics],
   );
+  const female = activeProfile?.bodyForm === 'female';
 
   const handleAdjustRestTimer = useCallback(
     async (deltaSec: number) => {
@@ -344,6 +345,7 @@ function AppInner() {
                   allExercises={exercises}
                   logs={logs}
                   userBodyweightKg={userBodyweightKg}
+                  female={female}
                   onMinimize={() => setWorkoutMinimized(true)}
                   onRequestFinish={handleFinishWorkout}
                   onDiscardWorkout={handleDiscardWorkout}

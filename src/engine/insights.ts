@@ -1,0 +1,301 @@
+import type {
+  BodyMetric,
+  Exercise,
+  MuscleGroup,
+  WorkoutLog,
+  WorkoutTemplate,
+} from '../types/training';
+import type { WeeklyScheduleResult } from './schedule';
+import { computeTemplateMuscleOverlap } from './schedule';
+import { calculateE1Rm } from './progression';
+
+export type CoachInsightKind =
+  | 'recovery_guard'
+  | 'deload'
+  | 'plateau'
+  | 'symmetry'
+  | 'strength_win';
+
+export interface CoachInsight {
+  kind: CoachInsightKind;
+  headline: string;
+  body: string;
+  /** Deterministischer Aktions-Typ; HomeView mappt ihn auf eine 1-Tap-Aktion. */
+  action?: 'swap' | 'low_sleep' | 'open_plan';
+  actionLabel?: string;
+}
+
+const COOLDOWN_KEY = 'coach-insight-cooldown';
+
+function hoursSinceLastOfLatest(latest: WorkoutLog, nowMs: number): number {
+  return (nowMs - latest.finishedAt) / 3600000;
+}
+
+function bigMuscleGroup(m: MuscleGroup): string {
+  switch (m) {
+    case 'chest_upper':
+    case 'chest':
+      return 'chest';
+    case 'lats':
+    case 'upper_back':
+      return 'back';
+    case 'side_delts':
+    case 'rear_delts':
+    case 'front_delts':
+      return 'shoulders';
+    case 'quads':
+      return 'quads';
+    case 'hamstrings':
+      return 'hamstrings';
+    default:
+      return m;
+  }
+}
+
+function readCooldown(): { until: number; seen: string[] } {
+  try {
+    const raw = JSON.parse(localStorage.getItem(COOLDOWN_KEY) ?? '{}');
+    return { until: raw.until ?? 0, seen: raw.seen ?? [] };
+  } catch {
+    return { until: 0, seen: [] };
+  }
+}
+
+function writeCooldown(until: number, seen: string[]) {
+  try {
+    localStorage.setItem(COOLDOWN_KEY, JSON.stringify({ until, seen }));
+  } catch {
+    /* session-only */
+  }
+}
+
+export function evaluateCoachInsight(params: {
+  logs: WorkoutLog[];
+  templates: WorkoutTemplate[];
+  exercisesMap: Map<string, Exercise>;
+  schedule: WeeklyScheduleResult;
+  bodyMetrics: BodyMetric[];
+  nowMs?: number;
+  dismissedMap?: Record<string, number>;
+  lang?: 'de' | 'en';
+}): CoachInsight | null {
+  const {
+    logs,
+    templates,
+    exercisesMap,
+    nowMs = Date.now(),
+    dismissedMap = {},
+    lang = 'de',
+  } = params;
+
+  const isEn = lang === 'en';
+
+  // Kein Impuls, wenn zuletzt weggewischt und Cooldown aktiv ist (3–7 Tage).
+  const cd = readCooldown();
+  if (cd.until > nowMs) return null;
+
+  // ---- Regel 1: Regenerations-Wächter ----
+  const sorted = [...logs].sort((a, b) => a.finishedAt - b.finishedAt);
+  const byDay = new Map<string, WorkoutLog[]>();
+  for (const log of sorted) {
+    const key = new Date(log.finishedAt).toDateString();
+    const arr = byDay.get(key) ?? [];
+    arr.push(log);
+    byDay.set(key, arr);
+  }
+  const consecutive = (() => {
+    const keys = [...byDay.keys()].sort();
+    let best = 0;
+    let run = 0;
+    for (let i = 0; i < keys.length; i++) {
+      const cur = new Date(keys[i]).getTime();
+      const prev = i > 0 ? new Date(keys[i - 1]).getTime() : 0;
+      if (i === 0 || cur - prev === 86400000) run += 1;
+      else run = 1;
+      best = Math.max(best, run);
+    }
+    return best;
+  })();
+
+  const latest = sorted[sorted.length - 1];
+  const lastTpl = templates.find((t) => t.id === latest?.templateId);
+  const nextTpl = templates.find(
+    (t) =>
+      t.id !== latest?.templateId &&
+      !computeTemplateMuscleOverlap(lastTpl, t, exercisesMap).conflict,
+  );
+
+  const muscleConflictUnder42h =
+    latest &&
+    hoursSinceLastOfLatest(latest, nowMs) < 42 &&
+    nextTpl === undefined;
+
+  if (consecutive >= 4 || muscleConflictUnder42h) {
+    const insight: CoachInsight = {
+      kind: 'recovery_guard',
+      headline: isEn ? 'Recovery guard' : 'Regenerations-Wächter',
+      body: isEn
+        ? `${consecutive} training days in a row. Muscles grow during rest — a swap or shift gives you more recovery.`
+        : `${consecutive} Trainingstage am Stück. Muskeln wachsen in der Pause – ein Tausch oder Verschieben bringt Erholung.`,
+      action: nextTpl ? 'swap' : 'open_plan',
+      actionLabel: isEn ? (nextTpl ? 'Swap' : 'Plan') : nextTpl ? 'Tauschen' : 'Plan',
+    };
+    if (dismissedMap[insight.kind]) return null;
+    return insight;
+  }
+
+  // ---- Regel 2: Ermüdungs-/Deload-Hinweis (Bell et al.) ----
+  const recent14 = sorted.filter((l) => l.finishedAt >= nowMs - 14 * 86400000);
+  const limitSets = recent14
+    .flatMap((l) => l.entries)
+    .flatMap((e) => e.sets)
+    .filter((s) => s.rir === 'limit').length;
+  const totalSets = recent14
+    .flatMap((l) => l.entries)
+    .flatMap((e) => e.sets).length;
+  const limitRatio = totalSets > 0 ? limitSets / totalSets : 0;
+
+  const regressions: string[] = [];
+  const pctByEx = new Map<string, Array<{ ts: number; e1: number }>>();
+  for (const log of sorted) {
+    for (const entry of log.entries) {
+      const ex = exercisesMap.get(entry.exerciseId);
+      const e1 = entry.bestE1Rm || Math.max(
+        0,
+        ...entry.sets.map((s) =>
+          calculateE1Rm(s.weightKg, s.reps, {
+            weightUnit: ex?.weightUnit,
+            bodyweightFactor: ex?.bodyweightFactor,
+          }),
+        ),
+      );
+      if (e1 > 0) {
+        const list = pctByEx.get(entry.exerciseId) ?? [];
+        list.push({ ts: log.finishedAt, e1 });
+        pctByEx.set(entry.exerciseId, list);
+      }
+    }
+  }
+  for (const [id, list] of pctByEx) {
+    if (list.length < 2) continue;
+    const twoWeeksAgo = nowMs - 14 * 86400000;
+    const recent = list.filter((p) => p.ts >= twoWeeksAgo);
+    const before = list.filter((p) => p.ts < twoWeeksAgo);
+    if (!recent.length || !before.length) continue;
+    const beforeBest = Math.max(...before.map((p) => p.e1));
+    const recentBest = Math.max(...recent.map((p) => p.e1));
+    if (recentBest < beforeBest * 0.95) regressions.push(id);
+  }
+
+  if (limitRatio >= 0.4 || regressions.length >= 2) {
+    const insight: CoachInsight = {
+      kind: 'deload',
+      headline: isEn ? 'Recovery flag' : 'Ermüdung erkannt',
+      body: isEn
+        ? 'Recent sets are often at the limit (or a few lifts dipped). A lighter deload week (−40–50% volume, same weight) restores progress.'
+        : 'Viele Sätze am Limit (oder ein paar Lifts sackten). Eine leichte Deload-Woche (−40–50 % Volumen, gleiches Gewicht) bringt dich wieder voran.',
+      action: 'low_sleep',
+      actionLabel: isEn ? 'Low sleep' : 'Wenig Schlaf',
+    };
+    if (dismissedMap[insight.kind]) return null;
+    return insight;
+  }
+
+  // ---- Regel 3: Plateau-Coach ----
+  const threeWeeksAgo = nowMs - 21 * 86400000;
+  const plateauCandidates: string[] = [];
+  for (const id of pctByEx.keys()) {
+    const ex = exercisesMap.get(id);
+    if (!ex) continue;
+    const list = pctByEx.get(id)!;
+    const normalSessions = list.filter((p) => p.ts >= threeWeeksAgo);
+    if (normalSessions.length >= 3) {
+      const sortedAsc = [...list].sort((a, b) => a.ts - b.ts);
+      const lastThree = sortedAsc.slice(-3);
+      const maxE1 = Math.max(...lastThree.map((p) => p.e1));
+      const minE1 = Math.min(...lastThree.map((p) => p.e1));
+      if (maxE1 - minE1 < 1.0) plateauCandidates.push(id);
+    }
+  }
+  if (plateauCandidates.length > 0) {
+    const insight: CoachInsight = {
+      kind: 'plateau',
+      headline: isEn ? 'Plateau detector' : 'Plateau-Coach',
+      body: isEn
+        ? `${exercisesMap.get(plateauCandidates[0])?.name ?? 'An exercise'} has stalled for 3+ sessions. Next step: add +1 rep or technical variation.`
+        : `${exercisesMap.get(plateauCandidates[0])?.name ?? 'Eine Übung'} stagniert seit 3+ Einheiten. Nächster Schritt: +1 Wdh. oder technische Variation.`,
+    };
+    if (!dismissedMap[insight.kind]) return insight;
+  }
+
+  // ---- Regel 4: 28-Tage-Symmetrie (0.5× fractional) ----
+  const twentyEightAgo = nowMs - 28 * 86400000;
+  const load = new Map<string, { push: number; pull: number }>();
+  for (const log of sorted) {
+    if (log.finishedAt < twentyEightAgo) continue;
+    for (const entry of log.entries) {
+      const ex = exercisesMap.get(entry.exerciseId);
+      if (!ex) continue;
+      const prim = bigMuscleGroup(ex.primaryMuscle);
+      const eff = entry.sets.reduce((sum, s) => sum + (s.rir === 'limit' ? 0.5 : 1), 0);
+      const g = load.get(entry.exerciseId) ?? { push: 0, pull: 0 };
+      if (['chest', 'shoulders', 'triceps', 'quads'].includes(prim)) g.push += eff;
+      else if (['back', 'biceps', 'hamstrings', 'glutes'].includes(prim)) g.pull += eff;
+      load.set(entry.exerciseId, g);
+    }
+  }
+  let push28 = 0;
+  let pull28 = 0;
+  for (const g of load.values()) {
+    push28 += g.push;
+    pull28 += g.pull;
+  }
+  const ratio28 = push28 > 0 && pull28 > 0 ? push28 / pull28 : 1;
+  if ((push28 >= 6 && pull28 >= 6) && (ratio28 > 1.8 || ratio28 < 0.55)) {
+    const insight: CoachInsight = {
+      kind: 'symmetry',
+      headline: isEn ? 'Balance radar' : 'Symmetrie-Radar',
+      body: isEn
+        ? `Push:Pull ratio ${ratio28.toFixed(1)} over 28 days. A small nudge toward ${ratio28 > 1 ? 'pull' : 'push'} keeps posture balanced.`
+        : `Push:Pull-Verhältnis ${ratio28.toFixed(1)} über 28 Tage. Ein kleiner Anstoß Richtung ${ratio28 > 1 ? 'Ziehen' : 'Drücken'} hält die Haltung im Lot.`,
+      action: 'open_plan',
+      actionLabel: isEn ? 'Plan' : 'Plan',
+    };
+    if (!dismissedMap[insight.kind]) return insight;
+  }
+
+  // ---- Regel 5: Positives Kraft-Plus (faktenbasiert) ----
+  const fourWeeksAgo = nowMs - 28 * 86400000;
+  const winners: string[] = [];
+  for (const id of pctByEx.keys()) {
+    const list = pctByEx.get(id)!;
+    const recent = list.filter((p) => p.ts >= fourWeeksAgo);
+    const before = list.filter((p) => p.ts < fourWeeksAgo);
+    if (!recent.length || !before.length) continue;
+    const beforeBest = Math.max(...before.map((p) => p.e1));
+    const recentBest = Math.max(...recent.map((p) => p.e1));
+    if (beforeBest > 0 && recentBest >= beforeBest * 1.05) winners.push(id);
+  }
+  if (winners.length > 0) {
+    const insight: CoachInsight = {
+      kind: 'strength_win',
+      headline: isEn ? 'Real progress' : 'Echtes Plus',
+      body: isEn
+        ? `${exercisesMap.get(winners[0])?.name ?? 'A lift'} climbed steadily over 4–6 weeks. That’s measurable strength progress.`
+        : `${exercisesMap.get(winners[0])?.name ?? 'Ein Lift'} steigt seit 4–6 Wochen stetig. Das ist messbarer Kraftzuwachs.`,
+    };
+    if (!dismissedMap[insight.kind]) return insight;
+  }
+
+  return null;
+}
+
+export function dismissCoachInsight(kind: CoachInsightKind, nowMs: number = Date.now()) {
+  const cd = readCooldown();
+  const until = nowMs + 3 + Math.floor(Math.random() * 5) * 86400000;
+  writeCooldown(until, [...cd.seen, kind]);
+}
+
+export function isInsightOnCooldown(nowMs: number = Date.now()): boolean {
+  return readCooldown().until > nowMs;
+}

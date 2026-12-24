@@ -23,64 +23,114 @@ import type {
 export function resolveSlotForSessionMode(
   slot: Pick<TemplateSlot, 'targetSets' | 'restSeconds' | 'warmupEnabled'>,
   sessionMode: SessionMode = 'normal',
-): { targetSets: number; restSeconds: number } {
+  ctx?: { index?: number; planTargetSets?: number[] },
+): { targetSets: number; restSeconds: number; warmupEnabled: boolean } {
   const baseSets = Math.max(0, slot.targetSets);
   const baseRest = Math.max(0, slot.restSeconds);
+  const warmupEnabled = Boolean(slot.warmupEnabled);
+  const isCompound = warmupEnabled || baseRest >= 120;
 
   if (sessionMode === 'low_sleep') {
     return {
       targetSets: baseSets > 0 ? Math.max(1, baseSets - 1) : 0,
       restSeconds: baseRest,
+      warmupEnabled,
     };
   }
 
   if (sessionMode === 'express') {
-    const expressSets = slot.warmupEnabled
-      ? Math.min(3, baseSets)
-      : baseSets > 2
-        ? baseSets - 1
-        : baseSets;
-    const expressRestCap = baseRest >= 120 ? 90 : 60;
+    // Streng sichtbar Zeit sparen: Verbund max 60 s, Isolation max 45 s Pause.
+    const capRest = isCompound ? 60 : 45;
+    let expressSets = baseSets;
+    if (baseSets >= 3) expressSets = baseSets - 1;
+
+    // Warm-ups nur im allerersten Slot behalten.
+    const keepWarmup = ctx ? (ctx.index ?? 0) === 0 && warmupEnabled : warmupEnabled;
+
+    // Reine 2-Satz-Pläne: hintere Isolations-Slots auf 1 Satz komprimieren.
+    const planTargetSets = ctx?.planTargetSets ?? [];
+    const isTwoSetPlan =
+      planTargetSets.length > 1 && planTargetSets.every((s) => s <= 2);
+    if (
+      isTwoSetPlan &&
+      expressSets > 1 &&
+      (ctx?.index ?? 0) > 0 &&
+      !isCompound
+    ) {
+      expressSets = 1;
+    }
+
     return {
       targetSets: expressSets,
-      restSeconds: Math.min(baseRest, expressRestCap),
+      restSeconds: Math.min(baseRest, capRest),
+      warmupEnabled: keepWarmup,
     };
   }
 
-  return {
-    targetSets: baseSets,
-    restSeconds: baseRest,
-  };
+  return { targetSets: baseSets, restSeconds: baseRest, warmupEnabled };
 }
 
 export function estimateWorkoutMinutes(
-  slots: Array<Pick<TemplateSlot, 'targetSets' | 'restSeconds' | 'warmupEnabled'>>,
+  slots: Array<
+    Pick<
+      TemplateSlot,
+      | 'targetSets'
+      | 'restSeconds'
+      | 'warmupEnabled'
+      | 'primaryExerciseId'
+      | 'supersetWithNext'
+    >
+  >,
   sessionMode: SessionMode = 'normal',
+  exercisesMap?: Map<string, Exercise>,
 ): number {
   if (slots.length === 0) return 0;
 
+  const planTargetSets = slots.map((s) => s.targetSets);
   let mins = 0;
-  for (const slot of slots) {
+
+  // Global ~2 min Warm-up (nur wenn angefragt; Express streicht zusätzliche Warm-ups).
+  if (sessionMode !== 'express' && slots.some((s) => s.warmupEnabled)) {
+    mins += 2;
+  }
+
+  // ~1,3 min Wechselzeit pro Übung.
+  mins += Math.max(0, slots.length - 1) * 1.3;
+
+  for (let i = 0; i < slots.length; i++) {
+    const slot = slots[i];
     const { targetSets, restSeconds } = resolveSlotForSessionMode(
       slot,
       sessionMode,
+      { index: i, planTargetSets },
     );
     if (targetSets <= 0) continue;
 
-    const workAndSetupMin =
-      (slot.warmupEnabled ? 3.5 : 2.0) + targetSets * 0.85;
-    const restTotalMin = Math.max(0, targetSets - 1) * (restSeconds / 60);
-    mins += workAndSetupMin + restTotalMin;
+    const ex = slot.primaryExerciseId
+      ? exercisesMap?.get(slot.primaryExerciseId)
+      : undefined;
+    // Unilaterale Übungen brauchen ~40 % mehr Arbeitszeit (L+R).
+    const workFactor = ex?.isUnilateral ? 1.4 : 1.0;
+    const workMin = targetSets * 1.0 * workFactor;
+
+    let restMin = (Math.max(0, targetSets - 1) * restSeconds) / 60;
+    // Supersatz: Pause zum Partner um ~35 % komprimieren.
+    if (slot.supersetWithNext) restMin *= 0.65;
+
+    mins += workMin + restMin;
   }
 
   return Math.max(5, Math.round(mins / 5) * 5);
 }
 
-export function getLatestUserBodyweightKg(metrics: BodyMetric[]): number {
+export function getLatestUserBodyweightKg(
+  metrics: BodyMetric[],
+  female = false,
+): number {
   const withWeight = [...metrics]
     .filter((m) => typeof m.weightKg === 'number' && m.weightKg > 35)
     .sort((a, b) => b.date.localeCompare(a.date));
-  return withWeight[0]?.weightKg ?? 80;
+  return withWeight[0]?.weightKg ?? (female ? 64 : 80);
 }
 
 export function getHistoryForExercise(
@@ -92,7 +142,7 @@ export function getHistoryForExercise(
   for (const log of sortedLogs) {
     for (const entry of log.entries) {
       if (entry.exerciseId === exerciseId && entry.sets.length > 0) {
-        results.push(entry);
+        results.push({ ...entry, finishedAt: entry.finishedAt ?? log.finishedAt });
       }
     }
   }
@@ -106,7 +156,9 @@ export function buildActiveSetsForExercise(params: {
   maxReps: number;
   historyNewestFirst: LoggedExerciseEntry[];
   userBodyweightKg?: number;
+  female?: boolean;
   comebackMode?: boolean;
+  startWeightOverrideKg?: number;
 }): ActiveSet[] {
   const {
     exercise,
@@ -115,7 +167,9 @@ export function buildActiveSetsForExercise(params: {
     maxReps,
     historyNewestFirst,
     userBodyweightKg = 80,
+    female = false,
     comebackMode = false,
+    startWeightOverrideKg,
   } = params;
   const prog = computeProgressionTarget({
     historyNewestFirst,
@@ -126,9 +180,11 @@ export function buildActiveSetsForExercise(params: {
     weightUnit: exercise.weightUnit,
     defaultStartKg: exercise.defaultStartKg,
     userBodyweightKg,
+    female,
+    primaryMuscle: exercise.primaryMuscle,
   });
 
-  let startWeight = prog.suggestedWeightKg;
+  let startWeight = startWeightOverrideKg ?? prog.suggestedWeightKg;
   if (comebackMode && historyNewestFirst.length > 0) {
     if (exercise.weightUnit === 'assisted') {
       startWeight = roundToStep(startWeight + exercise.stepKg, exercise.stepKg);
@@ -160,6 +216,7 @@ export async function startWorkoutFromTemplate(params: {
   exercisesMap: Map<string, Exercise>;
   logs: WorkoutLog[];
   userBodyweightKg?: number;
+  female?: boolean;
 }): Promise<ActiveWorkout> {
   const {
     template,
@@ -168,12 +225,18 @@ export async function startWorkoutFromTemplate(params: {
     exercisesMap,
     logs,
     userBodyweightKg = 80,
+    female = false,
   } = params;
 
-  const activeExercises: ActiveExerciseState[] = template.slots.map((slot) => {
+  const planTargetSets = template.slots.map((s) => s.targetSets);
+
+  const activeExercises: ActiveExerciseState[] = template.slots.map((slot, idx) => {
     const exercise = exercisesMap.get(slot.primaryExerciseId);
-    const { targetSets: effectiveSets, restSeconds: effectiveRest } =
-      resolveSlotForSessionMode(slot, sessionMode);
+    const { targetSets: effectiveSets, restSeconds: effectiveRest, warmupEnabled } =
+      resolveSlotForSessionMode(slot, sessionMode, {
+        index: idx,
+        planTargetSets,
+      });
 
     const historyNewestFirst = getHistoryForExercise(slot.primaryExerciseId, logs);
 
@@ -185,6 +248,7 @@ export async function startWorkoutFromTemplate(params: {
           maxReps: slot.maxReps,
           historyNewestFirst,
           userBodyweightKg,
+          female,
           comebackMode,
         })
       : Array.from({ length: effectiveSets }, (_, i) => ({
@@ -202,7 +266,7 @@ export async function startWorkoutFromTemplate(params: {
       minReps: slot.minReps,
       maxReps: slot.maxReps,
       restSeconds: effectiveRest,
-      warmupEnabled: slot.warmupEnabled,
+      warmupEnabled,
       warmupDismissed: false,
       supersetWithNext: slot.supersetWithNext,
       transitionHint: slot.transitionHint,
@@ -242,6 +306,10 @@ export async function startWorkoutFromTemplate(params: {
   return active;
 }
 
+export function isLoggableSet(s: ActiveSet): boolean {
+  return s.completed && s.reps > 0 && !s.isWarmup;
+}
+
 export function computeSetVolumeKg(params: {
   weightKg: number;
   reps: number;
@@ -249,6 +317,7 @@ export function computeSetVolumeKg(params: {
   userBodyweightKg?: number;
 }): number {
   const { weightKg, reps, exercise, userBodyweightKg = 80 } = params;
+  if (exercise?.isTimeBased) return 0; // Plank & Co. erzeugen keine Tonnage.
   if (!exercise) return weightKg * reps;
 
   const effLoad = calculateEffectiveLoadKg({
@@ -293,7 +362,7 @@ export async function finishActiveWorkout(params: {
   let totalSets = 0;
 
   for (const item of active.exercises) {
-    const completedSets = item.sets.filter((s) => s.completed && s.reps > 0);
+    const completedSets = item.sets.filter(isLoggableSet);
     if (completedSets.length === 0) continue;
 
     const ex = exercisesMap.get(item.exerciseId);
@@ -313,6 +382,7 @@ export async function finishActiveWorkout(params: {
                 weightUnit: ex?.weightUnit,
                 userBodyweightKg,
                 bodyweightFactor: ex?.bodyweightFactor,
+                isTimeBased: ex?.isTimeBased,
               }),
             ),
           ),
@@ -328,6 +398,7 @@ export async function finishActiveWorkout(params: {
         weightUnit: ex?.weightUnit,
         userBodyweightKg,
         bodyweightFactor: ex?.bodyweightFactor,
+        isTimeBased: ex?.isTimeBased,
       });
       if (e1 > bestSetE1Rm) {
         bestSetE1Rm = e1;
@@ -365,6 +436,10 @@ export async function finishActiveWorkout(params: {
       sets: loggedSets,
       bestE1Rm: bestSetE1Rm,
       isPr,
+      finishedAt,
+      sessionMode: active.sessionMode,
+      lowSleepMode: active.lowSleepMode,
+      comebackMode: active.comebackMode,
     });
   }
 

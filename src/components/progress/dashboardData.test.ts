@@ -1,13 +1,17 @@
 import { describe, it, expect } from 'vitest';
 import {
+  bestWorkingSet,
   dashboardData,
   dayNumber,
   measurements,
+  muscleReadiness,
   profileRows,
   localDay,
   weeklyInsight,
+  symmetry,
 } from './dashboardData';
 import { SEED_EXERCISES } from '../../db/seedPlanV2';
+import { summarize, type Region } from '../../../shared/atlas/data';
 import type { WorkoutLog } from '../../types/training';
 const ex = SEED_EXERCISES[0];
 const exercises = new Map([[ex.id, ex]]);
@@ -141,5 +145,108 @@ describe('Produktverlauf', () => {
     });
     expect(span.length).toBeGreaterThan(10);
     expect(span.length).toBeLessThan(95);
+  });
+});
+
+describe('bestWorkingSet, Readiness & Symmetrie', () => {
+  it('wählt den besten Arbeitssatz statt sets[0]', () => {
+    const entry: WorkoutLog['entries'][number] = {
+      exerciseId: 'incline_chest_press',
+      exerciseName: 'Schräg-Brustpresse',
+      primaryMuscle: 'chest_upper',
+      sets: [
+        { weightKg: 35, reps: 10, rir: 'optimal' },
+        { weightKg: 40, reps: 8, rir: 'optimal' },
+      ],
+      bestE1Rm: 0,
+      isPr: false,
+    };
+    const best = bestWorkingSet(entry)!;
+    expect(best.weightKg).toBe(40);
+
+    const assistedExercise = SEED_EXERCISES.find((e) => e.id === 'assisted_pullup')!;
+    const assistedEntry: WorkoutLog['entries'][number] = {
+      ...entry,
+      exerciseId: 'assisted_pullup',
+      sets: [
+        { weightKg: 20, reps: 10, rir: 'optimal' },
+        { weightKg: 15, reps: 10, rir: 'optimal' },
+      ],
+    };
+    expect(bestWorkingSet(assistedEntry, assistedExercise)!.weightKg).toBe(15);
+  });
+
+  it('berechnet Readiness: frisch > ermüdet durch limit-last', () => {
+    const nowMs = Date.now();
+    const mk = (hoursAgo: number, rir: 'optimal' | 'limit'): WorkoutLog => ({
+      id: `l_${hoursAgo}`,
+      profileId: 'a',
+      templateId: 'a',
+      templateTitle: 'A',
+      startedAt: nowMs - hoursAgo * 3600000 - 300000,
+      finishedAt: nowMs - hoursAgo * 3600000,
+      durationSec: 300,
+      lowSleepMode: false,
+      totalSets: 1,
+      totalVolumeKg: 350,
+      entries: [
+        {
+          exerciseId: 'incline_chest_press',
+          exerciseName: 'Schräg-Brustpresse',
+          primaryMuscle: 'chest_upper',
+          sets: [{ weightKg: 35, reps: 10, rir }],
+          bestE1Rm: 46.7,
+          isPr: false,
+        },
+      ],
+    });
+
+    const fresh = muscleReadiness([mk(48, 'optimal')], exercises, nowMs);
+    const fatigued = muscleReadiness([mk(2, 'limit')], exercises, nowMs);
+    expect(fresh.chest.readiness).toBeGreaterThan(fatigued.chest.readiness);
+    expect(fatigued.chest.lastLoadHours).toBeLessThan(24);
+  });
+
+  it('berechnet Push:Pull und Quad:Ham-Symmetrie mit Schieflage-Status', () => {
+    const makeEntry = (id: string, muscle: 'chest' | 'lats' | 'quads' | 'hamstrings', sets: number) => ({
+      exerciseId: id,
+      exerciseName: id,
+      primaryMuscle: muscle,
+      sets: Array.from({ length: sets }, () => ({ weightKg: 40, reps: 10, rir: 'optimal' as const })),
+      bestE1Rm: 53,
+      isPr: false,
+    });
+    const log: WorkoutLog = {
+      id: 'sym',
+      templateId: 'a',
+      templateTitle: 'A',
+      startedAt: Date.now() - 3600000,
+      finishedAt: Date.now() - 3600000 + 300000,
+      durationSec: 300,
+      lowSleepMode: false,
+      totalSets: 20,
+      totalVolumeKg: 1000,
+      entries: [
+        makeEntry('chest', 'chest', 10),
+        makeEntry('lat', 'lats', 2),
+        makeEntry('quad', 'quads', 8),
+        makeEntry('ham', 'hamstrings', 2),
+      ],
+    };
+    const sum = summarize([
+      {
+        day: localDay(log.finishedAt),
+        entries: log.entries.map((e) => ({
+          name: e.exerciseName,
+          main: e.primaryMuscle as Region,
+          secondary: [] as Region[],
+          sets: e.sets.length,
+        })),
+      },
+    ]);
+    const res = symmetry(sum);
+    expect(res.pushPct).toBeGreaterThan(62);
+    expect(res.pushPullStatus).toBe('push');
+    expect(res.quadHamStatus).toBe('quad');
   });
 });

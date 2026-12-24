@@ -1,4 +1,6 @@
 import type {
+  Exercise,
+  MuscleGroup,
   WeeklyPlanOverride,
   WorkoutLog,
   WorkoutTemplate,
@@ -43,6 +45,7 @@ export interface WeekBalanceSummary {
   hasBackToBackSameCategory: boolean;
   label: string;
   hint: string;
+  affectedGroups: string[];
 }
 
 export interface WeeklyScheduleResult {
@@ -156,6 +159,147 @@ export function formatRoundedReadyClock(ts: number): string {
 
 export type SplitGroup = 'torso' | 'limbs' | 'push' | 'pull' | 'full';
 
+export type BigMuscleGroup =
+  | 'chest'
+  | 'back'
+  | 'shoulders'
+  | 'biceps'
+  | 'triceps'
+  | 'quads'
+  | 'glutes'
+  | 'hamstrings'
+  | 'adductors'
+  | 'abs'
+  | 'calves';
+
+const BIG_MUSCLE_LABEL: Record<BigMuscleGroup, string> = {
+  chest: 'Brust',
+  back: 'Rücken',
+  shoulders: 'Schultern',
+  biceps: 'Bizeps',
+  triceps: 'Trizeps',
+  quads: 'Quadrizeps',
+  glutes: 'Gesäß',
+  hamstrings: 'Beinbeuger',
+  adductors: 'Adduktoren',
+  abs: 'Bauch',
+  calves: 'Waden',
+};
+
+// `abs` und `calves` sind bewusst keine harten Folgetags-Blocker.
+const MUSCLE_BLOCKERS: BigMuscleGroup[] = [
+  'chest',
+  'back',
+  'shoulders',
+  'biceps',
+  'triceps',
+  'quads',
+  'glutes',
+  'hamstrings',
+  'adductors',
+];
+
+function toBigMuscleGroup(m: MuscleGroup): BigMuscleGroup | null {
+  switch (m) {
+    case 'chest_upper':
+    case 'chest':
+      return 'chest';
+    case 'lats':
+    case 'upper_back':
+      return 'back';
+    case 'side_delts':
+    case 'rear_delts':
+    case 'front_delts':
+      return 'shoulders';
+    case 'biceps':
+      return 'biceps';
+    case 'triceps':
+      return 'triceps';
+    case 'quads':
+      return 'quads';
+    case 'glutes':
+      return 'glutes';
+    case 'hamstrings':
+      return 'hamstrings';
+    case 'adductors':
+      return 'adductors';
+    case 'abs':
+      return 'abs';
+    case 'calves':
+      return 'calves';
+  }
+}
+
+function sumMuscleLoad(
+  tpl: WorkoutTemplate | null | undefined,
+  exercisesMap: Map<string, Exercise> | undefined,
+): Record<BigMuscleGroup, { direct: number; effective: number }> {
+  const out = {} as Record<BigMuscleGroup, { direct: number; effective: number }>;
+  for (const slot of tpl?.slots ?? []) {
+    const ex = exercisesMap?.get(slot.primaryExerciseId);
+    const n = slot.targetSets;
+    if (!ex) continue;
+    const prim = toBigMuscleGroup(ex.primaryMuscle);
+    if (prim) {
+      const g = out[prim] ?? { direct: 0, effective: 0 };
+      g.direct += n;
+      g.effective += n;
+      out[prim] = g;
+    }
+    for (const s of ex.secondaryMuscles ?? []) {
+      const b = toBigMuscleGroup(s);
+      if (b) {
+        const g = out[b] ?? { direct: 0, effective: 0 };
+        g.effective += n * 0.5;
+        out[b] = g;
+      }
+    }
+  }
+  return out;
+}
+
+export interface TemplateMuscleOverlap {
+  conflict: boolean;
+  sharedExerciseRatio: number;
+  affectedGroups: string[];
+}
+
+/**
+ * Echte muskelbasierte Kollisionsprüfung: Primärmuskelsätze zählen 1,0×,
+ * Sekundärmuskeln 0,5×. `abs`/`calves` sind keine harten Blocker.
+ */
+export function computeTemplateMuscleOverlap(
+  tplA?: WorkoutTemplate | null,
+  tplB?: WorkoutTemplate | null,
+  exercisesMap?: Map<string, Exercise>,
+): TemplateMuscleOverlap {
+  const a = sumMuscleLoad(tplA, exercisesMap);
+  const b = sumMuscleLoad(tplB, exercisesMap);
+
+  const affectedGroups: string[] = [];
+  let conflict = false;
+  for (const g of MUSCLE_BLOCKERS) {
+    const da = a[g]?.direct ?? 0;
+    const db = b[g]?.direct ?? 0;
+    const ea = a[g]?.effective ?? 0;
+    const eb = b[g]?.effective ?? 0;
+    if ((da >= 2 && db >= 2) || (ea >= 3 && eb >= 3)) {
+      conflict = true;
+      affectedGroups.push(BIG_MUSCLE_LABEL[g]);
+    }
+  }
+
+  let sharedExerciseRatio = 0;
+  if (tplA && tplB && tplA.slots.length > 0 && tplB.slots.length > 0) {
+    const idsA = new Set(tplA.slots.map((s) => s.primaryExerciseId));
+    const shared = tplB.slots.filter((s) => idsA.has(s.primaryExerciseId)).length;
+    sharedExerciseRatio = shared / Math.min(tplA.slots.length, tplB.slots.length);
+    if (sharedExerciseRatio >= 0.4) conflict = true;
+  }
+
+  return { conflict, sharedExerciseRatio, affectedGroups };
+}
+
 export function getSplitCategory(templateId: string): 'torso' | 'limbs' {
   const lower = templateId.toLowerCase();
   if (lower.startsWith('limbs') || lower.includes('lower') || lower.includes('legs') || lower.includes('glute') || lower.includes('unter')) {
@@ -186,12 +330,17 @@ export function templatesConflictBackToBack(
   b?: WorkoutTemplate | null,
   fallbackIdA?: string,
   fallbackIdB?: string,
+  exercisesMap?: Map<string, Exercise>,
 ): boolean {
+  if (!a || !b) return inferTemplateSplitGroup(a, fallbackIdA) === inferTemplateSplitGroup(b, fallbackIdB);
+  if (exercisesMap) {
+    return computeTemplateMuscleOverlap(a, b, exercisesMap).conflict;
+  }
   const groupA = inferTemplateSplitGroup(a, fallbackIdA);
   const groupB = inferTemplateSplitGroup(b, fallbackIdB);
   if (groupA === 'full' || groupB === 'full') return true;
   if (groupA === groupB) return true;
-  if (a && b && a.slots.length > 0 && b.slots.length > 0) {
+  if (a.slots.length > 0 && b.slots.length > 0) {
     const idsA = new Set(a.slots.map((s) => s.primaryExerciseId));
     const shared = b.slots.filter((s) => idsA.has(s.primaryExerciseId)).length;
     if (shared / Math.min(a.slots.length, b.slots.length) >= 0.4) return true;
@@ -408,9 +557,149 @@ export function applyDominoShiftInWeek(params: {
   return [...openSet].sort();
 }
 
+export function autoBalanceWeekSchedule(params: {
+  days: ScheduledWeekDay[];
+  openDateKeys: string[];
+  currentDayTemplates: Record<string, string>;
+  queueIds: string[];
+  templates: WorkoutTemplate[];
+  exercisesMap?: Map<string, Exercise>;
+  todayIndex: number;
+}): { activeDates: string[]; dayTemplates: Record<string, string>; changed: boolean } {
+  const {
+    days,
+    openDateKeys,
+    currentDayTemplates,
+    queueIds,
+    templates,
+    exercisesMap,
+    todayIndex,
+  } = params;
+
+  if (openDateKeys.length < 2) {
+    return { activeDates: openDateKeys, dayTemplates: currentDayTemplates, changed: false };
+  }
+
+  const templatesById = new Map(templates.map((t) => [t.id, t]));
+
+  // Schritt 1: Konfliktfreie Template-Reihenfolge auf bestehenden Tagen.
+  const balancedMap = buildAutoBalancedDayTemplates({
+    openDateKeys: openDateKeys,
+    completedTemplateIdsThisWeek: days
+      .filter((d) => d.status === 'completed' && d.completedTemplateId)
+      .map((d) => d.completedTemplateId!),
+    queueIds,
+    templates,
+  });
+  const mergedMap = { ...currentDayTemplates };
+  for (const [k, v] of Object.entries(balancedMap)) {
+    mergedMap[k] = v;
+  }
+
+  const sortedDates = [...openDateKeys].sort();
+  const hasConflictOnDates = (dateKeys: string[], map: Record<string, string>) => {
+    for (let i = 1; i < dateKeys.length; i++) {
+      const prevIdx = days.findIndex((d) => d.dateKey === dateKeys[i - 1]);
+      const curIdx = days.findIndex((d) => d.dateKey === dateKeys[i]);
+      if (curIdx - prevIdx === 1) {
+        const a = templatesById.get(map[dateKeys[i - 1]]);
+        const b = templatesById.get(map[dateKeys[i]]);
+        if (exercisesMap ? computeTemplateMuscleOverlap(a, b, exercisesMap).conflict : templatesConflictBackToBack(a, b)) {
+          return true;
+        }
+      }
+    }
+    return false;
+  };
+
+  if (!hasConflictOnDates(sortedDates, mergedMap)) {
+    return {
+      activeDates: sortedDates,
+      dayTemplates: mergedMap,
+      changed: JSON.stringify(mergedMap) !== JSON.stringify(currentDayTemplates),
+    };
+  }
+
+  // Schritt 2: Folgetags-Kollision -> offene Tage mit maximalem Abstand verteilen.
+  const blocked = new Set(days.filter((d) => d.status === 'completed').map((d) => d.dateKey));
+  const candidates = days
+    .filter((d) => d.dayIndex >= todayIndex && !blocked.has(d.dateKey))
+    .map((d) => d.dateKey);
+
+  const targetCount = openDateKeys.length;
+  if (candidates.length < targetCount) {
+    return { activeDates: openDateKeys, dayTemplates: currentDayTemplates, changed: false };
+  }
+
+  const chosen = new Set<string>();
+  const todayKey = days[todayIndex]?.dateKey;
+  if (todayKey && openDateKeys.includes(todayKey)) {
+    chosen.add(todayKey);
+  }
+
+  // Abstands-Auswahl: bevorzugt den frühesten Tag mit mind.
+  // 1 Ruhetag Abstand (>= 2); sonst den mit dem größten verfügbaren Abstand.
+  const idxOf = (key: string) => days.findIndex((d) => d.dateKey === key);
+  while (chosen.size < targetCount) {
+    let best: string | null = null;
+    let bestIsSpaced = false;
+    let bestGap = -1;
+    for (const c of candidates) {
+      if (chosen.has(c)) continue;
+      const gap =
+        chosen.size === 0
+          ? 0
+          : Math.min(...[...chosen].map((p) => Math.abs(idxOf(c) - idxOf(p))));
+      const spaced = gap >= 2;
+      if (spaced && !bestIsSpaced) {
+        best = c;
+        bestIsSpaced = true;
+        bestGap = gap;
+      } else if (spaced && bestIsSpaced && best && idxOf(c) < idxOf(best)) {
+        best = c;
+        bestGap = gap;
+      } else if (!spaced && !bestIsSpaced && gap > bestGap) {
+        best = c;
+        bestGap = gap;
+      }
+    }
+    if (!best) break;
+    chosen.add(best);
+  }
+
+  if (chosen.size !== targetCount) {
+    return { activeDates: openDateKeys, dayTemplates: currentDayTemplates, changed: false };
+  }
+
+  const newSortedDates = [
+    ...(todayKey && chosen.has(todayKey) ? [todayKey] : []),
+    ...[...chosen].filter((d) => d !== todayKey).sort(),
+  ];
+
+  const newMap = buildAutoBalancedDayTemplates({
+    openDateKeys: newSortedDates,
+    completedTemplateIdsThisWeek: days
+      .filter((d) => d.status === 'completed' && d.completedTemplateId)
+      .map((d) => d.completedTemplateId!),
+    queueIds,
+    templates,
+  });
+
+  if (hasConflictOnDates(newSortedDates, newMap)) {
+    return { activeDates: openDateKeys, dayTemplates: currentDayTemplates, changed: false };
+  }
+
+  return {
+    activeDates: newSortedDates,
+    dayTemplates: newMap,
+    changed: true,
+  };
+}
+
 export function evaluateWeekBalance(
   days: ScheduledWeekDay[],
   templatesById?: Map<string, WorkoutTemplate>,
+  exercisesMap?: Map<string, Exercise>,
 ): WeekBalanceSummary {
   const scheduledOrDone = days.filter(
     (d) =>
@@ -423,6 +712,7 @@ export function evaluateWeekBalance(
   let torsoCount = 0;
   let limbsCount = 0;
   let hasBackToBackSameCategory = false;
+  const affectedGroups = new Set<string>();
 
   for (let i = 0; i < scheduledOrDone.length; i++) {
     const cur = scheduledOrDone[i];
@@ -435,23 +725,34 @@ export function evaluateWeekBalance(
       const prev = scheduledOrDone[i - 1];
       const prevTpl = templatesById?.get(prev.templateId!);
       const dayGap = cur.dayIndex - prev.dayIndex;
-      if (
-        dayGap <= 1 &&
-        templatesConflictBackToBack(prevTpl, curTpl, prev.templateId, cur.templateId)
-      ) {
-        hasBackToBackSameCategory = true;
+      if (dayGap <= 1) {
+        const overlap = exercisesMap
+          ? computeTemplateMuscleOverlap(prevTpl, curTpl, exercisesMap)
+          : {
+              conflict: templatesConflictBackToBack(prevTpl, curTpl),
+              affectedGroups: [] as string[],
+            };
+        if (overlap.conflict) {
+          hasBackToBackSameCategory = true;
+          overlap.affectedGroups.forEach((g) => affectedGroups.add(g));
+        }
       }
     }
   }
 
   const totalSessions = scheduledOrDone.length;
-  const diff = Math.abs(torsoCount - limbsCount);
-  const isBalanced = diff <= 1 && !hasBackToBackSameCategory;
+  const isBalanced = !hasBackToBackSameCategory;
+
+  const uniqueGroups =
+    affectedGroups.size > 0
+      ? [...affectedGroups].slice(0, 2).join(' & ') +
+        (affectedGroups.size > 2 ? ' u. a.' : '')
+      : 'gleiche Muskelgruppe';
 
   let label = `${totalSessions}-Tage-Woche`;
-  if (totalSessions === 4) label = '4-Tage-Woche (Optimal)';
-  else if (totalSessions === 3) label = '3-Tage-Woche erkannt';
-  else if (totalSessions === 2) label = '2-Tage-Woche erkannt';
+  if (totalSessions === 4) label = '4-Tage-Woche';
+  else if (totalSessions === 3) label = '3-Tage-Woche';
+  else if (totalSessions === 2) label = '2-Tage-Woche';
   else if (totalSessions === 1) label = '1-Tage-Woche';
   else if (totalSessions === 0) label = 'Erholungswoche (0 Tage)';
 
@@ -459,18 +760,9 @@ export function evaluateWeekBalance(
   if (totalSessions === 0) {
     hint = 'Keine Einheiten für diese Woche eingeplant.';
   } else if (hasBackToBackSameCategory) {
-    hint =
-      'Gleiche Muskelgruppe an zwei Tagen direkt hintereinander – 1 Tap auf „Ausbalancieren“ korrigiert das.';
-  } else if (diff > 1) {
-    hint = `${torsoCount}× Oberkörper vs. ${limbsCount}× Unterkörper – mit „Ausbalancieren“ wird die Woche wieder ausgeglichen.`;
-  } else if (totalSessions === 3) {
-    hint = `Ausgewogen (${torsoCount}× Oberkörper · ${limbsCount}× Unterkörper) – die 4. Einheit folgt Montag.`;
-  } else if (totalSessions === 2) {
-    hint = `Perfekt halbiert (${torsoCount}× Oberkörper · ${limbsCount}× Unterkörper) – keine Muskelgruppe kommt zu kurz.`;
-  } else if (totalSessions === 4) {
-    hint = `Perfekt ausgewogen (${torsoCount}× Oberkörper · ${limbsCount}× Unterkörper).`;
+    hint = `${uniqueGroups} an Folgetagen direkt belastet – 1 Tap auf „Ausbalancieren“ korrigiert das.`;
   } else {
-    hint = `${torsoCount}× Oberkörper · ${limbsCount}× Unterkörper geplant.`;
+    hint = 'Gleichmäßig über die Woche verteilt · keine Folgetags-Kollision.';
   }
 
   return {
@@ -481,6 +773,7 @@ export function evaluateWeekBalance(
     hasBackToBackSameCategory,
     label,
     hint,
+    affectedGroups: affectedGroups.size > 0 ? [...affectedGroups] : [],
   };
 }
 
@@ -496,6 +789,7 @@ export function computeWeeklySchedule(params: {
   forcedTrainingDates?: string[];
   trainingWeekdays?: number[];
   planStartDateKey?: string;
+  exercisesMap?: Map<string, Exercise>;
 }): WeeklyScheduleResult {
   const {
     now = new Date(),
@@ -509,6 +803,7 @@ export function computeWeeklySchedule(params: {
     forcedTrainingDates = [],
     trainingWeekdays = DEFAULT_TRAINING_WEEKDAYS,
     planStartDateKey,
+    exercisesMap,
   } = params;
 
   const monday = getMondayOfWeek(now);
@@ -701,6 +996,21 @@ export function computeWeeklySchedule(params: {
 
     const remainingTargetForWeek = Math.max(0, baseWeekTarget - completedThisWeek);
     const assignedSet = new Set<number>();
+    // Bei Frischstart zur Wochenmitte: prüfen, ob die Queue-Templates für die
+    // ersten beiden Tage muskulär kollidieren (z. B. Ganzkörper an Do + Fr).
+    const queueTemplates = effectiveQueueIds
+      .map((id) => templatesById.get(id))
+      .filter((t): t is WorkoutTemplate => Boolean(t));
+    const nextWouldConflict =
+      isFreshMidWeekStart &&
+      queueTemplates.length >= 2 &&
+      templatesConflictBackToBack(
+        queueTemplates[0],
+        queueTemplates[1],
+        undefined,
+        undefined,
+        exercisesMap,
+      );
 
     if (remainingTargetForWeek > 0) {
       // Fresh start (e.g. downloading the app & picking a plan on Thursday):
@@ -713,16 +1023,18 @@ export function computeWeeklySchedule(params: {
         assignedSet.add(todayIdx);
       }
 
-      // Pass 1: Preferred weekdays (today..So)
-      for (let i = todayIdx; i <= 6; i++) {
-        if (assignedSet.size >= remainingTargetForWeek) break;
-        const d = days[i];
-        if (
-          d.status !== 'completed' &&
-          d.status !== 'postponed' &&
-          preferredSet.has(d.weekday)
-        ) {
-          assignedSet.add(i);
+      // Pass 1: Preferred weekdays (today..So) — nur wenn keine direkte Folgetags-Kollision droht.
+      if (!nextWouldConflict) {
+        for (let i = todayIdx; i <= 6; i++) {
+          if (assignedSet.size >= remainingTargetForWeek) break;
+          const d = days[i];
+          if (
+            d.status !== 'completed' &&
+            d.status !== 'postponed' &&
+            preferredSet.has(d.weekday)
+          ) {
+            assignedSet.add(i);
+          }
         }
       }
 
@@ -853,7 +1165,7 @@ export function computeWeeklySchedule(params: {
   const plannedDaysText =
     plannedDayShorts.length > 0 ? ` (${plannedDayShorts.join(' & ')})` : '';
 
-  const balance = evaluateWeekBalance(days, templatesById);
+  const balance = evaluateWeekBalance(days, templatesById, exercisesMap);
 
   let todayMode: TodayMode;
   let headline = '';

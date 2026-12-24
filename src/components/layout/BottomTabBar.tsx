@@ -27,7 +27,7 @@ export const BottomTabBar: React.FC<BottomTabBarProps> = ({
       label: hasActiveWorkout ? m.tabs.active : m.tabs.training,
       icon: Dumbbell,
     },
-    { id: 'progress', label: m.tabs.progress, icon: BarChart3 },
+    { id: 'progress', label: m.tabs.progress === 'Verlauf' ? 'Fortschritt' : m.tabs.progress, icon: BarChart3 },
     { id: 'plan', label: m.tabs.plan, icon: SlidersHorizontal },
   ];
 

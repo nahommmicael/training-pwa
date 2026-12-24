@@ -54,6 +54,150 @@ export const localDay = (ts: number) => dayNumber(toLocalDateKey(new Date(ts)));
 function region(id: MuscleGroup): Region | undefined {
   return id === 'chest_upper' ? 'chest' : Object.hasOwn(regions, id) ? id : undefined;
 }
+
+/** Besten Arbeitssatz einer Einheit wählen: bei assisted die niedrigste Hilfe, sonst das höchste Gewicht (Tie-Break mehr Reps). */
+export function bestWorkingSet(
+  entry: WorkoutLog['entries'][number],
+  exercise?: Exercise,
+): WorkoutLog['entries'][number]['sets'][number] | undefined {
+  const sets = entry.sets;
+  if (sets.length === 0) return undefined;
+  if (exercise?.weightUnit === 'assisted') {
+    return sets.reduce((best, s) => (s.weightKg < best.weightKg ? s : best), sets[0]);
+  }
+  return sets.reduce((best, s) => {
+    if (s.weightKg > best.weightKg) return s;
+    if (s.weightKg === best.weightKg && s.reps > best.reps) return s;
+    return best;
+  }, sets[0]);
+}
+
+export type RegionReadiness = {
+  /** 0–100, 100 = vollständig erholt */
+  readiness: number;
+  lastLoadHours: number | null;
+};
+
+/**
+ * Lokale Muskel-Readiness (0–100 %): Basis aus Stunden seit letzter Belastung
+ * (36-h-Halbwertszeit), minus moderatem 7-Tage-Volumen (eff. Sätze) und minus
+ * 12–24 h Ermüdung, wenn die letzte Belastung `limit`-Sätze enthielt.
+ */
+export function muscleReadiness(
+  logs: WorkoutLog[],
+  exercises: Map<string, Exercise>,
+  nowMs: number = Date.now(),
+): Record<Region, RegionReadiness> {
+  const HOUR = 3_600_000;
+  const state = new Map<string, {
+    lastTs: number;
+    eff7d: number;
+    limit24: number;
+    total24: number;
+  }>();
+
+  for (const log of [...logs].sort((a, b) => b.finishedAt - a.finishedAt)) {
+    const ageHours = (nowMs - log.finishedAt) / HOUR;
+    const in24 = ageHours >= 0 && ageHours <= 24;
+    const in7d = ageHours >= 0 && ageHours <= 168;
+    for (const entry of log.entries) {
+      if (!entry.sets.length) continue;
+      const ex = exercises.get(entry.exerciseId);
+      const main = ex ? region(ex.primaryMuscle) : undefined;
+      const secondary = Array.from(
+        new Set((ex?.secondaryMuscles ?? []).map(region)),
+      ).filter((r): r is Region => !!r && r !== main);
+
+      const targets: Array<{ id: Region; weight: number }> = [];
+      if (main) targets.push({ id: main, weight: 1 });
+      for (const r of secondary) targets.push({ id: r, weight: 0.5 });
+
+      for (const { id, weight } of targets) {
+        const cur = state.get(id) ?? { lastTs: -Infinity, eff7d: 0, limit24: 0, total24: 0 };
+        if (in7d) cur.eff7d += entry.sets.length * weight;
+        if (in24) {
+          const limitSets = entry.sets.filter((s) => s.rir === 'limit').length;
+          cur.limit24 += limitSets * weight;
+          cur.total24 += entry.sets.length * weight;
+        }
+        if (log.finishedAt > cur.lastTs) cur.lastTs = log.finishedAt;
+        state.set(id, cur);
+      }
+    }
+  }
+
+  const out = {} as Record<Region, RegionReadiness>;
+  for (const r of Object.keys(regions) as Region[]) {
+    const s = state.get(r);
+    if (!s || !Number.isFinite(s.lastTs)) {
+      out[r] = { readiness: 100, lastLoadHours: null };
+      continue;
+    }
+    const hours = Math.max(0, (nowMs - s.lastTs) / HOUR);
+    const limitFrac24 = s.total24 > 0 ? s.limit24 / s.total24 : 0;
+    const fatigueHours = limitFrac24 > 0 ? 12 + 12 * Math.min(1, limitFrac24) : 0;
+    const effectiveHours = Math.max(0, hours - fatigueHours);
+    const volumePenalty = Math.min(24, s.eff7d * 2);
+    const base =
+      effectiveHours <= 0 ? 10 : 20 + 75 * (1 - Math.exp(-effectiveHours / 30));
+    out[r] = {
+      readiness: Math.round(Math.max(0, Math.min(100, base - volumePenalty))),
+      lastLoadHours: Math.round(hours * 10) / 10,
+    };
+  }
+  return out;
+}
+
+export type SymmetryResult = {
+  push: number;
+  pull: number;
+  pushPct: number;
+  pullPct: number;
+  quad: number;
+  ham: number;
+  quadPct: number;
+  hamPct: number;
+  pushPullStatus: 'push' | 'pull' | null;
+  quadHamStatus: 'quad' | 'ham' | null;
+};
+
+/** 28-Tage-Fractional-Balance (eff. Sätze) für Push:Pull und Quad:Beinbeuger. */
+export function symmetry(summary: Summary): SymmetryResult {
+  const eff = (id: Region) =>
+    summary.rows.find((r) => r.id === id)?.effectiveSets ?? 0;
+
+  const push = eff('chest') + eff('front_delts') + eff('triceps');
+  const pull =
+    eff('lats') + eff('upper_back') + eff('rear_delts') + eff('traps') + eff('biceps');
+  const quad = eff('quads');
+  const ham = eff('hamstrings');
+
+  const pushPull = push + pull;
+  const pushPct = pushPull ? Math.round((push / pushPull) * 100) : 0;
+  const pullPct = pushPull ? 100 - pushPct : 0;
+
+  const quadHam = quad + ham;
+  const quadPct = quadHam ? Math.round((quad / quadHam) * 100) : 0;
+  const hamPct = quadHam ? 100 - quadPct : 0;
+
+  const side = (aPct: number, bPct: number): 'a' | 'b' | null =>
+    aPct >= 62 ? 'a' : bPct >= 62 ? 'b' : null;
+
+  return {
+    push,
+    pull,
+    pushPct,
+    pullPct,
+    quad,
+    ham,
+    quadPct,
+    hamPct,
+    pushPullStatus:
+      push + pull >= 6 ? (side(pushPct, pullPct) === 'a' ? 'push' : side(pushPct, pullPct) === 'b' ? 'pull' : null) : null,
+    quadHamStatus:
+      quad + ham >= 6 ? (side(quadPct, hamPct) === 'a' ? 'quad' : side(quadPct, hamPct) === 'b' ? 'ham' : null) : null,
+  };
+}
 export function dashboardData(
   logs: WorkoutLog[],
   exercises: Map<string, Exercise>,
@@ -133,16 +277,18 @@ export function dashboardData(
     const hist = historyByEx.get(entry.exerciseId) ?? [];
     const lastRec = hist.at(-1);
     const prevRec = hist.length >= 2 ? hist.at(-2) : undefined;
-    const lastSet = entry.sets[0];
-    const prevSet = prevRec?.entry.sets[0];
+    const lastSet = bestWorkingSet(entry, ex) ?? entry.sets[0];
+    const prevSet = prevRec
+      ? (bestWorkingSet(prevRec.entry, ex) ?? prevRec.entry.sets[0])
+      : undefined;
 
     // Count consecutive sessions without e1RM or rep improvement
     let stallCount = 1;
     for (let i = hist.length - 1; i > 0; i--) {
       const cur = hist[i].entry;
       const before = hist[i - 1].entry;
-      const curSet = cur.sets[0];
-      const beforeSet = before.sets[0];
+      const curSet = bestWorkingSet(cur, ex) ?? cur.sets[0];
+      const beforeSet = bestWorkingSet(before, ex) ?? before.sets[0];
       const improved = isAssisted
         ? curSet.weightKg < beforeSet.weightKg ||
           (curSet.weightKg === beforeSet.weightKg && curSet.reps > beforeSet.reps)

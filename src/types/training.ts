@@ -23,14 +23,19 @@ export function inferExerciseEquipment(
 ): EquipmentCategory {
   if (ex.equipment) return ex.equipment;
   const hay = `${ex.id} ${ex.name}`.toLowerCase();
+  // Kabel-Keywords VOR per_hand prüfen (fixt cable_fly_mid, low_to_high_cable_fly)
+  if (
+    hay.includes('kabel') || hay.includes('cable') || hay.includes('latzug') ||
+    hay.includes('pulldown') || hay.includes('face_pull') || hay.includes('bayesian') ||
+    hay.includes('seil') || hay.includes('kickback')
+  ) {
+    return 'cable';
+  }
   if (ex.weightUnit === 'per_hand' || hay.includes('kurzhantel') || hay.includes('kh-') || hay.includes('db_') || hay.includes('goblet') || hay.includes('bulgarian')) {
     return 'dumbbell';
   }
   if (hay.includes('barbell') || hay.includes('langhantel') || hay.includes('sz-') || hay.includes('ez_') || hay.includes('smith') || hay.includes('multipresse')) {
     return 'barbell';
-  }
-  if (hay.includes('kabel') || hay.includes('cable') || hay.includes('latzug') || hay.includes('pulldown') || hay.includes('face_pull') || hay.includes('bayesian') || hay.includes('seil')) {
-    return 'cable';
   }
   if (ex.weightUnit === 'bodyweight_plus' || hay.includes('körpergewicht') || hay.includes('plank') || hay.includes('push_up') || hay.includes('pull_up') || hay.includes('chin_up') || hay.includes('dip_free') || hay.includes('beinheben') || hay.includes('reverse_crunch') || hay.includes('rückenstrecker')) {
     return 'bodyweight';
@@ -61,6 +66,8 @@ export interface Exercise {
   minWarmupKg?: number;
   /** Fraction of bodyweight moved (used for bodyweight_plus & assisted effective load) */
   bodyweightFactor?: number;
+  /** Zeitbasierte Übungen (z. B. Plank) erzeugen keine e1RM-/Tonnage-Werte */
+  isTimeBased?: boolean;
   cues: string[];
   setup: EquipmentSetup;
   isCustom?: boolean;
@@ -155,6 +162,10 @@ export interface LoggedExerciseEntry {
   sets: LoggedSet[];
   bestE1Rm: number;
   isPr: boolean;
+  finishedAt?: number;
+  sessionMode?: SessionMode;
+  lowSleepMode?: boolean;
+  comebackMode?: boolean;
 }
 
 export interface WorkoutLog {

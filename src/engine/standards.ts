@@ -145,6 +145,21 @@ const EXERCISE_STANDARDS_80KG: Record<string, TierThresholds> = {
   cable_rope_hammer_curl: [24, 34, 46, 60],
   captain_chair_leg_raise: [36, 39.5, 43.5, 48.5],
   reverse_crunch: [36, 39.5, 43.5, 48.5],
+  hip_thrust_machine: [90, 135, 180, 225],
+  hip_abduction_machine: [45, 62, 80, 100],
+  push_up: [52, 62, 72, 82],
+  t_bar_row: [65, 87, 110, 135],
+  cable_row_wide: [55, 74, 94, 116],
+  db_lateral_raise: [8, 12, 16, 21],
+  db_hammer_curl: [13, 18, 23, 29],
+  db_lunges: [14, 20, 27, 35],
+  cable_kickback: [12, 18, 25, 33],
+  step_up_db: [14, 20, 27, 35],
+  hanging_leg_raise: [36, 39.5, 43.5, 48.5],
+  chest_fly_db: [14, 20, 26, 33],
+  arnold_press: [14, 18, 23, 29],
+  shrugs_db: [24, 32, 40, 50],
+  calf_raise_seated: [50, 72, 96, 122],
   // Core barbell & free-weight standards (80 kg male baseline e1RM)
   barbell_bench_press: [65, 90, 115, 140],
   barbell_incline_bench: [55, 75, 97.5, 120],
@@ -231,6 +246,7 @@ export function evaluateStrengthLevel(params: {
   e1RmOverride?: number;
   userBodyweightKg?: number;
   female?: boolean;
+  lang?: 'de' | 'en';
 }): StrengthLevelResult {
   const {
     exercise,
@@ -239,7 +255,9 @@ export function evaluateStrengthLevel(params: {
     e1RmOverride,
     userBodyweightKg = 80,
     female = false,
+    lang = 'de',
   } = params;
+  const isEn = lang === 'en';
 
   const thresholds = getThresholdsForExercise(exercise, userBodyweightKg, female);
   const [tAvg, tInt, tAth, tEli] = thresholds;
@@ -342,14 +360,25 @@ export function evaluateStrengthLevel(params: {
         } else {
           distanceText = `noch +${formatWeight(deltaWeightKg)} kg Zusatz oder mehr Wdh. bis ${nextTier.label}`;
         }
+      } else if (exercise.weightUnit === 'assisted') {
+        const amount = formatWeight(deltaWeightKg ?? 0);
+        const unitHint = isEn ? ' kg less assist' : ' kg weniger Hilfe';
+        const repPart =
+          deltaReps !== null
+            ? isEn
+              ? ` or +${deltaReps} reps until ${nextTier.label}`
+              : ` oder +${deltaReps} Wdh. bis ${nextTier.label}`
+            : isEn
+              ? ` until ${nextTier.label}`
+              : ` bis ${nextTier.label}`;
+        distanceText = `noch ${amount}${unitHint}${repPart}`;
       } else {
-        const sign = exercise.weightUnit === 'assisted' ? '-' : '+';
-        const unitHint = exercise.weightUnit === 'assisted' ? ' kg Hilfe' : ' kg';
+        const unitHint = ' kg';
 
         if (deltaReps !== null) {
-          distanceText = `noch ${sign}${formatWeight(deltaWeightKg)}${unitHint} oder +${deltaReps} Wdh. bis ${nextTier.label}`;
+          distanceText = `noch +${formatWeight(deltaWeightKg)}${unitHint} oder +${deltaReps} Wdh. bis ${nextTier.label}`;
         } else {
-          distanceText = `noch ${sign}${formatWeight(deltaWeightKg)}${unitHint} bis ${nextTier.label}`;
+          distanceText = `noch +${formatWeight(deltaWeightKg)}${unitHint} bis ${nextTier.label}`;
         }
       }
     } else {
@@ -396,12 +425,15 @@ export function calculateMuscleGroupLevels(
   logs: WorkoutLog[],
   exercises: Exercise[],
   userBodyweightKg: number = 80,
+  female: boolean = false,
 ): {
   groups: MuscleGroupLevel[];
   overallPct: number;
   overallTier: StrengthTierMeta;
   ratedGroupsCount: number;
 } {
+  const cutoff = Date.now() - 45 * 24 * 60 * 60 * 1000;
+
   const groups: MuscleGroupLevel[] = MUSCLE_RANK_BUCKETS.map((bucket) => {
     const bucketExercises = exercises.filter((ex) =>
       bucket.muscles.includes(ex.primaryMuscle),
@@ -417,14 +449,18 @@ export function calculateMuscleGroupLevels(
       const hist = getHistoryForExercise(ex.id, logs);
       if (hist.length === 0) continue;
 
-      const latest = hist[0];
       const first = hist[hist.length - 1];
-      const bestSet = latest.sets.reduce(
+      // Bester e1RM der letzten 45 Tage; Fallback: letzte Session.
+      const recent = hist.filter((h) => (h.finishedAt ?? cutoff + 1) >= cutoff);
+      const reference = recent.length > 0 ? recent[0] : hist[0];
+
+      const bestSet = reference.sets.reduce(
         (best, s) => {
           const e = calculateE1Rm(s.weightKg, s.reps, {
             weightUnit: ex.weightUnit,
             userBodyweightKg,
             bodyweightFactor: ex.bodyweightFactor,
+            isTimeBased: ex.isTimeBased,
           });
           return e > best.e1 ? { e1: e, w: s.weightKg, r: s.reps } : best;
         },
@@ -439,6 +475,7 @@ export function calculateMuscleGroupLevels(
         reps: bestSet.r,
         e1RmOverride: bestSet.e1,
         userBodyweightKg,
+        female,
       });
 
       let gainPct: number | null = null;
@@ -452,6 +489,7 @@ export function calculateMuscleGroupLevels(
                 weightUnit: ex.weightUnit,
                 userBodyweightKg,
                 bodyweightFactor: ex.bodyweightFactor,
+                isTimeBased: ex.isTimeBased,
               }),
             ),
           );
@@ -474,9 +512,11 @@ export function calculateMuscleGroupLevels(
       };
     }
 
+    // Top-2-Übungen mitteln: 1 Day-1-Übung drückt nicht die ganze Gruppe auf Basis.
+    const top2 = [...evaluated].sort((a, b) => b.pct - a.pct).slice(0, 2);
     const avgPct =
-      evaluated.reduce((sum, e) => sum + e.pct, 0) / evaluated.length;
-    const topEx = [...evaluated].sort((a, b) => b.pct - a.pct)[0];
+      top2.reduce((sum, e) => sum + e.pct, 0) / Math.max(1, top2.length);
+    const topEx = top2[0];
     const gains = evaluated
       .map((e) => e.gainPct)
       .filter((g): g is number => g !== null);
@@ -523,11 +563,13 @@ export function calculateMuscleGroupLevels(
 export function calculateWeeklyStreak(
   logs: WorkoutLog[],
   nowMs: number = Date.now(),
+  weeklyTarget: number = 3,
 ): {
   streakWeeks: number;
   currentWeekCount: number;
   isCurrentWeekSecured: boolean;
 } {
+  const target = Math.max(1, weeklyTarget);
   const getWeekKey = (ts: number): string => {
     const d = new Date(ts);
     const day = d.getDay();
@@ -552,7 +594,7 @@ export function calculateWeeklyStreak(
 
   const currentKey = getWeekKey(currentMonday.getTime());
   const currentWeekCount = counts.get(currentKey) ?? 0;
-  const isCurrentWeekSecured = currentWeekCount >= 3;
+  const isCurrentWeekSecured = currentWeekCount >= target;
 
   let streakWeeks = isCurrentWeekSecured ? 1 : 0;
 
@@ -561,7 +603,7 @@ export function calculateWeeklyStreak(
     const prevMonday = new Date(currentMonday.getTime() - w * 7 * 24 * 60 * 60 * 1000);
     const key = getWeekKey(prevMonday.getTime());
     const count = counts.get(key) ?? 0;
-    if (count >= 3) {
+    if (count >= target) {
       streakWeeks += 1;
     } else {
       break;

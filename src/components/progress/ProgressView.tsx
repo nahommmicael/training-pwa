@@ -1,6 +1,7 @@
 import { MotionDisclosure } from '../ui/MotionDisclosure';
 import { SlidingSegmentedControl } from '../ui/SlidingSegmentedControl';
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
+import { useLiveQuery } from 'dexie-react-hooks';
 import {
   AlertCircle,
   Award,
@@ -50,7 +51,7 @@ import { RollingNumber } from '../ui/RollingNumber';
 import { StrengthTierBar } from '../ui/StrengthTierBar';
 import { VolumeZoneBar } from '../ui/VolumeZoneBar';
 
-import { profileRows } from './dashboardData';
+import { bestWorkingSet, profileRows } from './dashboardData';
 import { buildDemoProfile, type DemoProfileKind } from './demoProfiles';
 import {
   getMuscleLabel,
@@ -107,6 +108,10 @@ export const ProgressView: React.FC<ProgressViewProps> = ({
         ]
       : SEGMENTS;
   const profile = settings.activeProfileId;
+  const activeProfile = useLiveQuery(
+    async () => (profile ? await db.profiles.get(profile) : undefined),
+    [profile],
+  );
   const logs = useMemo(
     () => profileRows(allLogs, profile, includeLegacy),
     [allLogs, profile, includeLegacy],
@@ -136,21 +141,26 @@ export const ProgressView: React.FC<ProgressViewProps> = ({
   const isFemaleScale = useMemo(() => {
     if (demoMode === 'female') return true;
     if (demoMode === 'male') return false;
-    try {
-      const raw = JSON.parse(localStorage.getItem('progress-options:' + (profile ?? 'local')) ?? '{}');
-      return raw.female === true;
-    } catch {
-      return false;
-    }
-  }, [demoMode, profile]);
+    return activeProfile?.bodyForm === 'female';
+  }, [demoMode, activeProfile]);
   const filteredHistoryLogs = useMemo(() => {
     const base = [...activeLogs].sort((a, b) => b.finishedAt - a.finishedAt);
     if (historyPeriod === 'all') return base;
     const cutoff = Date.now() - historyPeriod * 86400000;
     return base.filter((l) => l.finishedAt >= cutoff);
   }, [activeLogs, historyPeriod]);
-  const [dayFilter, setDayFilter] = useState<string>('torso_a');
+  const sortedTemplates = useMemo(
+    () => [...templates].sort((a, b) => a.order - b.order),
+    [templates],
+  );
+  const [dayFilter, setDayFilter] = useState<string>(() => sortedTemplates[0]?.id ?? 'all');
+  useEffect(() => {
+    if (!sortedTemplates.some((t) => t.id === dayFilter) && dayFilter !== 'all') {
+      setDayFilter(sortedTemplates[0]?.id ?? 'all');
+    }
+  }, [sortedTemplates, dayFilter]);
   const [selectedExerciseId, setSelectedExerciseId] = useState<string>('incline_chest_press');
+  const [strengthQuery, setStrengthQuery] = useState('');
   const [deleteId, confirmDelete] = useState<string>();
   const [selectedLog, setSelectedLog] = useState<WorkoutLog | null>(null);
   const [metricPad, setMetricPad] = useState<'weight' | 'waist' | null>(null);
@@ -165,32 +175,30 @@ export const ProgressView: React.FC<ProgressViewProps> = ({
 
   const segmentIndex = SEGMENTS.findIndex(([id]) => id === segment);
 
-  const sortedTemplates = useMemo(
-    () => [...templates].sort((a, b) => a.order - b.order),
-    [templates],
+  const userBw = useMemo(
+    () => getLatestUserBodyweightKg(activeMetrics, isFemaleScale),
+    [activeMetrics, isFemaleScale],
   );
 
-  const userBw = useMemo(() => getLatestUserBodyweightKg(bodyMetrics), [bodyMetrics]);
-
-  const weightStats = useMemo(() => calculateRolling7DayWeight(bodyMetrics), [bodyMetrics]);
-  const waistStats = useMemo(() => calculateWaistDelta(bodyMetrics), [bodyMetrics]);
+  const weightStats = useMemo(() => calculateRolling7DayWeight(activeMetrics), [activeMetrics]);
+  const waistStats = useMemo(() => calculateWaistDelta(activeMetrics), [activeMetrics]);
   const weeklyVolume = useMemo(
-    () => calculateWeeklyMuscleVolume(logs, exercisesMap),
-    [logs, exercisesMap],
+    () => calculateWeeklyMuscleVolume(activeLogs, exercisesMap),
+    [activeLogs, exercisesMap],
   );
   const muscleRankings = useMemo(
-    () => calculateMuscleGroupLevels(logs, exercises, userBw),
-    [logs, exercises, userBw],
+    () => calculateMuscleGroupLevels(activeLogs, exercises, userBw, isFemaleScale),
+    [activeLogs, exercises, userBw, isFemaleScale],
   );
   const dayOneStats = useMemo(
-    () => calculateSinceDayOneGains(logs, exercisesMap, userBw),
-    [logs, exercisesMap, userBw],
+    () => calculateSinceDayOneGains(activeLogs, exercisesMap, userBw),
+    [activeLogs, exercisesMap, userBw],
   );
 
   const overallStrengthTrendPct = useMemo(() => {
     const pcts: number[] = [];
     for (const ex of exercises) {
-      const hist = getHistoryForExercise(ex.id, logs);
+      const hist = getHistoryForExercise(ex.id, activeLogs);
       if (hist.length >= 2) {
         const latest = hist[0].bestE1Rm;
         const first = hist[hist.length - 1].bestE1Rm;
@@ -201,7 +209,7 @@ export const ProgressView: React.FC<ProgressViewProps> = ({
     }
     if (pcts.length === 0) return null;
     return pcts.reduce((a, b) => a + b, 0) / pcts.length;
-  }, [exercises, logs]);
+  }, [exercises, activeLogs]);
 
   const recompEval = useMemo(
     () =>
@@ -215,15 +223,25 @@ export const ProgressView: React.FC<ProgressViewProps> = ({
 
   // Day-filtered exercises for zero-dropdown Kraft view (exercises with logged data first on "All")
   const filteredExercises = useMemo(() => {
+    const q = strengthQuery.trim().toLowerCase();
     if (dayFilter === 'all') {
-      return [...exercises].sort((a, b) => {
-        const aHas = getHistoryForExercise(a.id, activeLogs).length > 0 ? 1 : 0;
-        const bHas = getHistoryForExercise(b.id, activeLogs).length > 0 ? 1 : 0;
-        if (aHas !== bHas) return bHas - aHas;
-        return localizeExerciseName(a.id, a.name, language).localeCompare(
-          localizeExerciseName(b.id, b.name, language),
-        );
-      });
+      return [...exercises]
+        .filter((e) => {
+          if (!q) return true;
+          const localized = localizeExerciseName(e.id, e.name, language).toLowerCase();
+          const muscle = getMuscleLabel(e.primaryMuscle, language).toLowerCase();
+          return (
+            localized.includes(q) || e.name.toLowerCase().includes(q) || muscle.includes(q)
+          );
+        })
+        .sort((a, b) => {
+          const aHas = getHistoryForExercise(a.id, activeLogs).length > 0 ? 1 : 0;
+          const bHas = getHistoryForExercise(b.id, activeLogs).length > 0 ? 1 : 0;
+          if (aHas !== bHas) return bHas - aHas;
+          return localizeExerciseName(a.id, a.name, language).localeCompare(
+            localizeExerciseName(b.id, b.name, language),
+          );
+        });
     }
     const tpl = sortedTemplates.find((t) => t.id === dayFilter);
     if (!tpl) return exercises;
@@ -233,7 +251,7 @@ export const ProgressView: React.FC<ProgressViewProps> = ({
       if (ex && !list.some((x) => x.id === ex.id)) list.push(ex);
     }
     return list;
-  }, [dayFilter, sortedTemplates, exercisesMap, exercises]);
+  }, [dayFilter, sortedTemplates, exercisesMap, exercises, strengthQuery, activeLogs, language]);
 
   const activeExercise = selectedExerciseId
     ? filteredExercises.find((e) => e.id === selectedExerciseId) ??
@@ -362,6 +380,7 @@ export const ProgressView: React.FC<ProgressViewProps> = ({
         <h1 className="text-[32px] font-bold tracking-[-0.04em] text-white leading-tight">
           {language === 'en' ? 'Progress' : 'Fortschritt'}
         </h1>
+        {import.meta.env.DEV && (
         <button
           type="button"
           aria-haspopup="dialog"
@@ -387,6 +406,7 @@ export const ProgressView: React.FC<ProgressViewProps> = ({
           </span>
           <ChevronDown className="h-3.5 w-3.5 text-ink-secondary" />
         </button>
+        )}
       </header>
 
       {/* Labor-Style Sliding Pill Segmented Control */}
@@ -423,6 +443,7 @@ export const ProgressView: React.FC<ProgressViewProps> = ({
             templates={sortedTemplates}
             settings={settings}
             forcedFemale={demoMode === 'female' ? true : demoMode === 'male' ? false : undefined}
+            female={isFemaleScale}
             showStrength={(id) => {
               setSelectedExerciseId(id);
               setDayFilter('all');
@@ -680,7 +701,50 @@ export const ProgressView: React.FC<ProgressViewProps> = ({
       {/* SEGMENT 2: ZERO-DROPDOWN KRAFT VIEW */}
       {segment === 'strength' && (
         <div className="space-y-4 animate-view-in">
-          {/* 1-Tap Workout Day Filter Pills */}
+          {/* Kompakte Kraft-Übersicht */}
+          {muscleRankings.ratedGroupsCount > 0 && (
+            <section className="apple-surface rounded-[24px] p-4 space-y-3">
+              <div className="flex items-center justify-between gap-2">
+                <div>
+                  <p className="text-[12px] font-medium text-accent-blue">
+                    {isEn ? 'Overall strength' : 'Gesamt-Kraftlevel'}
+                  </p>
+                  <p className="mt-1 text-[20px] font-bold text-white">
+                    {muscleRankings.overallTier.label} ·{' '}
+                    <span className="text-accent-green tabular-nums">
+                      Score {Math.round(muscleRankings.overallPct)}/100
+                    </span>
+                  </p>
+                </div>
+                <Trophy
+                  className="h-6 w-6 shrink-0"
+                  style={{ color: muscleRankings.overallTier.color }}
+                />
+              </div>
+              <div className="grid grid-cols-3 gap-2">
+                {muscleRankings.groups.slice(0, 6).map((g) => (
+                  <div key={g.id} className="space-y-1">
+                    <span className="block truncate text-[11px] text-ink-secondary">
+                      {g.label}
+                    </span>
+                    <div className="h-1.5 w-full rounded-full bg-black/50 overflow-hidden">
+                      {g.hasData && (
+                        <div
+                          className="h-full rounded-full"
+                          style={{
+                            width: `${Math.max(6, g.progressPct)}%`,
+                            background: g.tier.color,
+                          }}
+                        />
+                      )}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </section>
+          )}
+
+          {/* Filter Pills */}
           <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar py-0.5">
             {sortedTemplates.map((tpl) => {
               const isSelected = dayFilter === tpl.id;
@@ -712,13 +776,23 @@ export const ProgressView: React.FC<ProgressViewProps> = ({
             </button>
           </div>
 
+          {dayFilter === 'all' && (
+            <input
+              type="search"
+              value={strengthQuery}
+              onChange={(e) => setStrengthQuery(e.target.value)}
+              placeholder={isEn ? 'Search exercise…' : 'Übung suchen…'}
+              className="w-full rounded-2xl bg-white/[0.06] border border-white/[0.10] px-3.5 py-2.5 text-[16px] text-white placeholder:text-ink-tertiary focus:outline-none focus:ring-2 focus:ring-[rgba(var(--app-action-rgb,126,178,232),0.55)]"
+            />
+          )}
+
           {/* Apple Inset-Grouped Accordion List — tapping any exercise opens its strength details inline! */}
           <section className="apple-surface rounded-[24px] divide-y divide-white/[0.06] overflow-hidden cascade-1">
             {filteredExercises.map((ex) => {
               const hist = getHistoryForExercise(ex.id, activeLogs);
               const latest = hist[0];
               const isSelected = activeExercise?.id === ex.id;
-              const bestSet = latest?.sets[0];
+              const bestSet = latest ? (bestWorkingSet(latest, ex) ?? latest.sets[0]) : undefined;
               const refWeight = bestSet
                 ? bestSet.weightKg
                 : calibrateStartWeight({
@@ -1284,15 +1358,19 @@ const StrengthE1RmChart: React.FC<{
   const maxVal = Math.max(...vals) * 1.04;
   const span = Math.max(1, maxVal - minVal);
 
-  const toX = (i: number) =>
-    pad + (i / Math.max(1, points.length - 1)) * (width - pad * 2);
+  // Echte Datums-X-Achse statt gleichmäßigem Array-Index.
+  const firstDay = points[0].date;
+  const lastDay = points[points.length - 1].date;
+  const daySpan = Math.max(1, lastDay - firstDay);
+  const toX = (day: number) =>
+    pad + ((day - firstDay) / daySpan) * (width - pad * 2);
   const toY = (v: number) =>
     height - pad - ((v - minVal) / span) * (height - pad * 2);
 
   const path = points
     .map(
-      (p, i) =>
-        `${i === 0 ? 'M' : 'L'} ${toX(i).toFixed(1)} ${toY(p.bestE1Rm).toFixed(1)}`,
+      (p) =>
+        `${p === points[0] ? 'M' : 'L'} ${toX(p.date).toFixed(1)} ${toY(p.bestE1Rm).toFixed(1)}`,
     )
     .join(' ');
 
@@ -1314,10 +1392,10 @@ const StrengthE1RmChart: React.FC<{
           strokeLinecap="round"
           strokeLinejoin="round"
         />
-        {points.map((p, i) => (
+        {points.map((p) => (
           <circle
-            key={i}
-            cx={toX(i)}
+            key={p.date}
+            cx={toX(p.date)}
             cy={toY(p.bestE1Rm)}
             r="3.2"
             fill="#30D158"
