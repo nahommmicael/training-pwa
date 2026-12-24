@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { Check, Timer, Volume2, VolumeX, X } from 'lucide-react';
 import type { RestTimerState } from '../../types/training';
 import { playTimerChime, unlockAudio } from '../../engine/hardware';
+import { hapticImpact, hapticNotification } from '../../engine/nativeBridge';
 import { useI18n } from '../../i18n';
 
 interface FloatingRestTimerProps {
@@ -24,12 +25,15 @@ export const FloatingRestTimer: React.FC<FloatingRestTimerProps> = ({
   onToggleSound,
 }) => {
   const { m } = useI18n();
-  const [remainingMs, setRemainingMs] = useState<number>(0);
+  const [remainingSec, setRemainingSec] = useState(0);
+  const renderedSecond = useRef(-1);
+  const countdownRing = useRef<SVGCircleElement>(null);
   const chimedEndsAtRef = useRef<number | null>(null);
 
   useEffect(() => {
     if (!timer) {
-      setRemainingMs(0);
+      setRemainingSec(0);
+      renderedSecond.current = -1;
       return;
     }
 
@@ -37,10 +41,21 @@ export const FloatingRestTimer: React.FC<FloatingRestTimerProps> = ({
 
     const update = () => {
       const remMs = Math.max(0, timer.endsAt - Date.now());
-      setRemainingMs(remMs);
+      const second = Math.ceil(remMs / 1000);
+      if (renderedSecond.current !== second) {
+        renderedSecond.current = second;
+        setRemainingSec(second);
+      }
+      const ring = countdownRing.current;
+      if (ring) {
+        const length = 2 * Math.PI * 18.5;
+        const ratio = Math.min(1, remMs / Math.max(1000, timer.durationSec * 1000));
+        ring.style.strokeDashoffset = String(length * (1 - ratio));
+      }
       if (remMs === 0 && chimedEndsAtRef.current !== timer.endsAt) {
         chimedEndsAtRef.current = timer.endsAt;
         playTimerChime(soundEnabled, soundVolume);
+        hapticNotification('success');
       }
       if (remMs > 0) {
         frameId = window.requestAnimationFrame(update);
@@ -62,7 +77,6 @@ export const FloatingRestTimer: React.FC<FloatingRestTimerProps> = ({
     };
   }, [timer, soundEnabled, soundVolume]);
 
-  const remainingSec = Math.ceil(remainingMs / 1000);
 
   useEffect(() => {
     if (!timer || remainingSec > 0) return;
@@ -76,7 +90,7 @@ export const FloatingRestTimer: React.FC<FloatingRestTimerProps> = ({
 
   const isDone = remainingSec === 0;
   const totalMs = Math.max(1000, timer.durationSec * 1000);
-  const ratio = Math.min(1, Math.max(0, remainingMs / totalMs));
+  const ratio = Math.min(1, Math.max(0, remainingSec * 1000 / totalMs));
 
   const ringSize = 40;
   const ringStroke = 3;
@@ -134,6 +148,7 @@ export const FloatingRestTimer: React.FC<FloatingRestTimerProps> = ({
                       cy={ringSize / 2}
                       r={radius}
                       fill="none"
+                      ref={countdownRing}
                       stroke="#30D158"
                       strokeWidth={ringStroke}
                       strokeLinecap="round"
@@ -195,6 +210,7 @@ export const FloatingRestTimer: React.FC<FloatingRestTimerProps> = ({
                   type="button"
                   onClick={() => {
                     unlockAudio();
+                    hapticImpact('light');
                     onAdjustSeconds(-15);
                   }}
                   className="h-8 px-2.5 rounded-full bg-white/[0.07] border border-white/[0.09] text-[12px] font-medium text-white tabular-nums active:bg-white/[0.16]"
@@ -205,6 +221,7 @@ export const FloatingRestTimer: React.FC<FloatingRestTimerProps> = ({
                   type="button"
                   onClick={() => {
                     unlockAudio();
+                    hapticImpact('light');
                     onAdjustSeconds(15);
                   }}
                   className="h-8 px-2.5 rounded-full bg-white/[0.07] border border-white/[0.09] text-[12px] font-medium text-white tabular-nums active:bg-white/[0.16]"

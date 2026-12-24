@@ -1,3 +1,4 @@
+import { useSheetGesture } from './SheetGesture';
 import React, { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Delete } from 'lucide-react';
@@ -39,6 +40,13 @@ export const NumberPadSheet: React.FC<NumberPadSheetProps> = ({
     }
   }, [open, initialValue]);
 
+  useEffect(() => {
+    if (!open) return;
+    const escape = (event: KeyboardEvent) => { if (event.key === 'Escape') onClose(); };
+    window.addEventListener('keydown', escape);
+    return () => window.removeEventListener('keydown', escape);
+  }, [open, onClose]);
+  const gesture = useSheetGesture(open, onClose);
   if (!open) return null;
 
   const parseNumeric = (text: string): number => {
@@ -94,14 +102,17 @@ export const NumberPadSheet: React.FC<NumberPadSheetProps> = ({
 
   return createPortal(
     <div
-      className="fixed inset-0 z-50 flex items-end justify-center bg-black/70 backdrop-blur-sm animate-backdrop"
+      className="fixed inset-0 z-50 flex items-end justify-center "
       onClick={onClose}
     >
+      <div ref={gesture.scrim} aria-hidden="true" className="absolute inset-0 bg-black/70 backdrop-blur-sm motion-sheet-scrim animate-backdrop" />
       <div
-        className="w-full max-w-md rounded-t-[28px] border-t border-white/10 bg-[#1C1C1E] px-4 pt-3 pb-safe shadow-2xl animate-sheet"
+        ref={gesture.panel}
+        role="dialog" aria-modal="true" aria-label={title}
+        className="relative w-full max-w-md max-h-[92dvh] overflow-y-auto overscroll-contain rounded-t-[28px] border-t border-white/10 bg-[#1C1C1E] px-4 pt-3 pb-safe shadow-2xl animate-sheet"
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="mx-auto mb-3 h-1 w-10 rounded-full bg-white/20" />
+        <div {...gesture.handle} className="motion-sheet-handle"><div className="h-1 w-10 rounded-full bg-white/25" /></div>
 
         <div className="flex items-center justify-between mb-3">
           <span className="text-[14px] font-medium text-ink-secondary">{title}</span>

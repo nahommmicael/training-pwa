@@ -1,3 +1,5 @@
+import { MotionDisclosure } from '../ui/MotionDisclosure';
+import { SlidingSegmentedControl } from '../ui/SlidingSegmentedControl';
 import React, { useMemo, useState } from 'react';
 import {
   ArrowRight,
@@ -526,7 +528,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
   return (
     <div className="home-glass-context mx-auto max-w-md px-4 pt-safe pb-28 space-y-4">
       {/* Labor-Clean Header: Date + Bold Training Title + ActivityRing */}
-      <header className="pt-1 flex items-center justify-between gap-3 cascade-1">
+      <header data-motion-header className="pt-1 flex items-center justify-between gap-3 cascade-1">
         <div className="min-w-0">
           <p className="text-[13px] font-medium text-ink-secondary capitalize">
             {language === 'en'
@@ -927,14 +929,14 @@ export const HomeView: React.FC<HomeViewProps> = ({
           </div>
 
           {/* 3-Way Labor Session Mode Selector with Sliding Pill */}
-          <div className="relative grid grid-cols-3 rounded-full bg-black/50 p-1 border border-white/[0.08]">
-            <div
-              aria-hidden="true"
-              className="absolute top-1 bottom-1 left-1 w-[calc((100%-8px)/3)] rounded-full transition-[transform,background-color] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none"
-              style={{
-                transform: `translate3d(${
-                  sessionMode === 'low_sleep' ? 100 : sessionMode === 'express' ? 200 : 0
-                }%, 0, 0)`,
+          <SlidingSegmentedControl
+            index={sessionMode === 'low_sleep' ? 1 : sessionMode === 'express' ? 2 : 0}
+            count={3}
+            label="Trainingsmodus"
+            role="group"
+            className="relative grid grid-cols-3 rounded-full bg-black/50 p-1 border border-white/[0.08]"
+            pillClassName="absolute top-1 bottom-1 left-1 w-[calc((100%-8px)/3)] rounded-full"
+            pillStyle={{
                 backgroundColor:
                   sessionMode === 'low_sleep'
                     ? 'rgba(255, 159, 10, 0.20)'
@@ -945,12 +947,12 @@ export const HomeView: React.FC<HomeViewProps> = ({
                   sessionMode === 'normal'
                     ? 'inset 0 1px 0 rgba(255, 255, 255, 0.12)'
                     : undefined,
-              }}
-            />
+              }}>
             <button
               type="button"
+              aria-pressed={sessionMode === 'normal'}
               onClick={() => setSessionMode('normal')}
-              className={`relative z-10 min-h-[34px] rounded-full text-[12px] font-semibold transition-colors ${
+              className={`relative z-10 min-h-[44px] rounded-full text-[12px] font-semibold transition-colors ${
                 sessionMode === 'normal' ? 'text-white' : 'text-ink-secondary'
               }`}
             >
@@ -958,8 +960,9 @@ export const HomeView: React.FC<HomeViewProps> = ({
             </button>
             <button
               type="button"
+              aria-pressed={sessionMode === 'low_sleep'}
               onClick={() => setSessionMode('low_sleep')}
-              className={`relative z-10 min-h-[34px] rounded-full text-[12px] font-semibold flex items-center justify-center gap-1 transition-colors ${
+              className={`relative z-10 min-h-[44px] rounded-full text-[12px] font-semibold flex items-center justify-center gap-1 transition-colors ${
                 sessionMode === 'low_sleep'
                   ? 'text-accent-amber'
                   : 'text-ink-secondary'
@@ -970,8 +973,9 @@ export const HomeView: React.FC<HomeViewProps> = ({
             </button>
             <button
               type="button"
+              aria-pressed={sessionMode === 'express'}
               onClick={() => setSessionMode('express')}
-              className={`relative z-10 min-h-[34px] rounded-full text-[12px] font-semibold flex items-center justify-center gap-1 transition-colors ${
+              className={`relative z-10 min-h-[44px] rounded-full text-[12px] font-semibold flex items-center justify-center gap-1 transition-colors ${
                 sessionMode === 'express'
                   ? 'text-white'
                   : 'text-ink-secondary'
@@ -985,7 +989,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
               <Zap className="h-3 w-3" />
               {m.home.express}
             </button>
-          </div>
+          </SlidingSegmentedControl>
 
           {/* Today Targets in Reach */}
           {!isRestOrDoneMode && todayMissions.length > 0 && (
@@ -1017,10 +1021,8 @@ export const HomeView: React.FC<HomeViewProps> = ({
           {/* Labor-Style Exercise Preview (initial 3 + expandable) */}
           <div className="space-y-1">
             <div className="divide-y divide-white/[0.06]">
-              {(exercisePreviewExpanded
-                ? activeTemplate.slots
-                : activeTemplate.slots.slice(0, 3)
-              ).map((slot, idx) => {
+              {(() => {
+                const rows = activeTemplate.slots.map((slot, idx) => {
                 const ex = exercisesMap.get(slot.primaryExerciseId);
                 const { targetSets: setsCount } = resolveSlotForSessionMode(slot, sessionMode);
 
@@ -1046,7 +1048,9 @@ export const HomeView: React.FC<HomeViewProps> = ({
                     </span>
                   </div>
                 );
-              })}
+              });
+              return <>{rows.slice(0,3)}{rows.length>3&&<MotionDisclosure open={exercisePreviewExpanded}><div className="divide-y divide-white/[0.06]">{rows.slice(3)}</div></MotionDisclosure>}</>;
+              })()}
             </div>
             {activeTemplate.slots.length > 3 && (
               <button

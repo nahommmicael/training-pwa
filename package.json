@@ -10,9 +10,16 @@
     "dev": "vite --host",
     "build": "tsc -b && vite build",
     "preview": "vite preview --host --port 4173",
-    "test": "vitest run"
+    "test": "vitest run",
+    "ios:sync": "npm run build && npx cap sync ios",
+    "ios:open": "npx cap open ios"
   },
   "dependencies": {
+    "@capacitor/core": "9.2.1",
+    "@capacitor/haptics": "9.0.0",
+    "@capacitor/ios": "9.2.1",
+    "@capacitor/local-notifications": "9.0.1",
+    "@capacitor/status-bar": "9.0.3",
     "@supabase/supabase-js": "2.121.0",
     "dexie": "^4.0.10",
     "dexie-react-hooks": "^1.1.7",
@@ -22,6 +29,7 @@
     "three": "^0.188.0"
   },
   "devDependencies": {
+    "@capacitor/cli": "9.2.1",
     "@types/react": "^18.3.12",
     "@types/react-dom": "^18.3.1",
     "@types/three": "^0.188.0",

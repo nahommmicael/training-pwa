@@ -12,6 +12,8 @@ const shared = [
   'db/seedPlanV2.ts',
   'components/ui/ActivityRing.tsx',
   'components/ui/ModalSheet.tsx',
+  'components/ui/SheetGesture.tsx',
+  'components/ui/motionPhysics.ts',
 ];
 
 export default defineConfig({

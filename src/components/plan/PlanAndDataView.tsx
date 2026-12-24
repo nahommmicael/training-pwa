@@ -1,3 +1,6 @@
+import { useSortableRows } from '../ui/useSortableRows';
+import { MotionDisclosure } from '../ui/MotionDisclosure';
+import { SlidingSegmentedControl } from '../ui/SlidingSegmentedControl';
 import React, { useMemo, useRef, useState } from 'react';
 import {
   ChevronDown,
@@ -9,9 +12,11 @@ import {
   GripVertical,
   Plus,
   RotateCcw,
+  Trash2,
   Upload,
   Volume2,
 } from 'lucide-react';
+import { markLocalStateDirty } from '../../cloud/syncEngine';
 import { db } from '../../db/database';
 import { SEED_EXERCISES, SEED_TEMPLATES } from '../../db/seedPlanV2';
 import {
@@ -91,6 +96,9 @@ export const PlanAndDataView: React.FC<PlanAndDataViewProps> = ({
   const [newExUnit, setNewExUnit] = useState<WeightUnit>('total');
   const [newExStep, setNewExStep] = useState<number>(2.5);
   const [newExUnilateral, setNewExUnilateral] = useState(false);
+  const [newExTargetTplId, setNewExTargetTplId] = useState<string>('');
+  const [addSlotTpl, setAddSlotTpl] = useState<WorkoutTemplate | null>(null);
+  const [addSlotQuery, setAddSlotQuery] = useState('');
 
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const [resetConfirmOpen, setResetConfirmOpen] = useState(false);
@@ -99,14 +107,7 @@ export const PlanAndDataView: React.FC<PlanAndDataViewProps> = ({
   const [csvPreview, setCsvPreview] = useState<CsvImportPreview | null>(null);
   const [csvOverrides, setCsvOverrides] = useState<Record<string, string | null>>({});
   const [csvImporting, setCsvImporting] = useState(false);
-  const [dragState, setDragState] = useState<{
-    templateId: string;
-    originIdx: number;
-    overIdx: number;
-    startY: number;
-    dy: number;
-    rowHeight: number;
-  } | null>(null);
+  const sortable = useSortableRows();
 
   const openSlotEditor = (template: WorkoutTemplate, slot: TemplateSlot) => {
     const ex = exercisesMap.get(slot.primaryExerciseId);
@@ -147,6 +148,43 @@ export const PlanAndDataView: React.FC<PlanAndDataViewProps> = ({
 
     setEditingSlot(null);
     setSlotDraft(null);
+    markLocalStateDirty();
+  };
+
+  const removeSlotFromTemplate = async () => {
+    if (!editingSlot) return;
+    const { template, slot } = editingSlot;
+    if (template.slots.length <= 1) return;
+    await db.templates.put({
+      ...template,
+      slots: template.slots.filter((s) => s.slotId !== slot.slotId),
+    });
+    markLocalStateDirty();
+    setEditingSlot(null);
+    setSlotDraft(null);
+  };
+
+  const appendExerciseToTemplate = async (
+    template: WorkoutTemplate,
+    exerciseId: string,
+  ) => {
+    const newSlot: TemplateSlot = {
+      slotId: `slot_${exerciseId}_${Date.now()}`,
+      primaryExerciseId: exerciseId,
+      alternativeExerciseIds: [],
+      targetSets: 3,
+      minReps: 8,
+      maxReps: 12,
+      restSeconds: 90,
+    };
+    await db.templates.put({
+      ...template,
+      slots: [...template.slots, newSlot],
+    });
+    markLocalStateDirty();
+    setExpandedId(template.id);
+    setAddSlotTpl(null);
+    setAddSlotQuery('');
   };
 
   const reorderSlot = async (
@@ -163,31 +201,71 @@ export const PlanAndDataView: React.FC<PlanAndDataViewProps> = ({
     ) {
       return;
     }
-    const copy = [...template.slots];
-    const [removed] = copy.splice(fromIndex, 1);
-    copy.splice(toIndex, 0, removed);
-    await db.templates.put({ ...template, slots: copy });
+    await db.transaction('rw', db.templates, async () => {
+      const current = await db.templates.get(template.id);
+      if (!current) return;
+      const copy = [...current.slots];
+      const from = copy.findIndex(slot => slot.slotId === template.slots[fromIndex].slotId);
+      const to = copy.findIndex(slot => slot.slotId === template.slots[toIndex].slotId);
+      if (from < 0 || to < 0 || from === to) return;
+      const [removed] = copy.splice(from, 1);
+      copy.splice(to, 0, removed);
+      await db.templates.put({ ...current, slots: copy });
+    });
   };
 
   const createCustomExercise = async () => {
     const trimmed = newExName.trim();
     if (!trimmed) return;
     const id = `custom_${Date.now()}`;
-    await db.exercises.put({
-      id,
-      name: trimmed,
-      primaryMuscle: newExMuscle,
-      secondaryMuscles: [],
-      weightUnit: newExUnit,
-      isUnilateral: newExUnilateral,
-      stepKg: newExStep,
-      cues: [],
-      setup: {},
-      isCustom: true,
+    const targetTpl = newExTargetTplId
+      ? sortedTemplates.find((t) => t.id === newExTargetTplId)
+      : undefined;
+
+    await db.transaction('rw', [db.exercises, db.templates], async () => {
+      await db.exercises.put({
+        id,
+        name: trimmed,
+        primaryMuscle: newExMuscle,
+        secondaryMuscles: [],
+        weightUnit: newExUnit,
+        isUnilateral: newExUnilateral,
+        stepKg: newExStep,
+        cues: [],
+        setup: {},
+        isCustom: true,
+      });
+
+      if (targetTpl) {
+        const newSlot: TemplateSlot = {
+          slotId: `slot_${id}_${Date.now()}`,
+          primaryExerciseId: id,
+          alternativeExerciseIds: [],
+          targetSets: 3,
+          minReps: 8,
+          maxReps: 12,
+          restSeconds: 90,
+        };
+        await db.templates.put({
+          ...targetTpl,
+          slots: [...targetTpl.slots, newSlot],
+        });
+      }
     });
+
+    markLocalStateDirty();
+    if (targetTpl) setExpandedId(targetTpl.id);
     setNewExName('');
     setNewExOpen(false);
-    setStatusMessage(`Übung „${trimmed}“ angelegt.`);
+    setStatusMessage(
+      targetTpl
+        ? language === 'en'
+          ? `Saved “${trimmed}” & added to ${localizeTemplateText(targetTpl.code, language)}.`
+          : `Übung „${trimmed}“ angelegt & zu ${localizeTemplateText(targetTpl.code, language)} hinzugefügt.`
+        : language === 'en'
+          ? `Saved “${trimmed}” to catalog.`
+          : `Übung „${trimmed}“ im Katalog gespeichert.`,
+    );
   };
 
   const handleBackupExport = async () => {
@@ -337,7 +415,7 @@ export const PlanAndDataView: React.FC<PlanAndDataViewProps> = ({
 
   return (
     <div className="mx-auto max-w-md px-4 pt-safe pb-28 space-y-4">
-      <header className="pt-1 flex items-end justify-between cascade-1">
+      <header data-motion-header className="pt-1 flex items-end justify-between cascade-1">
         <div>
           <p className="text-[13px] font-medium text-ink-secondary">
             {m.settings.planSubtitle}
@@ -348,7 +426,14 @@ export const PlanAndDataView: React.FC<PlanAndDataViewProps> = ({
         </div>
         <button
           type="button"
-          onClick={() => setNewExOpen(true)}
+          onClick={() => {
+            setNewExTargetTplId(
+              sortedTemplates.some((t) => t.id === expandedId)
+                ? expandedId
+                : sortedTemplates[0]?.id ?? '',
+            );
+            setNewExOpen(true);
+          }}
           className="rounded-full bg-[#1C1C1E] px-3.5 py-2 text-[13px] font-semibold text-white flex items-center gap-1 active:bg-surface-3"
         >
           <Plus className="h-4 w-4" style={{ color: 'var(--app-action)' }} />
@@ -406,31 +491,15 @@ export const PlanAndDataView: React.FC<PlanAndDataViewProps> = ({
                 )}
               </button>
 
-              {isOpen && (
+              <MotionDisclosure open={isOpen}>
                 <div className="border-t border-white/[0.06] divide-y divide-white/[0.06]">
-                  {(() => {
-                    const isDraggingThisTpl = dragState?.templateId === tpl.id;
-                    const displaySlots = (() => {
-                      if (!isDraggingThisTpl || !dragState) return tpl.slots;
-                      const copy = [...tpl.slots];
-                      const [moved] = copy.splice(dragState.originIdx, 1);
-                      copy.splice(dragState.overIdx, 0, moved);
-                      return copy;
-                    })();
-
-                    return displaySlots.map((slot, idx) => {
+                  {tpl.slots.map((slot, idx) => {
                       const ex = exercisesMap.get(slot.primaryExerciseId);
-                      const isBeingDragged =
-                        isDraggingThisTpl && dragState?.overIdx === idx;
                       return (
                         <div
                           key={slot.slotId}
                           data-slot-row
-                          className={`px-4 py-3 flex items-center justify-between gap-2 transition-colors ${
-                            isBeingDragged
-                              ? 'bg-white/[0.11] shadow-[0_10px_28px_rgba(0,0,0,0.45)] relative z-10 rounded-xl'
-                              : ''
-                          }`}
+                          className="px-4 py-3 flex items-center justify-between gap-2 motion-sort-row"
                         >
                           <button
                             type="button"
@@ -472,59 +541,35 @@ export const PlanAndDataView: React.FC<PlanAndDataViewProps> = ({
                                 void reorderSlot(tpl, idx, idx + 1);
                               }
                             }}
-                            onPointerDown={(e) => {
-                              const rowEl = e.currentTarget.closest('[data-slot-row]');
-                              const rowHeight = Math.max(
-                                48,
-                                rowEl?.getBoundingClientRect().height ?? 64,
-                              );
-                              e.currentTarget.setPointerCapture(e.pointerId);
-                              setDragState({
-                                templateId: tpl.id,
-                                originIdx: idx,
-                                overIdx: idx,
-                                startY: e.clientY,
-                                dy: 0,
-                                rowHeight,
-                              });
-                            }}
-                            onPointerMove={(e) => {
-                              if (!dragState || dragState.templateId !== tpl.id) return;
-                              const dy = e.clientY - dragState.startY;
-                              const steps = Math.round(dy / dragState.rowHeight);
-                              const nextOver = Math.max(
-                                0,
-                                Math.min(tpl.slots.length - 1, dragState.originIdx + steps),
-                              );
-                              if (nextOver !== dragState.overIdx || dy !== dragState.dy) {
-                                setDragState((prev) =>
-                                  prev ? { ...prev, dy, overIdx: nextOver } : null,
-                                );
-                              }
-                            }}
-                            onPointerUp={(e) => {
-                              if (e.currentTarget.hasPointerCapture(e.pointerId)) {
-                                e.currentTarget.releasePointerCapture(e.pointerId);
-                              }
-                              if (dragState && dragState.templateId === tpl.id) {
-                                const { originIdx, overIdx } = dragState;
-                                setDragState(null);
-                                if (originIdx !== overIdx) {
-                                  void reorderSlot(tpl, originIdx, overIdx);
-                                }
-                              }
-                            }}
-                            onPointerCancel={() => setDragState(null)}
+                            onPointerDown={e => sortable.start(e, (from, to) => { void reorderSlot(tpl, from, to); })}
+                            onPointerMove={sortable.move}
+                            onPointerUp={e => sortable.end(e)}
+                            onPointerCancel={e => sortable.end(e, true)}
+                            onLostPointerCapture={e => sortable.end(e, true)}
                             className="h-10 w-10 shrink-0 rounded-xl flex items-center justify-center text-ink-tertiary hover:text-ink-secondary active:bg-white/[0.10] active:text-white touch-none select-none cursor-grab active:cursor-grabbing transition-colors"
                           >
                             <GripVertical className="h-4 w-4" />
                           </button>
                         </div>
                       );
-                    });
-                  })()}
+                    })}
+                  <div className="px-4 py-2.5">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setAddSlotQuery('');
+                        setAddSlotTpl(tpl);
+                      }}
+                      className="w-full h-10 rounded-xl bg-white/[0.04] border border-dashed border-white/[0.14] text-[13px] font-semibold text-white/85 flex items-center justify-center gap-1.5 active:bg-white/[0.09] transition-colors"
+                    >
+                      <Plus className="h-3.5 w-3.5" style={{ color: 'var(--app-action)' }} />
+                      {language === 'en'
+                        ? 'Add exercise to this workout'
+                        : 'Übung zu dieser Einheit hinzufügen'}
+                    </button>
+                  </div>
                 </div>
-              )}
+              </MotionDisclosure>
             </div>
           );
         })}
@@ -545,19 +590,16 @@ export const PlanAndDataView: React.FC<PlanAndDataViewProps> = ({
               {m.settings.languageLabel}
             </span>
           </div>
-          <div
-            className="relative grid grid-cols-2 rounded-full bg-white/[0.06] p-0.5"
+          <SlidingSegmentedControl
+            index={language === 'en' ? 1 : 0}
+            count={2}
+            label={m.settings.languageLabel}
             role="group"
-            aria-label={m.settings.languageLabel}
-          >
-            <div
-              aria-hidden="true"
-              className="absolute top-0.5 bottom-0.5 left-0.5 w-[calc((100%-4px)/2)] rounded-full transition-transform duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none"
-              style={{
-                transform: `translate3d(${language === 'en' ? 100 : 0}%, 0, 0)`,
+            className="relative grid grid-cols-2 rounded-full bg-white/[0.06] p-0.5"
+            pillClassName="absolute top-0.5 bottom-0.5 left-0.5 w-[calc((100%-4px)/2)] rounded-full"
+            pillStyle={{
                 backgroundColor: 'var(--app-action)',
-              }}
-            />
+              }}>
             {(
               [
                 ['de', m.settings.languageGerman],
@@ -573,7 +615,7 @@ export const PlanAndDataView: React.FC<PlanAndDataViewProps> = ({
                   onClick={() => {
                     void db.settings.put({ ...settings, language: code });
                   }}
-                  className="relative z-10 h-7 rounded-full px-3 text-[12px] font-semibold transition-colors"
+                  className="relative z-10 min-h-11 rounded-full px-3 text-[12px] font-semibold transition-colors"
                   style={{
                     color: active ? '#0b0c0f' : 'rgba(255, 255, 255, 0.72)',
                   }}
@@ -582,7 +624,7 @@ export const PlanAndDataView: React.FC<PlanAndDataViewProps> = ({
                 </button>
               );
             })}
-          </div>
+          </SlidingSegmentedControl>
         </div>
 
         <div className="rounded-2xl bg-black/40 px-3.5 py-3 space-y-2.5">
@@ -901,8 +943,20 @@ export const PlanAndDataView: React.FC<PlanAndDataViewProps> = ({
               onClick={saveSlotEdit}
               className="w-full h-12 rounded-full bg-white text-[16px] font-semibold text-black mt-2"
             >
-              Änderung speichern
+              {language === 'en' ? 'Save changes' : 'Änderung speichern'}
             </button>
+            {(editingSlot?.template.slots.length ?? 0) > 1 && (
+              <button
+                type="button"
+                onClick={() => void removeSlotFromTemplate()}
+                className="w-full h-11 rounded-full bg-white/[0.06] text-[14px] font-medium text-accent-red flex items-center justify-center gap-1.5 active:bg-white/[0.12]"
+              >
+                <Trash2 className="h-4 w-4" />
+                {language === 'en'
+                  ? 'Remove from this workout'
+                  : 'Aus dieser Einheit entfernen'}
+              </button>
+            )}
           </div>
         )}
       </ModalSheet>
@@ -1051,14 +1105,144 @@ export const PlanAndDataView: React.FC<PlanAndDataViewProps> = ({
             </div>
           </div>
 
+          <div>
+            <label className="block text-[11px] font-semibold uppercase tracking-[0.06em] text-ink-secondary mb-1.5">
+              {language === 'en'
+                ? 'Add directly to workout (optional)'
+                : 'Direkt in Trainingseinheit einfügen (optional)'}
+            </label>
+            <div className="relative h-[48px] rounded-2xl bg-white/[0.06] border border-white/[0.10] px-3.5 flex items-center justify-between gap-2 focus-within:ring-2 focus-within:ring-[rgba(var(--app-action-rgb,126,178,232),0.55)]">
+              <span className="text-[14.5px] text-white truncate">
+                {(() => {
+                  const chosen = sortedTemplates.find((t) => t.id === newExTargetTplId);
+                  return chosen
+                    ? localizeTemplateText(chosen.code, language)
+                    : language === 'en'
+                      ? 'Save to catalog only'
+                      : 'Nur im Katalog speichern';
+                })()}
+              </span>
+              <ChevronDown className="h-4 w-4 shrink-0 text-ink-secondary" />
+              <select
+                aria-label={
+                  language === 'en'
+                    ? 'Add directly to workout'
+                    : 'Direkt in Trainingseinheit einfügen'
+                }
+                value={newExTargetTplId}
+                onChange={(e) => setNewExTargetTplId(e.target.value)}
+                className="absolute inset-0 h-full w-full opacity-0 cursor-pointer text-[16px]"
+              >
+                <option value="" className="bg-[#18181b] text-white">
+                  {language === 'en'
+                    ? 'Save to catalog only'
+                    : 'Nur im Katalog speichern'}
+                </option>
+                {sortedTemplates.map((tpl) => (
+                  <option key={tpl.id} value={tpl.id} className="bg-[#18181b] text-white">
+                    {localizeTemplateText(tpl.code, language)}
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
+
           <button
             type="button"
             onClick={createCustomExercise}
             className="w-full h-12 rounded-full bg-white text-[15.5px] font-semibold text-black active:scale-[0.98] transition-transform mt-1"
           >
-            {language === 'en' ? 'Save exercise' : 'Übung speichern'}
+            {newExTargetTplId
+              ? language === 'en'
+                ? 'Save & add to workout'
+                : 'Speichern & in Einheit einfügen'
+              : language === 'en'
+                ? 'Save exercise'
+                : 'Übung speichern'}
           </button>
         </div>
+      </ModalSheet>
+
+      {/* Add Existing/Custom Exercise to Specific Template Sheet */}
+      <ModalSheet
+        open={addSlotTpl !== null}
+        onClose={() => setAddSlotTpl(null)}
+        title={
+          addSlotTpl
+            ? `${localizeTemplateText(addSlotTpl.code, language)} · ${
+                language === 'en' ? 'Add exercise' : 'Übung hinzufügen'
+              }`
+            : ''
+        }
+        subtitle={
+          language === 'en'
+            ? 'Appends the exercise with 3 × 8–12 reps (90s rest).'
+            : 'Fügt die Übung mit 3 × 8–12 Wdh. (90 s Pause) am Ende hinzu.'
+        }
+      >
+        {addSlotTpl && (
+          <div className="space-y-3 pb-2">
+            <input
+              type="search"
+              value={addSlotQuery}
+              onChange={(e) => setAddSlotQuery(e.target.value)}
+              placeholder={language === 'en' ? 'Search exercises…' : 'Übung suchen…'}
+              className="w-full rounded-2xl bg-white/[0.06] border border-white/[0.10] px-3.5 py-2.5 text-[16px] text-white placeholder:text-ink-tertiary focus:outline-none focus:ring-2 focus:ring-[rgba(var(--app-action-rgb,126,178,232),0.55)]"
+            />
+            <div className="max-h-[44dvh] overflow-y-auto rounded-2xl bg-white/[0.04] border border-white/[0.07] divide-y divide-white/[0.06]">
+              {[...exercises]
+                .filter((ex) => {
+                  const q = addSlotQuery.trim().toLowerCase();
+                  if (!q) return true;
+                  const loc = localizeExerciseName(ex.id, ex.name, language).toLowerCase();
+                  const mus = getMuscleLabel(ex.primaryMuscle, language).toLowerCase();
+                  return loc.includes(q) || ex.name.toLowerCase().includes(q) || mus.includes(q);
+                })
+                .sort((a, b) => {
+                  // Put user custom exercises at the very top so newly created ones are instantly visible!
+                  if (Boolean(a.isCustom) !== Boolean(b.isCustom)) {
+                    return a.isCustom ? -1 : 1;
+                  }
+                  return localizeExerciseName(a.id, a.name, language).localeCompare(
+                    localizeExerciseName(b.id, b.name, language),
+                  );
+                })
+                .map((ex) => {
+                  const alreadyInTpl = addSlotTpl.slots.some(
+                    (s) => s.primaryExerciseId === ex.id,
+                  );
+                  return (
+                    <button
+                      key={ex.id}
+                      type="button"
+                      onClick={() => void appendExerciseToTemplate(addSlotTpl, ex.id)}
+                      className="w-full px-3.5 py-3 text-left flex items-center justify-between gap-2 active:bg-white/[0.08]"
+                    >
+                      <div className="min-w-0">
+                        <p className="text-[14px] font-medium text-white truncate">
+                          {localizeExerciseName(ex.id, ex.name, language)}
+                        </p>
+                        <p className="text-[11.5px] text-ink-secondary">
+                          {getMuscleLabel(ex.primaryMuscle, language)}
+                          {ex.isCustom
+                            ? language === 'en'
+                              ? ' · Custom'
+                              : ' · Eigene Übung'
+                            : ''}
+                          {alreadyInTpl
+                            ? language === 'en'
+                              ? ' · Already in workout'
+                              : ' · Bereits enthalten'
+                            : ''}
+                        </p>
+                      </div>
+                      <Plus className="h-4 w-4 shrink-0" style={{ color: 'var(--app-action)' }} />
+                    </button>
+                  );
+                })}
+            </div>
+          </div>
+        )}
       </ModalSheet>
 
       {/* CSV Import Preview & Exercise Mapping Sheet */}

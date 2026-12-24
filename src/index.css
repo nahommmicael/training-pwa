@@ -106,7 +106,7 @@ html,
 body {
   background-color: #000000;
   color: #ffffff;
-  overscroll-behavior-y: none;
+  overscroll-behavior-y: auto;
   -webkit-tap-highlight-color: transparent;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
@@ -205,12 +205,11 @@ button {
 }
 
 .animate-backdrop {
-  animation: backdropFadeIn 220ms var(--apple-spring) both;
+  animation: backdropFadeIn 220ms var(--apple-spring) backwards;
 }
 
 .animate-sheet {
-  animation: sheetSlideUp 320ms var(--apple-spring) both;
-  will-change: transform, opacity;
+  animation: sheetSlideUp 320ms var(--apple-spring) backwards;
 }
 
 /* Dynamic-Island Rest Timer entrance & breathing completion glow */
@@ -236,7 +235,7 @@ button {
 }
 
 .animate-timer-in {
-  animation: timerSlideUp 300ms var(--apple-spring) both;
+  animation: timerSlideUp 300ms var(--apple-spring) backwards;
 }
 
 .animate-timer-done {
@@ -418,20 +417,20 @@ button {
 }
 
 .animate-view-in {
-  animation: cardCascadeIn 220ms var(--apple-spring) both;
+  animation: cardCascadeIn 220ms var(--apple-spring) backwards;
 }
 
 .cascade-1 {
-  animation: cardCascadeIn 260ms var(--apple-spring) 0ms both;
+  animation: cardCascadeIn 260ms var(--apple-spring) 0ms backwards;
 }
 .cascade-2 {
-  animation: cardCascadeIn 260ms var(--apple-spring) 35ms both;
+  animation: cardCascadeIn 260ms var(--apple-spring) 0ms backwards;
 }
 .cascade-3 {
-  animation: cardCascadeIn 260ms var(--apple-spring) 70ms both;
+  animation: cardCascadeIn 260ms var(--apple-spring) 20ms backwards;
 }
 .cascade-4 {
-  animation: cardCascadeIn 260ms var(--apple-spring) 105ms both;
+  animation: cardCascadeIn 260ms var(--apple-spring) 30ms backwards;
 }
 
 @keyframes appleBlurResolve {
@@ -481,8 +480,7 @@ button {
 }
 
 .animate-step-in {
-  animation: appleStepEnter 320ms cubic-bezier(0.22, 1, 0.36, 1) both;
-  will-change: opacity, filter, transform;
+  animation: appleStepEnter 250ms var(--apple-spring) backwards;
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -518,3 +516,99 @@ button {
     animation: none !important;
   }
 }
+
+/* Motion shared by the five selection controls and the two sheet families. */
+.sliding-segment-control {
+  touch-action: pan-y;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.sliding-segment-control > button { touch-action: pan-y; }
+.sliding-segment-pill {
+  pointer-events: none;
+  transition: background-color 140ms ease, filter 120ms ease, scale 120ms ease !important;
+  transform-origin: center;
+}
+.sliding-segment-control[data-grabbed=true] .sliding-segment-pill {
+  scale: 1.045;
+  filter: brightness(1.15);
+}
+.sliding-segment-control[data-grabbed=true] > button { transform: none; }
+.motion-sheet-handle {
+  display: grid;
+  place-items: center;
+  height: 28px;
+  margin-top: -6px;
+  margin-bottom: 4px;
+  touch-action: none;
+  cursor: grab;
+  flex-shrink: 0;
+}
+.motion-sheet-handle:active { cursor: grabbing; }
+[data-interactive=true].animate-sheet, [data-interactive=true].motion-sheet-scrim { animation: none; }
+.motion-sheet-scrim { pointer-events: none; }
+@media (prefers-reduced-motion: reduce) {
+  .sliding-segment-pill { transition: none !important; }
+  .sliding-segment-control[data-grabbed=true] .sliding-segment-pill { scale: 1; }
+  .motion-sheet-handle { cursor: default; }
+}
+@media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
+  .motion-sheet-scrim { backdrop-filter: none; -webkit-backdrop-filter: none; background: rgba(0,0,0,.92); }
+}
+
+.motion-disclosure {
+  display: grid;
+  grid-template-rows: 0fr;
+  opacity: 0;
+  visibility: hidden;
+  transition: grid-template-rows 260ms var(--apple-spring), opacity 150ms ease,
+    visibility 0s linear 260ms;
+}
+.motion-disclosure[data-open=true] {
+  grid-template-rows: 1fr;
+  opacity: 1;
+  visibility: visible;
+  transition: grid-template-rows 260ms var(--apple-spring), opacity 180ms ease;
+}
+.motion-disclosure-content { min-height: 0; overflow: clip; }
+.motion-sort-row[data-sort-moving=true] { transition: transform 230ms var(--apple-spring); }
+.motion-sort-row[data-sort-active=true] {
+  position: relative; z-index: 2; border-radius: 12px;
+  background: #282a32; box-shadow: 0 8px 24px #0006;
+  transition: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  .motion-disclosure, .motion-disclosure[data-open=true], .motion-sort-row[data-sort-moving=true] {
+    transition: none;
+  }
+}
+
+.motion-scroll-edge {
+  position: fixed;
+  inset: 0 0 auto;
+  z-index: 25;
+  pointer-events: none;
+  padding-top: var(--safe-top);
+  height: calc(var(--safe-top) + 40px);
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  color: #fff;
+  background: rgba(8,9,12,.94);
+  opacity: 0;
+  -webkit-mask-image: linear-gradient(black 80%,transparent);
+  mask-image: linear-gradient(black 80%,transparent);
+  font-size: 15px;
+  font-weight: 600;
+  letter-spacing: -.015em;
+  padding-bottom: 5px;
+}
+@media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
+  .motion-scroll-edge { background: #08090c; mask-image: none; -webkit-mask-image: none; }
+}
+
+.motion-details[data-open=true] .motion-details-chevron { transform: rotate(180deg); }
+@media (prefers-reduced-motion: reduce) { .motion-details-chevron { transition: none; } }
+
+.motion-details[data-open=true] .motion-details-closed { display: none; }
+.motion-details[data-open=true] .motion-details-open { display: inline; }

@@ -1,3 +1,5 @@
+import { MotionDisclosure } from '../ui/MotionDisclosure';
+import { SlidingSegmentedControl } from '../ui/SlidingSegmentedControl';
 import React, { useMemo, useState } from 'react';
 import {
   AlertCircle,
@@ -356,7 +358,7 @@ export const ProgressView: React.FC<ProgressViewProps> = ({
 
   return (
     <div className="mx-auto max-w-md px-4 pt-safe pb-28 space-y-3">
-      <header className="flex items-center justify-between gap-2 pt-1 cascade-1">
+      <header data-motion-header className="flex items-center justify-between gap-2 pt-1 cascade-1">
         <h1 className="text-[32px] font-bold tracking-[-0.04em] text-white leading-tight">
           {language === 'en' ? 'Progress' : 'Fortschritt'}
         </h1>
@@ -388,14 +390,15 @@ export const ProgressView: React.FC<ProgressViewProps> = ({
       </header>
 
       {/* Labor-Style Sliding Pill Segmented Control */}
-      <div className="relative grid grid-cols-3 rounded-full border border-white/[0.09] bg-black/55 p-1 cascade-1">
-        <div
-          aria-hidden="true"
-          className="absolute top-1 bottom-1 left-1 w-[calc((100%-8px)/3)] rounded-full bg-[#23262e] shadow-[inset_0_1px_0_rgba(255,255,255,0.10)] transition-transform duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none"
-          style={{
-            transform: `translate3d(${segmentIndex * 100}%, 0, 0)`,
-          }}
-        />
+      <SlidingSegmentedControl
+        index={segmentIndex}
+        count={3}
+        label="Verlauf"
+        role="group"
+        className="relative grid grid-cols-3 rounded-full border border-white/[0.09] bg-black/55 p-1 cascade-1"
+        pillClassName="absolute top-1 bottom-1 left-1 w-[calc((100%-8px)/3)] rounded-full bg-[#23262e] shadow-[inset_0_1px_0_rgba(255,255,255,0.10)]"
+        pillStyle={{
+}}>
         {segments.map(([id, label]) => (
           <button
             key={id}
@@ -409,7 +412,7 @@ export const ProgressView: React.FC<ProgressViewProps> = ({
             {label}
           </button>
         ))}
-      </div>
+      </SlidingSegmentedControl>
 
       {segment === 'overview' && modern && (
         <React.Suspense fallback={<p role="status">Dashboard lädt …</p>}>
@@ -778,7 +781,7 @@ export const ProgressView: React.FC<ProgressViewProps> = ({
                     </div>
                   </button>
 
-                  {isSelected && (
+                  <MotionDisclosure open={isSelected}>
                     <div className="bg-black/30 px-4 pb-4 pt-3 space-y-3 border-t border-white/[0.06]">
                       <div className="flex items-center justify-between gap-2">
                         <p className="text-[12px] font-medium text-ink-secondary">
@@ -876,7 +879,7 @@ export const ProgressView: React.FC<ProgressViewProps> = ({
                         </>
                       )}
                     </div>
-                  )}
+                  </MotionDisclosure>
                 </div>
               );
             })}

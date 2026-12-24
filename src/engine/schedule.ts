@@ -703,6 +703,16 @@ export function computeWeeklySchedule(params: {
     const assignedSet = new Set<number>();
 
     if (remainingTargetForWeek > 0) {
+      // Fresh start (e.g. downloading the app & picking a plan on Thursday):
+      // always anchor the very first session to TODAY unless the user already trained/postponed today.
+      if (
+        isFreshMidWeekStart &&
+        days[todayIdx].status !== 'completed' &&
+        days[todayIdx].status !== 'postponed'
+      ) {
+        assignedSet.add(todayIdx);
+      }
+
       // Pass 1: Preferred weekdays (today..So)
       for (let i = todayIdx; i <= 6; i++) {
         if (assignedSet.size >= remainingTargetForWeek) break;

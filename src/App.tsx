@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { reducedMotion } from './components/ui/motionPhysics';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { DEFAULT_SETTINGS, db, ensureSeeded } from './db/database';
 import {
@@ -28,6 +29,13 @@ import { I18nProvider } from './i18n';
 import { AuthProvider, useAuth } from './cloud/AuthContext';
 import { markLocalStateDirty } from './cloud/syncEngine';
 import {
+  cancelRestTimerNotification,
+  configureNativeStatusBar,
+  hapticImpact,
+  hapticNotification,
+  scheduleRestTimerNotification,
+} from './engine/nativeBridge';
+import {
   StoneAppBackground,
   StoneThemeSheet,
   loadStoneTheme,
@@ -46,6 +54,7 @@ function AppInner() {
   const { syncNow } = useAuth();
   const [seeded, setSeeded] = useState(false);
   const [activeTab, setActiveTab] = useState<AppTab>('training');
+  const previousTab = useRef<AppTab>(activeTab);
   const [summary, setSummary] = useState<WorkoutSummaryData | null>(null);
   const [stone, setStone] = useState<StoneTheme>(() => loadStoneTheme());
   const [lookOpen, setLookOpen] = useState(false);
@@ -63,6 +72,7 @@ function AppInner() {
 
   useEffect(() => {
     void ensureSeeded().then(() => setSeeded(true));
+    void configureNativeStatusBar();
   }, []);
 
   const exercises = useLiveQuery(() => db.exercises.toArray(), [seeded]) ?? [];
@@ -90,6 +100,21 @@ function AppInner() {
     settings.activeProfileId ?? (profileIds?.length === 1 ? profileIds[0] : undefined);
   const hasActiveWorkout = Boolean(activeWorkout);
   const isActiveWorkoutScreen = activeTab === 'training' && hasActiveWorkout && !workoutMinimized;
+
+  const restEndsAt = activeWorkout?.restTimer?.endsAt ?? null;
+  const restExerciseName = activeWorkout?.restTimer?.exerciseName ?? '';
+  useEffect(() => {
+    if (restEndsAt && restEndsAt > Date.now() + 1500) {
+      void scheduleRestTimerNotification({
+        endsAt: restEndsAt,
+        exerciseName: restExerciseName,
+        language: settings.language,
+        soundEnabled: settings.soundEnabled,
+      });
+    } else {
+      void cancelRestTimerNotification();
+    }
+  }, [restEndsAt, restExerciseName, settings.language, settings.soundEnabled]);
 
   useEffect(() => {
     if (!hasActiveWorkout) setWorkoutMinimized(false);
@@ -131,6 +156,21 @@ function AppInner() {
   useEffect(() => {
     window.scrollTo({ top: 0, left: 0, behavior: 'auto' });
   }, [activeTab, hasActiveWorkout, workoutMinimized]);
+
+  useEffect(() => {
+    const previous = previousTab.current;
+    previousTab.current = activeTab;
+    if (previous === activeTab || showOnboarding || isActiveWorkoutScreen || reducedMotion()) return;
+    const order: AppTab[] = ['training', 'progress', 'plan'];
+    const direction = Math.sign(order.indexOf(activeTab) - order.indexOf(previous));
+    const header = document.querySelector<HTMLElement>('[data-motion-header]');
+    if (!header) return;
+    const animation = header.animate(
+      [{ opacity: 0.65, transform: `translateX(${direction * 12}px)` }, { opacity: 1, transform: 'none' }],
+      { duration: 210, easing: 'cubic-bezier(.22,1,.36,1)' },
+    );
+    return () => animation.cancel();
+  }, [activeTab, showOnboarding, isActiveWorkoutScreen]);
 
   const exercisesMap = useMemo(() => {
     const map = new Map<string, Exercise>();
@@ -228,6 +268,8 @@ function AppInner() {
         weekCompletedCount: weekStats.currentWeekCount,
         ghostWinsCount,
       });
+      if (res.prs.length > 0) hapticNotification('success');
+      else hapticImpact('medium');
     }
     markLocalStateDirty();
     void syncNow();

@@ -5,6 +5,7 @@
 - **Icons:** `lucide-react` `0.468.0`.
 - **Offline-Persistenz:** `dexie` `4.0.10` + `dexie-react-hooks` `1.1.7` (IndexedDB `training-partner-db`).
 - **Optionaler Cloud-Sync (Etappe B2):** `@supabase/supabase-js` (`src/cloud/supabaseClient.ts`, `src/cloud/syncEngine.ts`, `src/cloud/AuthContext.tsx`, `src/components/plan/CloudAccountSection.tsx`, `supabase/schema.sql`). Ohne gesetzte `VITE_SUPABASE_*`-Variablen läuft die PWA unverändert rein lokal.
+- **Native iOS-Shell (Etappe B3, Capacitor SPM):** `@capacitor/core`, `@capacitor/ios`, `@capacitor/haptics`, `@capacitor/local-notifications`, `@capacitor/status-bar` (`capacitor.config.ts`, `ios/App/App.xcodeproj`, `src/engine/nativeBridge.ts`). Scripts: `npm run ios:sync` & `npm run ios:open`. Web-PWA bleibt 100 % unverändert.
 - **PWA:** `vite-plugin-pwa` `0.21.1` (Workbox `generateSW`, `autoUpdate`, `clientsClaim`, `skipWaiting`, `VITE_BASE_PATH` für GitHub Pages).
 - **Tests:** `vitest` `2.1.8`.
 - **Skripte (Haupt-App):** `npm run dev` · `npm run build` (`tsc -b && vite build`) · `npm run preview` (Port `4173`) · `npm test` (`vitest run`).

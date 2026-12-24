@@ -15,6 +15,7 @@ import {
 } from 'lucide-react';
 import { db } from '../../db/database';
 import { unlockAudio, useScreenWakeLock } from '../../engine/hardware';
+import { hapticImpact, hapticNotification, hapticSelection } from '../../engine/nativeBridge';
 import {
   calculateE1Rm,
   calculateWarmupSets,
@@ -226,11 +227,15 @@ export const ActiveWorkoutView: React.FC<ActiveWorkoutViewProps> = ({
   if (!currentItem || !currentExercise) return null;
 
   const updateActive = async (updater: (prev: ActiveWorkout) => ActiveWorkout) => {
-    const next = updater(active);
-    await db.activeWorkout.put(next);
+    await db.transaction('rw', db.activeWorkout, async () => {
+      const current = await db.activeWorkout.get(active.id);
+      if (current?.startedAt !== active.startedAt) return;
+      await db.activeWorkout.put(updater(current));
+    });
   };
 
   const selectExercise = async (index: number) => {
+    if (index !== currentIdx) hapticSelection();
     setShowCues(false);
     setJustCompletedSetId(null);
     await updateActive((prev) => ({
@@ -282,10 +287,30 @@ export const ActiveWorkoutView: React.FC<ActiveWorkoutViewProps> = ({
     });
   };
 
+  const stepSet = async (setId: string, field: 'weightKg' | 'reps', delta: number) => {
+    unlockAudio();
+    hapticImpact('light');
+    await updateActive(prev => ({
+      ...prev,
+      exercises: prev.exercises.map((exercise, index) => index !== currentIdx ? exercise : {
+        ...exercise,
+        sets: exercise.sets.map(set => set.id !== setId ? set : {
+          ...set,
+          [field]: Math.max(0, Math.round((set[field] + delta) * 100) / 100),
+        }),
+      }),
+    }));
+  };
+
   const toggleSetCompleted = async (set: ActiveSet, setIndex: number) => {
     const nextCompleted = !set.completed;
     if (nextCompleted) {
       setJustCompletedSetId(set.id);
+      const otherSetsAllDone = currentItem.sets.every(
+        (s) => s.id === set.id || s.completed,
+      );
+      if (otherSetsAllDone) hapticNotification('success');
+      else hapticImpact('medium');
     } else if (justCompletedSetId === set.id) {
       setJustCompletedSetId(null);
     }
@@ -307,6 +332,7 @@ export const ActiveWorkoutView: React.FC<ActiveWorkoutViewProps> = ({
   };
 
   const markTooEasyAndBumpNext = async (completedSetId: string) => {
+    hapticSelection();
     unlockAudio();
     const delta =
       currentExercise.weightUnit === 'assisted'
@@ -340,6 +366,7 @@ export const ActiveWorkoutView: React.FC<ActiveWorkoutViewProps> = ({
     completedSetId: string,
     alsoDropNextWeight: boolean = false,
   ) => {
+    hapticSelection();
     unlockAudio();
     const dropDelta =
       currentExercise.weightUnit === 'assisted'
@@ -1138,15 +1165,7 @@ export const ActiveWorkoutView: React.FC<ActiveWorkoutViewProps> = ({
                   <div className="flex-1 flex items-center rounded-2xl bg-black/35 border border-white/[0.07] p-1">
                     <button
                       type="button"
-                      onClick={() =>
-                        updateSet(set.id, {
-                          weightKg: Math.max(
-                            0,
-                            Math.round((set.weightKg - currentExercise.stepKg) * 100) /
-                              100,
-                          ),
-                        })
-                      }
+                      onClick={() => stepSet(set.id, 'weightKg', -currentExercise.stepKg)}
                       aria-label="Gewicht verringern"
                       className="h-11 w-10 flex items-center justify-center rounded-xl text-white active:bg-white/[0.1]"
                     >
@@ -1175,13 +1194,7 @@ export const ActiveWorkoutView: React.FC<ActiveWorkoutViewProps> = ({
                     </button>
                     <button
                       type="button"
-                      onClick={() =>
-                        updateSet(set.id, {
-                          weightKg:
-                            Math.round((set.weightKg + currentExercise.stepKg) * 100) /
-                            100,
-                        })
-                      }
+                      onClick={() => stepSet(set.id, 'weightKg', currentExercise.stepKg)}
                       aria-label="Gewicht erhöhen"
                       className="h-11 w-10 flex items-center justify-center rounded-xl text-white active:bg-white/[0.1]"
                     >
@@ -1193,9 +1206,7 @@ export const ActiveWorkoutView: React.FC<ActiveWorkoutViewProps> = ({
                   <div className="w-[126px] flex items-center rounded-2xl bg-black/35 border border-white/[0.07] p-1">
                     <button
                       type="button"
-                      onClick={() =>
-                        updateSet(set.id, { reps: Math.max(0, set.reps - 1) })
-                      }
+                      onClick={() => stepSet(set.id, 'reps', -1)}
                       aria-label="Wiederholungen verringern"
                       className="h-11 w-9 flex items-center justify-center rounded-xl text-white active:bg-white/[0.1]"
                     >
@@ -1224,9 +1235,7 @@ export const ActiveWorkoutView: React.FC<ActiveWorkoutViewProps> = ({
                     </button>
                     <button
                       type="button"
-                      onClick={() =>
-                        updateSet(set.id, { reps: set.reps + 1 })
-                      }
+                      onClick={() => stepSet(set.id, 'reps', 1)}
                       aria-label="Wiederholungen erhöhen"
                       className="h-11 w-9 flex items-center justify-center rounded-xl text-white active:bg-white/[0.1]"
                     >

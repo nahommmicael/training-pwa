@@ -1,3 +1,4 @@
+import { SlidingSegmentedControl } from '../ui/SlidingSegmentedControl';
 import React from 'react';
 import { BarChart3, Dumbbell, SlidersHorizontal, type LucideIcon } from 'lucide-react';
 import { useI18n } from '../../i18n';
@@ -40,17 +41,18 @@ export const BottomTabBar: React.FC<BottomTabBarProps> = ({
       aria-label="Hauptbereiche"
       className="fixed left-0 right-0 bottom-[max(12px,var(--safe-bottom))] z-30 flex justify-center px-3 pointer-events-none"
     >
-      <div className="relative pointer-events-auto grid w-full max-w-[356px] grid-cols-3 rounded-full border border-white/[0.10] bg-[rgba(18,20,26,0.84)] p-1 backdrop-blur-[22px] shadow-[0_12px_32px_rgba(0,0,0,0.52),inset_0_1px_0_rgba(255,255,255,0.08)]">
-        <div
-          aria-hidden="true"
-          className="absolute top-1 bottom-1 left-1 w-[calc((100%-8px)/3)] rounded-full transition-transform duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none"
-          style={{
-            transform: `translate3d(${activeIndex * 100}%, 0, 0)`,
-            backgroundColor: 'rgba(var(--app-action-rgb, 10, 132, 255), 0.18)',
+      <SlidingSegmentedControl
+        index={activeIndex}
+        count={3}
+        label="Hauptbereiche"
+        role="tablist"
+        className="relative pointer-events-auto grid w-full max-w-[356px] grid-cols-3 rounded-full border border-white/[0.10] bg-[rgba(18,20,26,0.84)] p-1 backdrop-blur-[22px] shadow-[0_12px_32px_rgba(0,0,0,0.52),inset_0_1px_0_rgba(255,255,255,0.08)]"
+        pillClassName="absolute top-1 bottom-1 left-1 w-[calc((100%-8px)/3)] rounded-full"
+        pillStyle={{
+                backgroundColor: 'rgba(var(--app-action-rgb, 10, 132, 255), 0.18)',
             boxShadow:
               'inset 0 1px 0 rgba(var(--app-action-rgb, 10, 132, 255), 0.30)',
-          }}
-        />
+          }}>
         {tabs.map((tab) => {
           const Icon = tab.icon;
           const isActive = activeTab === tab.id;
@@ -60,7 +62,9 @@ export const BottomTabBar: React.FC<BottomTabBarProps> = ({
               type="button"
               role="tab"
               aria-selected={isActive}
-              onClick={() => onChange(tab.id)}
+              onClick={() => {
+                onChange(tab.id);
+              }}
               className={`relative z-10 flex min-h-[44px] items-center justify-center gap-1.5 rounded-full px-2.5 transition-colors active:scale-[0.96] ${
                 isActive ? 'text-white' : 'text-ink-secondary hover:text-white/85'
               }`}
@@ -85,7 +89,7 @@ export const BottomTabBar: React.FC<BottomTabBarProps> = ({
             </button>
           );
         })}
-      </div>
+      </SlidingSegmentedControl>
     </nav>
   );
 };

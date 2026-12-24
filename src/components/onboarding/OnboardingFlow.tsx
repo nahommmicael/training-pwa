@@ -1,3 +1,5 @@
+import { MotionDetails } from '../ui/MotionDetails';
+import { SlidingSegmentedControl } from '../ui/SlidingSegmentedControl';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArchiveRestore,
@@ -499,19 +501,16 @@ export const OnboardingFlow: React.FC<OnboardingFlowProps> = ({
                   </span>
                   <span className="text-[11px] text-white/50">{m.common.optional}</span>
                 </div>
-                <div
-                  className="relative grid grid-cols-3 rounded-full border border-white/[0.09] bg-white/[0.04] p-1"
+                <SlidingSegmentedControl
+                  index={Math.max(0, bodyForms.indexOf(d.bodyForm))}
+                  count={3}
+                  label={m.onboarding.bodyViewLabel}
                   role="group"
-                  aria-label={m.onboarding.bodyViewLabel}
-                >
-                  <div
-                    aria-hidden="true"
-                    className="absolute top-1 bottom-1 left-1 w-[calc((100%-8px)/3)] rounded-full transition-transform duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none"
-                    style={{
-                      transform: `translate3d(${Math.max(0, bodyForms.indexOf(d.bodyForm)) * 100}%, 0, 0)`,
-                      backgroundColor: 'var(--app-action)',
-                    }}
-                  />
+                  className="relative grid grid-cols-3 rounded-full border border-white/[0.09] bg-white/[0.04] p-1"
+                  pillClassName="absolute top-1 bottom-1 left-1 w-[calc((100%-8px)/3)] rounded-full"
+                  pillStyle={{
+                backgroundColor: 'var(--app-action)',
+                    }}>
                   {bodyForms.map((form) => {
                     const active = d.bodyForm === form;
                     const formLabel = isEn
@@ -523,7 +522,7 @@ export const OnboardingFlow: React.FC<OnboardingFlowProps> = ({
                         type="button"
                         aria-pressed={active}
                         onClick={() => setGlobalBodyForm(form)}
-                        className="relative z-10 h-9 rounded-full text-[13px] font-semibold transition-colors active:scale-95"
+                        className="relative z-10 min-h-11 rounded-full text-[13px] font-semibold transition-colors active:scale-95"
                         style={{
                           color: active ? '#0b0c0f' : 'rgba(255, 255, 255, 0.72)',
                         }}
@@ -532,7 +531,7 @@ export const OnboardingFlow: React.FC<OnboardingFlowProps> = ({
                       </button>
                     );
                   })}
-                </div>
+                </SlidingSegmentedControl>
                 <p className="text-[11.5px] text-ink-tertiary px-0.5">
                   {m.onboarding.bodyViewHint}
                 </p>
@@ -783,12 +782,11 @@ export const OnboardingFlow: React.FC<OnboardingFlowProps> = ({
                     <p className="text-[13px] leading-relaxed text-ink-secondary">
                       {templates[kind][1]}
                     </p>
-                    <details className="group pt-0.5">
-                      <summary className="inline-flex items-center gap-1 cursor-pointer list-none text-[12.5px] font-medium text-ink-secondary hover:text-white transition">
-                        <span className="group-open:hidden">Mehr anzeigen</span>
-                        <span className="hidden group-open:inline">Weniger anzeigen</span>
-                        <ChevronDown className="h-3.5 w-3.5 transition-transform group-open:rotate-180" />
-                      </summary>
+                    <MotionDetails className="group pt-0.5" summaryClassName="inline-flex items-center gap-1 cursor-pointer list-none text-[12.5px] font-medium text-ink-secondary hover:text-white transition" summary={<>
+                        <span className="motion-details-closed">Mehr anzeigen</span>
+                        <span className="hidden motion-details-open">Weniger anzeigen</span>
+                        <ChevronDown className="h-3.5 w-3.5 transition-transform motion-details-chevron" />
+                       </>}>
                       <div className="mt-2.5 pt-2.5 border-t border-white/[0.06] space-y-2">
                         <p className="text-[12px] font-medium text-white/85">
                           {plan.units.map((u) => u.name).join(' · ')}
@@ -797,7 +795,7 @@ export const OnboardingFlow: React.FC<OnboardingFlowProps> = ({
                           Ausstattung: {equipmentSummaryText(plan)}
                         </p>
                       </div>
-                    </details>
+                    </MotionDetails>
                     <button
                       type="button"
                       onClick={() => go('result', kind)}
@@ -1484,16 +1482,15 @@ function GearStep({
         </section>
       )}
 
-      <details className="apple-surface rounded-[20px] p-4">
-        <summary className="flex items-center justify-between cursor-pointer list-none text-[14px] font-semibold text-white">
+      <MotionDetails className="apple-surface rounded-[20px] p-4" summaryClassName="flex items-center justify-between cursor-pointer list-none text-[14px] font-semibold text-white w-full" summary={<>
           <span>Weitere Ausstattung · {d.kit.length}</span>
           <ChevronDown className="h-4 w-4 text-ink-secondary" />
-        </summary>
+         </>}>
         <p className="text-[12px] text-ink-secondary mt-2 mb-3">
           Für deinen eigenen Plan. Nur ausdrücklich bestätigte Geräte zählen beim Ersatz.
         </p>
         <ExtraKitSection d={d} patch={patch} />
-      </details>
+      </MotionDetails>
 
       <p className="text-[12px] text-ink-secondary text-center" aria-live="polite">
         {openCount} von {templateKeysForGear.length} Geräten offen
@@ -1776,8 +1773,7 @@ function UnitAccordion({
   onOpenSwap?: (slotId: string) => void;
 }) {
   return (
-    <details className="group">
-      <summary className="px-4 py-3.5 flex items-center justify-between gap-2 cursor-pointer list-none">
+    <MotionDetails className="group" summaryClassName="px-4 py-3.5 flex items-center justify-between gap-2 cursor-pointer list-none w-full" summary={<>
         <span className="min-w-0">
           <span className="block text-[15px] font-semibold text-white">
             {editable ? `Übungen (${unit.slots.length})` : unit.name}
@@ -1786,8 +1782,8 @@ function UnitAccordion({
             {totalSetsOf(unit)} Sätze · {unit.time}
           </span>
         </span>
-        <ChevronDown className="h-4 w-4 text-ink-tertiary shrink-0 transition-transform group-open:rotate-180" />
-      </summary>
+        <ChevronDown className="h-4 w-4 text-ink-tertiary shrink-0 transition-transform motion-details-chevron" />
+       </>}>
       <div className="border-t border-white/[0.06]">
         {editable ? (
           <p className="px-4 pt-2.5 pb-1.5 text-[11.5px] text-ink-tertiary">
@@ -1870,7 +1866,7 @@ function UnitAccordion({
           })}
         </div>
       </div>
-    </details>
+    </MotionDetails>
   );
 }
 
@@ -2221,15 +2217,14 @@ function EditorStep({
 
       {free && (
         <>
-          <details className="apple-surface rounded-[20px] p-4">
-            <summary className="flex items-center justify-between cursor-pointer list-none text-[14px] font-semibold text-white">
+          <MotionDetails className="apple-surface rounded-[20px] p-4" summaryClassName="flex items-center justify-between cursor-pointer list-none text-[14px] font-semibold text-white w-full" summary={<>
               <span>Ausstattung · {d.kit.length}</span>
               <ChevronDown className="h-4 w-4 text-ink-secondary" />
-            </summary>
+             </>}>
             <div className="pt-3">
               <ExtraKitSection d={d} patch={patch} />
             </div>
-          </details>
+          </MotionDetails>
 
           {d.exercises.length > 0 && (
             <div className="apple-surface rounded-[20px] divide-y divide-white/[0.06]">
@@ -2634,11 +2629,10 @@ function SwapAlternativeSheet({
 
         {!isGuided && (
           <div className="space-y-2.5">
-            <details className="rounded-2xl bg-white/[0.03] border border-white/[0.07] p-3.5 space-y-2.5">
-              <summary className="flex items-center justify-between cursor-pointer list-none text-[13.5px] font-semibold text-white">
+            <MotionDetails className="rounded-2xl bg-white/[0.03] border border-white/[0.07] p-3.5 space-y-2.5" summaryClassName="flex items-center justify-between cursor-pointer list-none text-[13.5px] font-semibold text-white w-full" summary={<>
                 <span>Andere Übung aus dem Katalog</span>
                 <ChevronDown className="h-4 w-4 text-ink-secondary" />
-              </summary>
+               </>}>
               <input
                 type="search"
                 value={query}
@@ -2688,7 +2682,7 @@ function SwapAlternativeSheet({
                   ))
                 )}
               </div>
-            </details>
+            </MotionDetails>
 
             <button
               type="button"

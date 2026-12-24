@@ -361,9 +361,9 @@ describe('smart weekly schedule & recovery engine', () => {
 
     expect(res.weekTarget).toBe(2);
     expect(res.remainingThisWeek).toBe(2);
-    expect(res.days[4].status).toBe('planned'); // Fr
-    expect(res.days[5].status).toBe('rest');    // Sa (recovery gap!)
-    expect(res.days[6].status).toBe('planned'); // So
+    expect(res.days[3].status).toBe('due_today'); // Do (start directly today!)
+    expect(res.days[4].status).toBe('planned');   // Fr (preferred weekday)
+    expect(res.days[5].status).toBe('rest');
   });
 
   it('respects weekend preferred weekdays (Di/Do/Sa) and detects back-to-back full-body conflicts', () => {
