@@ -47,6 +47,8 @@ function mapSourceTemplateKey(
       return 'glute_three';
     case 'glute_four':
       return 'glute_four';
+    case 'ppl':
+      return 'ppl';
     case 'ppl_ul':
       return 'ppl_ul';
     case 'free':

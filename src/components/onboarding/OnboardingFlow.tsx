@@ -592,7 +592,7 @@ export const OnboardingFlow: React.FC<OnboardingFlowProps> = ({
                       Vorlagen ansehen
                     </span>
                     <span className="block text-[12px] text-ink-secondary">
-                      7 geprüfte Pläne · inkl. Torso/Limbs & Glutes
+                      8 geprüfte Pläne · inkl. Torso/Limbs, PPL & Glutes
                     </span>
                   </span>
                   <ArrowRight className="h-4 w-4 text-ink-tertiary shrink-0" />
@@ -737,6 +737,7 @@ export const OnboardingFlow: React.FC<OnboardingFlowProps> = ({
                     'two',
                     'three',
                     'split',
+                    'ppl',
                     'ppl_ul',
                   ] as const)
                 : templateKeys
@@ -755,10 +756,21 @@ export const OnboardingFlow: React.FC<OnboardingFlowProps> = ({
                     <p className="text-[13px] leading-relaxed text-ink-secondary">
                       {templates[kind][1]}
                     </p>
-                    <p className="text-[12px] font-medium text-white/80">
-                      {plan.units.map((u) => u.name).join(' · ')}
-                    </p>
-                    <p className="text-[11px] text-ink-tertiary">{equipmentSummaryText(plan)}</p>
+                    <details className="group pt-0.5">
+                      <summary className="inline-flex items-center gap-1 cursor-pointer list-none text-[12.5px] font-medium text-ink-secondary hover:text-white transition">
+                        <span className="group-open:hidden">Mehr anzeigen</span>
+                        <span className="hidden group-open:inline">Weniger anzeigen</span>
+                        <ChevronDown className="h-3.5 w-3.5 transition-transform group-open:rotate-180" />
+                      </summary>
+                      <div className="mt-2.5 pt-2.5 border-t border-white/[0.06] space-y-2">
+                        <p className="text-[12px] font-medium text-white/85">
+                          {plan.units.map((u) => u.name).join(' · ')}
+                        </p>
+                        <p className="text-[11.5px] leading-relaxed text-ink-tertiary">
+                          Ausstattung: {equipmentSummaryText(plan)}
+                        </p>
+                      </div>
+                    </details>
                     <button
                       type="button"
                       onClick={() => go('result', kind)}

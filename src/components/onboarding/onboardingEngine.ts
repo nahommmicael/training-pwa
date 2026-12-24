@@ -73,6 +73,10 @@ export const templates = {
     'Aesthetic Torso/Limbs',
     'Vier Einheiten mit Schwerpunkt auf oberer Brust, V-Form und Schulterbreite.',
   ],
+  ppl: [
+    'Push / Pull / Legs (6×)',
+    'Der bewährte 6-Tage-Klassiker (SBS/RP-Prinzip) — jede Muskelgruppe 2× pro Woche mit Fokus auf Kraft und Muskelaufbau.',
+  ],
   ppl_ul: [
     'Push / Pull / Legs · Upper / Lower',
     'Fünf Tage für Fortgeschrittene mit hoher Erholungskapazität und maximaler Abwechslung.',
@@ -133,7 +137,10 @@ type UnitSpec = {
   items: [id: string, sets: number, min: number, max: number, rest: number, warmup?: boolean][];
 };
 
-const STRUCTURED_PLANS: Record<'glute_three' | 'upper_lower' | 'glute_four' | 'ppl_ul', UnitSpec[]> = {
+const STRUCTURED_PLANS: Record<
+  'glute_three' | 'upper_lower' | 'glute_four' | 'ppl' | 'ppl_ul',
+  UnitSpec[]
+> = {
   glute_three: [
     {
       code: 'LA',
@@ -263,6 +270,74 @@ const STRUCTURED_PLANS: Record<'glute_three' | 'upper_lower' | 'glute_four' | 'p
       ],
     },
   ],
+  ppl: [
+    {
+      code: 'PA',
+      name: 'Push A · Brust & Schulter',
+      items: [
+        ['horizontal_chest_press', 3, 6, 8, 150, true],
+        ['db_incline_press', 3, 8, 10, 120],
+        ['seated_db_shoulder_press', 2, 8, 12, 120],
+        ['cable_lateral_raise', 3, 12, 15, 75],
+        ['overhead_cable_triceps', 3, 10, 15, 60],
+      ],
+    },
+    {
+      code: 'RA',
+      name: 'Pull A · Vertikal & Bizeps',
+      items: [
+        ['lat_pulldown_wide', 3, 8, 10, 120, true],
+        ['chest_supported_machine_row', 3, 8, 10, 120, true],
+        ['one_arm_db_row', 2, 10, 12, 90],
+        ['face_pulls', 3, 15, 20, 75],
+        ['incline_db_curl', 3, 10, 12, 60],
+      ],
+    },
+    {
+      code: 'LA',
+      name: 'Legs A · Quad-Fokus',
+      items: [
+        ['smith_squat', 3, 6, 8, 150, true],
+        ['leg_press_mid', 3, 8, 12, 150],
+        ['seated_leg_curl', 3, 10, 15, 90],
+        ['standing_calf_raise', 3, 10, 15, 75],
+        ['kneeling_cable_crunch', 3, 12, 15, 75],
+      ],
+    },
+    {
+      code: 'PB',
+      name: 'Push B · Schrägbank & Trizeps',
+      items: [
+        ['incline_chest_press', 3, 6, 8, 150, true],
+        ['flat_db_press', 3, 8, 10, 120],
+        ['pec_deck_butterfly', 2, 12, 15, 75],
+        ['machine_lateral_raise', 3, 12, 15, 75],
+        ['cable_triceps_pushdown_rope', 3, 10, 15, 60],
+      ],
+    },
+    {
+      code: 'RB',
+      name: 'Pull B · Rudern & Bizeps',
+      items: [
+        ['seated_cable_row_close', 3, 8, 10, 120, true],
+        ['close_grip_pulldown', 3, 10, 12, 120],
+        ['chest_supported_db_row', 2, 10, 12, 90],
+        ['reverse_pec_deck', 3, 12, 15, 75],
+        ['preacher_curl', 3, 8, 12, 60],
+      ],
+    },
+    {
+      code: 'LB',
+      name: 'Legs B · Rückseite & Core',
+      items: [
+        ['db_rdl', 3, 8, 10, 150, true],
+        ['bulgarian_split_squat', 3, 10, 12, 120],
+        ['lying_leg_curl', 3, 10, 15, 90],
+        ['leg_press_calf_raise', 3, 12, 16, 75],
+        ['captain_chair_leg_raise', 3, 10, 15, 75],
+      ],
+    },
+  ],
   ppl_ul: [
     {
       code: 'P1',
@@ -342,7 +417,7 @@ function buildStructured(kind: keyof typeof STRUCTURED_PLANS, level: Level): Onb
   return {
     name: templates[kind][0],
     days,
-    level: level === 'Einstieg' ? 'Einstieg' : specs.length === 5 ? 'Aufbau' : 'Basis',
+    level: level === 'Einstieg' ? 'Einstieg' : specs.length >= 5 ? 'Aufbau' : 'Basis',
     units: specs.map((spec) => {
       const slots: Slot[] = spec.items.map(
         ([id, targetSets, minReps, maxReps, restSeconds, warmupEnabled], idx) => ({
@@ -919,6 +994,7 @@ export function createInitialDrafts(): DraftMap {
     upper_lower: blankDraft('upper_lower'),
     glute_four: blankDraft('glute_four'),
     split: blankDraft('split'),
+    ppl: blankDraft('ppl'),
     ppl_ul: blankDraft('ppl_ul'),
     free: blankDraft('free'),
   };

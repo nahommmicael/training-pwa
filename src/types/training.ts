@@ -296,6 +296,7 @@ export interface TrainingPlan {
     | 'upper_lower'
     | 'glute_three'
     | 'glute_four'
+    | 'ppl'
     | 'ppl_ul'
     | 'custom';
   sourceTemplateVersion?: number;
