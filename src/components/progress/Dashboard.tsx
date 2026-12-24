@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import {
   Award,
   ChevronDown,
@@ -93,6 +93,49 @@ const fmt = (n: number) =>
   n.toLocaleString('de-DE', { minimumFractionDigits: 1, maximumFractionDigits: 1 });
 
 type BodyPoint = { day: number; date: string; value: number; trend?: number };
+
+function MarqueeText({ text }: { text: string }) {
+  const outerRef = useRef<HTMLSpanElement>(null);
+  const innerRef = useRef<HTMLSpanElement>(null);
+  const [overflow, setOverflow] = useState(0);
+
+  useEffect(() => {
+    const outer = outerRef.current;
+    const inner = innerRef.current;
+    if (!outer || !inner) return;
+    const measure = () => {
+      const delta = Math.ceil(inner.scrollWidth - outer.clientWidth);
+      setOverflow(delta > 2 ? delta + 10 : 0);
+    };
+    measure();
+    if (typeof ResizeObserver === 'undefined') return;
+    const obs = new ResizeObserver(measure);
+    obs.observe(outer);
+    obs.observe(inner);
+    return () => obs.disconnect();
+  }, [text]);
+
+  const duration = Math.max(6.5, Math.min(12.5, 4.5 + overflow / 22));
+  const style =
+    overflow > 0
+      ? ({
+          '--marquee-shift': `-${overflow}px`,
+          '--marquee-duration': `${duration.toFixed(1)}s`,
+        } as CSSProperties)
+      : undefined;
+
+  return (
+    <span
+      ref={outerRef}
+      className={`marquee-box${overflow > 0 ? ' is-overflowing' : ''}`}
+      style={style}
+    >
+      <span ref={innerRef} className="marquee-track">
+        {text}
+      </span>
+    </span>
+  );
+}
 
 function Sparkline({ points }: { points: { date: string; value: number }[] }) {
   if (points.length < 4) return null;
@@ -282,7 +325,6 @@ export default function Dashboard({
 
   const {
     record,
-    recordDay,
     recent,
     summary,
     previous,
@@ -465,18 +507,13 @@ export default function Dashboard({
           <button
             type="button"
             className="progress-highlight"
+            aria-label={`Rekord: ${record.exerciseName}, ${formatWeight(record.sets[0].weightKg)} kg × ${record.sets[0].reps}`}
             onClick={() => showStrength(record.exerciseId)}
           >
-            <span className="best">
-              <Award size={16} />
-              Rekord
-            </span>
-            <span>
-              {record.exerciseName.replace(/ am Gerät$/, '')}
-              <small>
-                {formatWeight(record.sets[0].weightKg)} kg × {record.sets[0].reps}
-                {recordDay !== undefined ? ` · ${dateLabel(recordDay)}` : ''}
-              </small>
+            <Award size={16} className="best" aria-hidden="true" />
+            <MarqueeText text={record.exerciseName.replace(/ am Gerät$/, '')} />
+            <span className="record-value best">
+              {formatWeight(record.sets[0].weightKg)} kg × {record.sets[0].reps}
             </span>
             <ChevronRight size={16} />
           </button>
