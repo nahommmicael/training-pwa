@@ -152,13 +152,13 @@ button {
   background-color: rgba(12, 12, 15, 0.84);
   border: 1px solid rgba(255, 255, 255, 0.09);
   box-shadow: 0 12px 34px rgba(0, 0, 0, 0.24), inset 0 1px 0 rgba(255, 255, 255, 0.055);
-  -webkit-backdrop-filter: blur(4px) saturate(140%);
-  backdrop-filter: url(#main-antique-glass) saturate(135%);
+  -webkit-backdrop-filter: blur(8px) saturate(140%);
+  backdrop-filter: blur(8px) saturate(140%);
 }
 
 .app-glass-context .home-glass-context .apple-surface {
-  -webkit-backdrop-filter: blur(3.5px) saturate(140%);
-  backdrop-filter: url(#home-antique-glass) saturate(135%);
+  -webkit-backdrop-filter: blur(6px) saturate(140%);
+  backdrop-filter: blur(6px) saturate(140%);
 }
 
 /* Active workout gets a quiet blurred surface, with no marble texture behind set data. */

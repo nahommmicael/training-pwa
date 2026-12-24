@@ -35,8 +35,8 @@
   box-shadow:
     0 12px 34px rgba(0, 0, 0, 0.24),
     inset 0 1px 0 rgba(255, 255, 255, 0.055);
-  -webkit-backdrop-filter: blur(4px) saturate(140%);
-  backdrop-filter: url(#main-antique-glass) saturate(135%);
+  -webkit-backdrop-filter: blur(8px) saturate(140%);
+  backdrop-filter: blur(8px) saturate(140%);
 }
 .progress-modern .between,
 .progress-modern .row,
