@@ -24,7 +24,8 @@ Status-Legende: `Implementiert` · `Teilweise implementiert` · `Offen` · `Gepl
 | Screen Wake Lock (Re-Acquire bei `visibilitychange`) | **Implementiert** | `src/engine/hardware.ts` |
 | Persistenter Marmor-Hintergrund in Haupt-App (`UI-003`) & 5 Metall-Ader-Stufen in `?lab=v3` (`UI-001`) | **Implementiert** | `MarbleAppBackground.tsx`, `App.tsx`, `DesignLabV3View.tsx` |
 | Isoliertes UX-Labor `ux-lab/` (`V1.0` für Onboarding/Planwahl) | **Implementiert** *(Labor)* | Separate Vite-App (`npm run dev:ux` / `build:ux`) |
-| Automatisierte Unit-Tests (Vitest) | **Implementiert** | `src/engine/__tests__/*` |
+| **Phase-A-Updates (24.12.2026):** 80 Übungen (inkl. Langhantel/Freihantel/Bodyweight) + Equipment-Filter, geschlechtsfaire Kraftstandards (m/w), 0,5× Fractional Sets im 3D-Atlas, Fokus-Trainingsmodus (ohne Tab-Bar, `+ Übung`, Teil-Sessions `TRAIN-001`), DE/EN-i18n (`src/i18n/*`), 4 Stone-Themes & Live-UX-Fixes | **Implementiert** | 14/14 Testdateien, 117/117 Tests grün; nächste Phase B (Capacitor / Live Activity / Cloud-Sync) siehe `MARKET_AND_COMPETITIVE_ANALYSIS.md` |
+| Automatisierte Unit-Tests (Vitest) | **Implementiert** | `src/engine/__tests__/*`, `src/db/__tests__/*`, `src/i18n/__tests__/*`, `ux-lab/tests/*` |
 
 ## B. Bekannte Einschränkungen & Offene Probleme
 | Thema | Status | Beschreibung |
