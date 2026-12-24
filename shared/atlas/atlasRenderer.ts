@@ -199,9 +199,7 @@ export function renderAtlas(canvas: HTMLCanvasElement, female: boolean, fallback
       motion.matches || travel < 0.0025
         ? target
         : angle + (target - angle) * (1 - Math.exp(-ms / 72));
-    const t = Math.max(0, Math.min(1, (now - start) / (1000 * revealDuration)));
-    const hint = touched || motion.matches ? 0 : 0.21 * Math.sin(Math.PI * t) ** 2;
-    if (model) model.rotation.y = angle + hint;
+    if (model) model.rotation.y = angle;
     mat.uniforms.time.value = motion.matches ? 3 : Math.max(0, (now - start) / 1000);
     renderer.render(scene, camera);
     const moving = angle !== target || mat.uniforms.time.value < revealDuration;

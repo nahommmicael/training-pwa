@@ -136,12 +136,11 @@ export function AtlasView({ summary, period, days, select, phase }: Props) {
         )}
         <button onClick={() => open(true)} aria-haspopup="dialog">
           <SlidersHorizontal size={15} />
-          3D · Ansicht
+          Geschlecht ändern
         </button>
       </div>
       {settings && (
-        <SheetFrame title="Atlasansicht" onClose={() => open(false)}>
-          <h3>Körperform in 3D</h3>
+        <SheetFrame title="Geschlecht ändern" onClose={() => open(false)}>
           <div className="list">
             {['Männlich', 'Weiblich'].map((label, i) => (
               <button
