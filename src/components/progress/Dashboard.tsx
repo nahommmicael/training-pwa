@@ -39,6 +39,12 @@ import {
   dateLabel,
   dayNumber,
 } from './dashboardData';
+import {
+  getMeasureLabel,
+  localizeExerciseByName,
+  localizeExerciseName,
+  useI18n,
+} from '../../i18n';
 import './dashboard.css';
 
 function Sheet({
@@ -88,7 +94,6 @@ type Props = {
 };
 
 const periods = [7, 28, 90, 'all'] as const;
-const label = (n: Period) => (n === 'all' ? 'Alle' : n + ' Tage');
 const fmt = (n: number) =>
   n.toLocaleString('de-DE', { minimumFractionDigits: 1, maximumFractionDigits: 1 });
 
@@ -285,6 +290,10 @@ export default function Dashboard({
   showHistory,
   forcedFemale,
 }: Props) {
+  const { m, language, locale } = useI18n();
+  const isEn = language === 'en';
+  const periodLabel = (n: Period) =>
+    n === 'all' ? (isEn ? 'All' : 'Alle') : isEn ? `${n} days` : `${n} Tage`;
   const profile = settings.activeProfileId ?? 'local';
   const key = 'progress-options:' + profile;
   const [options, setOptions] = useState(() => preferences(key));
@@ -300,7 +309,7 @@ export default function Dashboard({
   }
   const [sheet, open] = useState<'period' | 'weeks' | 'body' | 'measures' | null>(null);
   const [bodyTab, setBodyTab] = useState<'weight' | CircumferenceKey>('weight');
-  const [padMeasure, setPadMeasure] = useState<CircumferenceKey | null>(null);
+  const [padMeasure, setPadMeasure] = useState<'weight' | CircumferenceKey | null>(null);
   const close = () => open(null);
   const [more, expand] = useState(false);
   const [today, setToday] = useState(() => localDay(Date.now()));
@@ -433,14 +442,16 @@ export default function Dashboard({
     await db.settings.put({ ...settings, trackedMeasures: next });
   };
 
-  const saveCircumference = async (mKey: CircumferenceKey, val: number) => {
+  const saveMetricValue = async (mKey: 'weight' | CircumferenceKey, val: number) => {
     if (isDemo || val <= 0) return;
     const todayKey = toLocalDateKey(new Date());
     const existing = metrics.find((m) => m.date === todayKey);
     const patch: Partial<BodyMetric> =
-      mKey === 'waist'
-        ? { waistCm: val }
-        : { extraMeasures: { ...existing?.extraMeasures, [mKey]: val } };
+      mKey === 'weight'
+        ? { weightKg: val }
+        : mKey === 'waist'
+          ? { waistCm: val }
+          : { extraMeasures: { ...existing?.extraMeasures, [mKey]: val } };
     const updated: BodyMetric = existing
       ? { ...existing, ...patch }
       : {
@@ -469,10 +480,13 @@ export default function Dashboard({
     <div className="progress-modern">
       <div className="between">
         <small>
-          {dateLabel(start)} – {dateLabel(today)} · {dayText(trainingDays)}
+          {dateLabel(start)} – {dateLabel(today)} ·{' '}
+          {isEn
+            ? `${trainingDays} ${trainingDays === 1 ? 'training day' : 'training days'}`
+            : dayText(trainingDays)}
         </small>
         <button type="button" className="range" onClick={() => open('period')}>
-          {label(period)} <ChevronDown size={16} />
+          {periodLabel(period)} <ChevronDown size={16} />
         </button>
       </div>
 
@@ -490,18 +504,38 @@ export default function Dashboard({
           )}
           <span>
             <strong>
-              {goalReached ? 'Ziel erreicht' : goal > 0 ? 'Wochenziel' : 'Diese Woche'}
+              {goalReached
+                ? isEn
+                  ? 'Goal reached'
+                  : 'Ziel erreicht'
+                : goal > 0
+                  ? m.home.weekGoal
+                  : isEn
+                    ? 'This week'
+                    : 'Diese Woche'}
             </strong>
             <small>
               {streak > 0
-                ? `${streak} ${streak === 1 ? 'Woche' : 'Wochen'} Serie`
-                : 'Wochenverlauf'}{' '}
+                ? isEn
+                  ? `${streak} ${streak === 1 ? 'week' : 'weeks'} streak`
+                  : `${streak} ${streak === 1 ? 'Woche' : 'Wochen'} Serie`
+                : isEn
+                  ? 'Weekly history'
+                  : 'Wochenverlauf'}{' '}
               <ChevronRight size={14} />
             </small>
           </span>
         </button>
 
-        <p className="week-insight">{insight}</p>
+        <p className="week-insight">
+          {isEn
+            ? goalReached
+              ? `${completedThisWeek}/${goal} sessions done · ${weekSets} sets this week.`
+              : totalSessions === 0
+                ? 'Start your first workout to track weekly progress.'
+                : `${completedThisWeek}/${goal} sessions this week · ${totalSessions} total.`
+            : insight}
+        </p>
 
         {record && (
           <button
@@ -511,7 +545,13 @@ export default function Dashboard({
             onClick={() => showStrength(record.exerciseId)}
           >
             <Award size={16} className="best" aria-hidden="true" />
-            <MarqueeText text={record.exerciseName.replace(/ am Gerät$/, '')} />
+            <MarqueeText
+              text={localizeExerciseName(
+                record.exerciseId,
+                record.exerciseName,
+                language,
+              ).replace(/ am Gerät$/, '')}
+            />
             <span className="record-value best">
               {formatWeight(record.sets[0].weightKg)} kg × {record.sets[0].reps}
             </span>
@@ -535,26 +575,42 @@ export default function Dashboard({
           previous={previous}
           period={period}
           days={days}
+          lang={language}
+          formatExerciseName={(name) => localizeExerciseByName(name, language)}
         />
       </AtlasContext.Provider>
 
       {/* Strength Progression */}
       <section className="panel apple-surface data-panel">
-        <h2>Kraftentwicklung</h2>
-        <small>Erster Arbeitssatz je Übung · zuletzt erfasst</small>
+        <h2>{isEn ? 'Strength progression' : 'Kraftentwicklung'}</h2>
+        <small>
+          {isEn
+            ? 'First working set per exercise · latest'
+            : 'Erster Arbeitssatz je Übung · zuletzt erfasst'}
+        </small>
         {!visibleLifts.length && (
-          <p className="dash-note">Noch keine vergleichbaren Übungen im Zeitraum.</p>
+          <p className="dash-note">
+            {isEn
+              ? 'No comparable exercises in this range yet.'
+              : 'Noch keine vergleichbaren Übungen im Zeitraum.'}
+          </p>
         )}
         {visibleLifts.map((item) => {
           const lastSet = item.entry.sets[0];
           const unit = exercises.get(item.entry.exerciseId)?.weightUnit;
           const unitHint =
             unit === 'assisted'
-              ? ' · Unterstützung'
+              ? isEn
+                ? ' · Assisted'
+                : ' · Unterstützung'
               : unit === 'per_hand'
-                ? ' · Je Hand'
+                ? isEn
+                  ? ' · Per hand'
+                  : ' · Je Hand'
                 : unit === 'bodyweight_plus'
-                  ? ' · Zusatzgewicht'
+                  ? isEn
+                    ? ' · Added load'
+                    : ' · Zusatzgewicht'
                   : '';
           return (
             <button
@@ -564,7 +620,11 @@ export default function Dashboard({
               onClick={() => showStrength(item.entry.exerciseId)}
             >
               <span>
-                {item.entry.exerciseName}
+                {localizeExerciseName(
+                  item.entry.exerciseId,
+                  item.entry.exerciseName,
+                  language,
+                )}
                 <small>
                   {item.prev
                     ? `${formatWeight(item.prev.weightKg)} kg × ${item.prev.reps} → `
@@ -607,7 +667,11 @@ export default function Dashboard({
             aria-expanded={more}
             onClick={() => expand(!more)}
           >
-            {more ? 'Weniger anzeigen' : `Alle ${liftDetails.length} Übungen anzeigen`}
+            {more
+              ? m.home.showLess
+              : isEn
+                ? `Show all ${liftDetails.length} exercises`
+                : `Alle ${liftDetails.length} Übungen anzeigen`}
           </button>
         )}
       </section>
@@ -615,53 +679,71 @@ export default function Dashboard({
       {/* Body Values (weight + customizable gender-neutral circumferences) */}
       <section className="panel apple-surface data-panel">
         <div className="between">
-          <h2>Körperwerte</h2>
+          <h2>{isEn ? 'Body metrics' : 'Körperwerte'}</h2>
           <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
             {!isDemo && !options.hidden && (
               <button
                 type="button"
                 className="text"
                 onClick={() => open('measures')}
-                aria-label="Maße wählen"
+                aria-label={isEn ? 'Choose measures' : 'Maße wählen'}
               >
                 <SlidersHorizontal size={15} />
-                Maße
+                {isEn ? 'Measures' : 'Maße'}
               </button>
             )}
             <button
               type="button"
               className="text"
-              aria-label={options.hidden ? 'Körperwerte einblenden' : 'Körperwerte ausblenden'}
+              aria-label={
+                options.hidden
+                  ? isEn
+                    ? 'Show body metrics'
+                    : 'Körperwerte einblenden'
+                  : isEn
+                    ? 'Hide body metrics'
+                    : 'Körperwerte ausblenden'
+              }
               aria-expanded={!options.hidden}
               onClick={() => update({ hidden: !options.hidden })}
             >
               {options.hidden ? <Eye size={16} /> : <EyeOff size={16} />}
-              {options.hidden ? 'Anzeigen' : 'Ausblenden'}
+              {options.hidden ? (isEn ? 'Show' : 'Anzeigen') : m.common.hide}
             </button>
           </div>
         </div>
         {options.hidden ? (
-          <small>Ausgeblendet</small>
+          <small>{isEn ? 'Hidden' : 'Ausgeblendet'}</small>
         ) : hasAnyMetrics || !isDemo ? (
           <>
             <small>
               {hasAnyMetrics
-                ? `Stand ${Number.isFinite(latestMetricDay) ? dateLabel(latestMetricDay) : dateLabel(today)} · Tippe für Verlauf`
-                : 'Tippe auf ein Maß, um den ersten Wert einzutragen.'}
+                ? isEn
+                  ? `Updated ${Number.isFinite(latestMetricDay) ? dateLabel(latestMetricDay) : dateLabel(today)} · Tap for chart`
+                  : `Stand ${Number.isFinite(latestMetricDay) ? dateLabel(latestMetricDay) : dateLabel(today)} · Tippe für Verlauf`
+                : isEn
+                  ? 'Tap a metric to log your first entry.'
+                  : 'Tippe auf ein Maß, um den ersten Wert einzutragen.'}
             </small>
             <div className="checkins">
               <button
                 type="button"
                 className="checkin-card"
-                disabled={!weightPoints.length}
+                disabled={isDemo && !weightPoints.length}
                 onClick={() => {
-                  setBodyTab('weight');
-                  open('body');
+                  if (!weightPoints.length && !isDemo) {
+                    setPadMeasure('weight');
+                  } else {
+                    setBodyTab('weight');
+                    open('body');
+                  }
                 }}
               >
                 <span className="checkin-head">
-                  <small>Gewicht · 7-Tage-Ø</small>
-                  {weightPoints.length > 0 && <ChevronRight size={14} />}
+                  <small className="whitespace-nowrap">
+                    {isEn ? 'Weight (7d Ø)' : 'Gewicht (7T-Ø)'}
+                  </small>
+                  <ChevronRight size={14} />
                 </span>
                 <strong>
                   {weightPoints.length ? `${fmt(weightPoints.at(-1)!.trend!)} kg` : '–'}
@@ -671,18 +753,19 @@ export default function Dashboard({
                 />
                 <small>
                   {weightDelta !== null ? (
-                    <>{renderDelta(weightDelta)} kg zur Vorwoche</>
+                    <>
+                      {renderDelta(weightDelta)} kg {isEn ? 'vs. prev week' : 'zur Vorwoche'}
+                    </>
                   ) : weightPoints.length ? (
-                    'Noch kein Wochenvergleich'
+                    isEn ? 'No weekly comparison yet' : 'Noch kein Wochenvergleich'
                   ) : (
-                    'Keine Messung'
+                    isEn ? 'No entry' : 'Keine Messung'
                   )}
                 </small>
               </button>
 
               {activeMeasures.map((mKey) => {
                 const pts = measurePoints[mKey];
-                const meta = CIRCUMFERENCE_META[mKey];
                 const delta = pts.length > 1 ? pts.at(-1)!.value - pts[0].value : null;
                 return (
                   <button
@@ -699,19 +782,19 @@ export default function Dashboard({
                     }}
                   >
                     <span className="checkin-head">
-                      <small>{meta.shortLabel}</small>
+                      <small>{getMeasureLabel(mKey, language)}</small>
                       <ChevronRight size={14} />
                     </span>
                     <strong>{pts.length ? `${fmt(pts.at(-1)!.value)} cm` : '–'}</strong>
                     <small>
                       {delta !== null ? (
                         <>
-                          {renderDelta(delta)} cm seit {dateLabel(pts[0].day)}
+                          {renderDelta(delta)} cm {isEn ? 'since' : 'seit'} {dateLabel(pts[0].day)}
                         </>
                       ) : pts.length ? (
-                        `Stand ${dateLabel(pts.at(-1)!.day)}`
+                        `${isEn ? 'As of' : 'Stand'} ${dateLabel(pts.at(-1)!.day)}`
                       ) : (
-                        'Alle 2–4 Wo.'
+                        isEn ? 'Every 2–4 wks' : 'Alle 2–4 Wo.'
                       )}
                     </small>
                   </button>
@@ -720,19 +803,21 @@ export default function Dashboard({
             </div>
           </>
         ) : (
-          <small>Keine Messungen im Zeitraum.</small>
+          <small>{isEn ? 'No measurements in range.' : 'Keine Messungen im Zeitraum.'}</small>
         )}
       </section>
 
       <button type="button" className="text history-link" onClick={showHistory}>
-        Zur gesamten Historie <ChevronRight size={16} />
+        {isEn ? 'Full workout history' : 'Zur gesamten Historie'} <ChevronRight size={16} />
       </button>
 
       {/* Period Picker Sheet */}
       {sheet === 'period' && (
-        <Sheet title="Zeitraum" onClose={close}>
+        <Sheet title={isEn ? 'Time range' : 'Zeitraum'} onClose={close}>
           <p>
-            Gilt für Atlas, Rekorde, Übungsauswahl und Körperwerte. Das Wochenziel bleibt aktuell.
+            {isEn
+              ? 'Applies to Muscle Atlas, records, exercises, and body metrics. Your weekly goal stays current.'
+              : 'Gilt für Atlas, Rekorde, Übungsauswahl und Körperwerte. Das Wochenziel bleibt aktuell.'}
           </p>
           <div className="list">
             {periods.map((n) => (
@@ -747,7 +832,15 @@ export default function Dashboard({
                   close();
                 }}
               >
-                <span>{n === 'all' ? 'Gesamtverlauf (Alle)' : `Letzte ${n} Tage`}</span>
+                <span>
+                  {n === 'all'
+                    ? isEn
+                      ? 'All time'
+                      : 'Gesamtverlauf (Alle)'
+                    : isEn
+                      ? `Last ${n} days`
+                      : `Letzte ${n} Tage`}
+                </span>
                 {n === period && <Check size={18} />}
               </button>
             ))}
@@ -757,39 +850,52 @@ export default function Dashboard({
 
       {/* Weeks History Sheet */}
       {sheet === 'weeks' && (
-        <Sheet title="Wochenverlauf" onClose={close}>
+        <Sheet title={isEn ? 'Weekly history' : 'Wochenverlauf'} onClose={close}>
           <small>
             {streak > 0
-              ? `${streak} ${streak === 1 ? 'Woche' : 'Wochen'} Serie · `
+              ? isEn
+                ? `${streak} ${streak === 1 ? 'week' : 'weeks'} streak · `
+                : `${streak} ${streak === 1 ? 'Woche' : 'Wochen'} Serie · `
               : ''}
-            {totalSessions} Einheiten gesamt. Das Wochenziel gilt für die laufende Woche.
+            {isEn
+              ? `${totalSessions} sessions total. Weekly goal applies to the current week.`
+              : `${totalSessions} Einheiten gesamt. Das Wochenziel gilt für die laufende Woche.`}
           </small>
           <div className="list">
             {weeks.map((w, i) => (
               <div className="row" key={w.start}>
                 <span>
-                  {i ? `${dateLabel(w.start)} – ${dateLabel(w.start + 6)}` : 'Diese Woche'}
-                  <small>{w.sets === 1 ? '1 Satz' : `${w.sets} Sätze`}</small>
+                  {i
+                    ? `${dateLabel(w.start)} – ${dateLabel(w.start + 6)}`
+                    : isEn
+                      ? 'This week'
+                      : 'Diese Woche'}
+                  <small>
+                    {w.sets === 1
+                      ? `1 ${m.common.setSingular}`
+                      : `${w.sets} ${m.common.setPlural}`}
+                  </small>
                 </span>
                 <b>
                   {w.count}
-                  {!i && goal > 0 ? ` / ${goal}` : ''} Einh.
+                  {!i && goal > 0 ? ` / ${goal}` : ''} {isEn ? 'sess.' : 'Einh.'}
                 </b>
               </div>
             ))}
           </div>
           <button type="button" className="primary" onClick={close}>
-            Fertig
+            {m.common.done}
           </button>
         </Sheet>
       )}
 
       {/* Configure Optional Circumference Measures */}
       {sheet === 'measures' && (
-        <Sheet title="Maße wählen" onClose={close}>
+        <Sheet title={isEn ? 'Choose measures' : 'Maße wählen'} onClose={close}>
           <p>
-            Aktiviere nur die Umfänge, die du wirklich alle 2–4 Wochen messen willst. Das erste
-            gewählte Maß erscheint auch im Check-In auf der Startseite.
+            {isEn
+              ? 'Enable only the circumferences you actually want to measure every 2–4 weeks. The first selected appears on the Home check-in.'
+              : 'Aktiviere nur die Umfänge, die du wirklich alle 2–4 Wochen messen willst. Das erste gewählte Maß erscheint auch im Check-In auf der Startseite.'}
           </p>
           <div className="list">
             {CIRCUMFERENCE_ORDER.map((mKey) => {
@@ -804,8 +910,8 @@ export default function Dashboard({
                   onClick={() => void toggleMeasure(mKey)}
                 >
                   <span>
-                    {meta.label}
-                    <small>{meta.tip}</small>
+                    {getMeasureLabel(mKey, language)}
+                    {!isEn && <small>{meta.tip}</small>}
                   </span>
                   {active && <Check size={18} />}
                 </button>
@@ -813,22 +919,35 @@ export default function Dashboard({
             })}
           </div>
           <button type="button" className="primary" onClick={close}>
-            Fertig
+            {m.common.done}
           </button>
         </Sheet>
       )}
 
       {/* Body Values Detail Sheet (Apple Health SVG Chart) */}
       {sheet === 'body' && (
-        <Sheet title="Körperwerte" onClose={close}>
+        <Sheet title={isEn ? 'Body metrics' : 'Körperwerte'} onClose={close}>
           <small>
-            {period === 'all' ? 'Gesamtverlauf' : `Letzte ${period} Tage`} ·{' '}
-            {activeBodyPoints.length === 1 ? '1 Messung' : `${activeBodyPoints.length} Messungen`}
+            {period === 'all'
+              ? isEn
+                ? 'All time'
+                : 'Gesamtverlauf'
+              : isEn
+                ? `Last ${period} days`
+                : `Letzte ${period} Tage`}{' '}
+            ·{' '}
+            {activeBodyPoints.length === 1
+              ? isEn
+                ? '1 entry'
+                : '1 Messung'
+              : isEn
+                ? `${activeBodyPoints.length} entries`
+                : `${activeBodyPoints.length} Messungen`}
           </small>
           <div
             className="plot-pick"
             role="group"
-            aria-label="Messwert"
+            aria-label={isEn ? 'Metric' : 'Messwert'}
             style={{ flexWrap: 'wrap' }}
           >
             <button
@@ -836,7 +955,7 @@ export default function Dashboard({
               aria-pressed={bodyTab === 'weight'}
               onClick={() => setBodyTab('weight')}
             >
-              Gewicht
+              {m.home.weight}
             </button>
             {activeMeasures.map((mKey) => (
               <button
@@ -845,11 +964,11 @@ export default function Dashboard({
                 aria-pressed={bodyTab === mKey}
                 onClick={() => setBodyTab(mKey)}
               >
-                {CIRCUMFERENCE_META[mKey].shortLabel}
+                {getMeasureLabel(mKey, language)}
               </button>
             ))}
           </div>
-          {bodyTab !== 'weight' && (
+          {!isEn && bodyTab !== 'weight' && (
             <small className="plot-footnote">
               Messhinweis: {CIRCUMFERENCE_META[bodyTab].tip}
             </small>
@@ -862,8 +981,8 @@ export default function Dashboard({
               {activeBodyDelta !== null && activeBodyPoints.length > 1 && (
                 <small>
                   {activeBodyDelta > 0 ? `+${fmt(activeBodyDelta)}` : fmt(activeBodyDelta)}{' '}
-                  {activeBodyUnit} seit {dateLabel(activeBodyFirst.day)}
-                  {bodyTab === 'weight' ? ' (7-Tage-Ø)' : ''}
+                  {activeBodyUnit} {isEn ? 'since' : 'seit'} {dateLabel(activeBodyFirst.day)}
+                  {bodyTab === 'weight' ? ` (${m.home.sevenDayAvg})` : ''}
                 </small>
               )}
             </div>
@@ -874,14 +993,20 @@ export default function Dashboard({
               {bodyTab === 'weight' && (
                 <small className="plot-footnote">
                   {activeBodyPoints.length <= 35
-                    ? 'Linie: gleitender 7-Tage-Durchschnitt · Punkte: Einzelmessungen.'
-                    : 'Gleitender 7-Tage-Durchschnitt (glättet tägliche Schwankungen).'}
+                    ? isEn
+                      ? 'Line: rolling 7-day average · Dots: individual entries.'
+                      : 'Linie: gleitender 7-Tage-Durchschnitt · Punkte: Einzelmessungen.'
+                    : isEn
+                      ? 'Rolling 7-day average (smooths daily fluctuations).'
+                      : 'Gleitender 7-Tage-Durchschnitt (glättet tägliche Schwankungen).'}
                 </small>
               )}
             </div>
           ) : (
             <p className="dash-note">
-              Für eine Kurve brauchst du mindestens zwei Messungen im Zeitraum.
+              {isEn
+                ? 'At least two entries in this range are needed for a chart.'
+                : 'Für eine Kurve brauchst du mindestens zwei Messungen im Zeitraum.'}
             </p>
           )}
           {!isDemo && bodyTab !== 'weight' && (
@@ -902,7 +1027,7 @@ export default function Dashboard({
               onClick={() => setPadMeasure(bodyTab)}
             >
               <Plus size={16} />
-              Wert heute eintragen
+              {isEn ? 'Log value today' : 'Wert heute eintragen'}
             </button>
           )}
           {activeBodyPoints.length > 0 && (
@@ -912,7 +1037,7 @@ export default function Dashboard({
                 .slice(0, 14)
                 .map((p) => (
                   <div className="row" key={p.date}>
-                    <span>{new Date(p.date + 'T12:00:00').toLocaleDateString('de-DE')}</span>
+                    <span>{new Date(p.date + 'T12:00:00').toLocaleDateString(locale)}</span>
                     <b>
                       {fmt(p.value)} {activeBodyUnit}
                     </b>
@@ -921,7 +1046,7 @@ export default function Dashboard({
             </div>
           )}
           <button type="button" className="primary" onClick={close}>
-            Fertig
+            {m.common.done}
           </button>
         </Sheet>
       )}
@@ -929,17 +1054,25 @@ export default function Dashboard({
       <NumberPadSheet
         open={padMeasure !== null}
         title={
-          padMeasure
-            ? `${CIRCUMFERENCE_META[padMeasure].label} (${CIRCUMFERENCE_META[padMeasure].tip})`
-            : ''
+          padMeasure === 'weight'
+            ? m.home.weight
+            : padMeasure
+              ? isEn
+                ? getMeasureLabel(padMeasure, language)
+                : `${CIRCUMFERENCE_META[padMeasure].label} (${CIRCUMFERENCE_META[padMeasure].tip})`
+              : ''
         }
-        unitLabel="cm"
+        unitLabel={padMeasure === 'weight' ? 'kg' : 'cm'}
         initialValue={
-          padMeasure ? measurePoints[padMeasure].at(-1)?.value ?? 85 : 85
+          padMeasure === 'weight'
+            ? weightPoints.at(-1)?.value ?? 75
+            : padMeasure
+              ? measurePoints[padMeasure].at(-1)?.value ?? 85
+              : 85
         }
         quickAdds={[0.5, 1, 2]}
         onConfirm={(val) => {
-          if (padMeasure) void saveCircumference(padMeasure, val);
+          if (padMeasure) void saveMetricValue(padMeasure, val);
         }}
         onClose={() => setPadMeasure(null)}
       />

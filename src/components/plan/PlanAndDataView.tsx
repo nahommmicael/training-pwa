@@ -1,12 +1,11 @@
 import React, { useMemo, useRef, useState } from 'react';
 import {
-  ArrowDown,
-  ArrowUp,
   ChevronDown,
   ChevronUp,
   Compass,
   Download,
   Globe,
+  GripVertical,
   Plus,
   RotateCcw,
   Upload,
@@ -31,7 +30,13 @@ import {
   type WorkoutTemplate,
 } from '../../types/training';
 import { ModalSheet } from '../ui/ModalSheet';
-import { useI18n, type AppLanguage } from '../../i18n';
+import {
+  getMuscleLabel,
+  localizeExerciseName,
+  localizeTemplateText,
+  useI18n,
+  type AppLanguage,
+} from '../../i18n';
 
 interface PlanAndDataViewProps {
   templates: WorkoutTemplate[];
@@ -81,6 +86,14 @@ export const PlanAndDataView: React.FC<PlanAndDataViewProps> = ({
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const [resetConfirmOpen, setResetConfirmOpen] = useState(false);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const [dragState, setDragState] = useState<{
+    templateId: string;
+    originIdx: number;
+    overIdx: number;
+    startY: number;
+    dy: number;
+    rowHeight: number;
+  } | null>(null);
 
   const openSlotEditor = (template: WorkoutTemplate, slot: TemplateSlot) => {
     const ex = exercisesMap.get(slot.primaryExerciseId);
@@ -123,16 +136,23 @@ export const PlanAndDataView: React.FC<PlanAndDataViewProps> = ({
     setSlotDraft(null);
   };
 
-  const moveSlot = async (
+  const reorderSlot = async (
     template: WorkoutTemplate,
-    slotIndex: number,
-    direction: -1 | 1,
+    fromIndex: number,
+    toIndex: number,
   ) => {
-    const targetIdx = slotIndex + direction;
-    if (targetIdx < 0 || targetIdx >= template.slots.length) return;
+    if (
+      fromIndex === toIndex ||
+      fromIndex < 0 ||
+      toIndex < 0 ||
+      fromIndex >= template.slots.length ||
+      toIndex >= template.slots.length
+    ) {
+      return;
+    }
     const copy = [...template.slots];
-    const [removed] = copy.splice(slotIndex, 1);
-    copy.splice(targetIdx, 0, removed);
+    const [removed] = copy.splice(fromIndex, 1);
+    copy.splice(toIndex, 0, removed);
     await db.templates.put({ ...template, slots: copy });
   };
 
@@ -194,10 +214,10 @@ export const PlanAndDataView: React.FC<PlanAndDataViewProps> = ({
       <header className="pt-1 flex items-end justify-between cascade-1">
         <div>
           <p className="text-[13px] font-medium text-ink-secondary">
-            Trainingswoche & Datensicherung
+            {m.settings.planSubtitle}
           </p>
           <h1 className="text-[34px] font-bold tracking-tight text-white leading-tight">
-            Plan & Daten
+            {m.settings.planTitle}
           </h1>
         </div>
         <button
@@ -205,8 +225,8 @@ export const PlanAndDataView: React.FC<PlanAndDataViewProps> = ({
           onClick={() => setNewExOpen(true)}
           className="rounded-full bg-[#1C1C1E] px-3.5 py-2 text-[13px] font-semibold text-white flex items-center gap-1 active:bg-surface-3"
         >
-          <Plus className="h-4 w-4 text-accent-blue" />
-          Übung
+          <Plus className="h-4 w-4" style={{ color: 'var(--app-action)' }} />
+          {language === 'en' ? 'Exercise' : 'Übung'}
         </button>
       </header>
 
@@ -240,15 +260,18 @@ export const PlanAndDataView: React.FC<PlanAndDataViewProps> = ({
                 <div>
                   <div className="flex items-center gap-2">
                     <span className="text-[16px] font-bold text-white">
-                      {tpl.code}
+                      {localizeTemplateText(tpl.code, language)}
                     </span>
                     <span className="text-[12px] text-ink-secondary tabular-nums">
-                      {tpl.slots.length} Übungen · ~{estimateWorkoutMinutes(tpl.slots, 'normal')} Min.
+                      {tpl.slots.length} {m.common.exercises} · ~
+                      {estimateWorkoutMinutes(tpl.slots, 'normal')} {m.common.minShort}
                     </span>
                   </div>
-                  <p className="text-[13px] text-ink-secondary mt-0.5">
-                    {tpl.title}
-                  </p>
+                  {tpl.title && tpl.title.trim() !== tpl.code.trim() && (
+                    <p className="text-[13px] text-ink-secondary mt-0.5">
+                      {localizeTemplateText(tpl.title, language)}
+                    </p>
+                  )}
                 </div>
                 {isOpen ? (
                   <ChevronUp className="h-4 w-4 text-ink-secondary shrink-0" />
@@ -259,52 +282,121 @@ export const PlanAndDataView: React.FC<PlanAndDataViewProps> = ({
 
               {isOpen && (
                 <div className="border-t border-white/[0.06] divide-y divide-white/[0.06]">
-                  {tpl.slots.map((slot, idx) => {
-                    const ex = exercisesMap.get(slot.primaryExerciseId);
-                    return (
-                      <div
-                        key={slot.slotId}
-                        className="px-4 py-3 flex items-center justify-between gap-2"
-                      >
-                        <button
-                          type="button"
-                          onClick={() => openSlotEditor(tpl, slot)}
-                          className="flex-1 text-left min-w-0 active:opacity-75"
-                        >
-                          <p className="text-[14px] font-medium text-white truncate">
-                            {idx + 1}. {ex?.name ?? slot.primaryExerciseId}
-                          </p>
-                          <p className="text-[12px] text-ink-secondary tabular-nums mt-0.5">
-                            {slot.targetSets} × {slot.minReps}–{slot.maxReps} Wdh. · Pause{' '}
-                            {Math.floor(slot.restSeconds / 60)}:
-                            {String(slot.restSeconds % 60).padStart(2, '0')} · Schritt ±
-                            {formatWeight(ex?.stepKg ?? 2.5)} kg
-                          </p>
-                        </button>
+                  {(() => {
+                    const isDraggingThisTpl = dragState?.templateId === tpl.id;
+                    const displaySlots = (() => {
+                      if (!isDraggingThisTpl || !dragState) return tpl.slots;
+                      const copy = [...tpl.slots];
+                      const [moved] = copy.splice(dragState.originIdx, 1);
+                      copy.splice(dragState.overIdx, 0, moved);
+                      return copy;
+                    })();
 
-                        <div className="flex items-center gap-1 shrink-0">
+                    return displaySlots.map((slot, idx) => {
+                      const ex = exercisesMap.get(slot.primaryExerciseId);
+                      const isBeingDragged =
+                        isDraggingThisTpl && dragState?.overIdx === idx;
+                      return (
+                        <div
+                          key={slot.slotId}
+                          data-slot-row
+                          className={`px-4 py-3 flex items-center justify-between gap-2 transition-colors ${
+                            isBeingDragged
+                              ? 'bg-white/[0.11] shadow-[0_10px_28px_rgba(0,0,0,0.45)] relative z-10 rounded-xl'
+                              : ''
+                          }`}
+                        >
                           <button
                             type="button"
-                            disabled={idx === 0}
-                            onClick={() => moveSlot(tpl, idx, -1)}
-                            aria-label="Nach oben"
-                            className="h-8 w-8 rounded-full bg-white/[0.06] flex items-center justify-center text-ink-secondary disabled:opacity-25"
+                            onClick={() => openSlotEditor(tpl, slot)}
+                            className="flex-1 text-left min-w-0 active:opacity-75"
                           >
-                            <ArrowUp className="h-3.5 w-3.5" />
+                            <p className="text-[14px] font-medium text-white truncate">
+                              {idx + 1}.{' '}
+                              {localizeExerciseName(
+                                slot.primaryExerciseId,
+                                ex?.name ?? slot.primaryExerciseId,
+                                language,
+                              )}
+                            </p>
+                            <p className="text-[12px] text-ink-secondary tabular-nums mt-0.5">
+                              {slot.targetSets} × {slot.minReps}–{slot.maxReps}{' '}
+                              {m.common.repsShort} · {m.workout.rest}{' '}
+                              {Math.floor(slot.restSeconds / 60)}:
+                              {String(slot.restSeconds % 60).padStart(2, '0')} ·{' '}
+                              <span className="whitespace-nowrap">
+                                ±{formatWeight(ex?.stepKg ?? 2.5)} kg
+                              </span>
+                            </p>
                           </button>
+
                           <button
                             type="button"
-                            disabled={idx === tpl.slots.length - 1}
-                            onClick={() => moveSlot(tpl, idx, 1)}
-                            aria-label="Nach unten"
-                            className="h-8 w-8 rounded-full bg-white/[0.06] flex items-center justify-center text-ink-secondary disabled:opacity-25"
+                            aria-label={
+                              language === 'en'
+                                ? 'Hold and drag to reorder'
+                                : 'Halten und ziehen zum Umsortieren'
+                            }
+                            onKeyDown={(e) => {
+                              if (e.key === 'ArrowUp') {
+                                e.preventDefault();
+                                void reorderSlot(tpl, idx, idx - 1);
+                              } else if (e.key === 'ArrowDown') {
+                                e.preventDefault();
+                                void reorderSlot(tpl, idx, idx + 1);
+                              }
+                            }}
+                            onPointerDown={(e) => {
+                              const rowEl = e.currentTarget.closest('[data-slot-row]');
+                              const rowHeight = Math.max(
+                                48,
+                                rowEl?.getBoundingClientRect().height ?? 64,
+                              );
+                              e.currentTarget.setPointerCapture(e.pointerId);
+                              setDragState({
+                                templateId: tpl.id,
+                                originIdx: idx,
+                                overIdx: idx,
+                                startY: e.clientY,
+                                dy: 0,
+                                rowHeight,
+                              });
+                            }}
+                            onPointerMove={(e) => {
+                              if (!dragState || dragState.templateId !== tpl.id) return;
+                              const dy = e.clientY - dragState.startY;
+                              const steps = Math.round(dy / dragState.rowHeight);
+                              const nextOver = Math.max(
+                                0,
+                                Math.min(tpl.slots.length - 1, dragState.originIdx + steps),
+                              );
+                              if (nextOver !== dragState.overIdx || dy !== dragState.dy) {
+                                setDragState((prev) =>
+                                  prev ? { ...prev, dy, overIdx: nextOver } : null,
+                                );
+                              }
+                            }}
+                            onPointerUp={(e) => {
+                              if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+                                e.currentTarget.releasePointerCapture(e.pointerId);
+                              }
+                              if (dragState && dragState.templateId === tpl.id) {
+                                const { originIdx, overIdx } = dragState;
+                                setDragState(null);
+                                if (originIdx !== overIdx) {
+                                  void reorderSlot(tpl, originIdx, overIdx);
+                                }
+                              }
+                            }}
+                            onPointerCancel={() => setDragState(null)}
+                            className="h-10 w-10 shrink-0 rounded-xl flex items-center justify-center text-ink-tertiary hover:text-ink-secondary active:bg-white/[0.10] active:text-white touch-none select-none cursor-grab active:cursor-grabbing transition-colors"
                           >
-                            <ArrowDown className="h-3.5 w-3.5" />
+                            <GripVertical className="h-4 w-4" />
                           </button>
                         </div>
-                      </div>
-                    );
-                  })}
+                      );
+                    });
+                  })()}
                 </div>
               )}
             </div>
@@ -361,10 +453,14 @@ export const PlanAndDataView: React.FC<PlanAndDataViewProps> = ({
               <Volume2 className="h-4 w-4 text-ink-secondary shrink-0" />
               <div className="min-w-0">
                 <p className="text-[14px] font-medium text-white">
-                  Pausen-Signalton (Spotify-sicher)
+                  {language === 'en'
+                    ? 'Rest chime (Spotify-safe)'
+                    : 'Pausen-Signalton (Spotify-sicher)'}
                 </p>
                 <p className="text-[11px] text-ink-secondary">
-                  Klarer Dreiklang über Musik · iPhone-Stummmodus (Glocke) muss aus sein
+                  {language === 'en'
+                    ? 'Clean chime over music · iPhone silent switch must be off'
+                    : 'Klarer Dreiklang über Musik · iPhone-Stummmodus (Glocke) muss aus sein'}
                 </p>
               </div>
             </div>
@@ -381,6 +477,9 @@ export const PlanAndDataView: React.FC<PlanAndDataViewProps> = ({
               </button>
               <button
                 type="button"
+                role="switch"
+                aria-checked={settings.soundEnabled}
+                aria-label={language === 'en' ? 'Toggle rest chime' : 'Pausen-Signalton umschalten'}
                 onClick={() => {
                   unlockAudio();
                   void db.settings.put({
@@ -402,7 +501,7 @@ export const PlanAndDataView: React.FC<PlanAndDataViewProps> = ({
           {settings.soundEnabled && (
             <div className="flex items-center gap-2.5 pt-1 border-t border-white/[0.06]">
               <span className="text-[11px] font-medium text-ink-secondary shrink-0">
-                Lautstärke
+                {m.settings.timerVolume}
               </span>
               <input
                 type="range"
@@ -438,7 +537,7 @@ export const PlanAndDataView: React.FC<PlanAndDataViewProps> = ({
             className="h-12 rounded-full bg-white text-[14px] font-semibold text-black flex items-center justify-center gap-2 active:scale-[0.98] transition-transform"
           >
             <Download className="h-4 w-4" />
-            Backup sichern
+            {m.settings.backupExport}
           </button>
 
           <button
@@ -447,7 +546,7 @@ export const PlanAndDataView: React.FC<PlanAndDataViewProps> = ({
             className="h-12 rounded-full bg-white/[0.09] text-[14px] font-medium text-white flex items-center justify-center gap-2 active:bg-white/[0.15]"
           >
             <Upload className="h-4 w-4" />
-            Wiederherstellen
+            {m.settings.backupImport}
           </button>
           <input
             ref={fileInputRef}
@@ -466,10 +565,10 @@ export const PlanAndDataView: React.FC<PlanAndDataViewProps> = ({
               className="w-full h-11 rounded-full bg-white/[0.08] border border-white/[0.09] text-[13px] font-semibold text-white flex items-center justify-center gap-2 active:scale-[0.985] transition"
             >
               <Compass className="h-4 w-4" style={{ color: 'var(--app-action)' }} />
-              Einrichtung / neuen Plan starten
+              {m.settings.startOnboarding}
             </button>
             <p className="text-[11px] text-ink-tertiary text-center">
-              Jederzeit abbrechbar · Trainings- & Körperdaten bleiben erhalten
+              {m.settings.startOnboardingHint}
             </p>
           </div>
         )}
@@ -480,7 +579,7 @@ export const PlanAndDataView: React.FC<PlanAndDataViewProps> = ({
           className="w-full h-11 rounded-full bg-black/35 text-[13px] font-medium text-ink-secondary flex items-center justify-center gap-1.5"
         >
           <RotateCcw className="h-3.5 w-3.5" />
-          Plan V2 Standardwerte wiederherstellen
+          {m.settings.resetDefaults}
         </button>
       </section>
 
@@ -515,7 +614,7 @@ export const PlanAndDataView: React.FC<PlanAndDataViewProps> = ({
               >
                 {exercises.map((ex) => (
                   <option key={ex.id} value={ex.id}>
-                    {ex.name}
+                    {localizeExerciseName(ex.id, ex.name, language)}
                   </option>
                 ))}
               </select>
@@ -625,84 +724,142 @@ export const PlanAndDataView: React.FC<PlanAndDataViewProps> = ({
       <ModalSheet
         open={newExOpen}
         onClose={() => setNewExOpen(false)}
-        title="Neue Übung anlegen"
-        subtitle="Danach direkt im Plan oder beim Besetzt-Tausch verfügbar."
+        title={language === 'en' ? 'Create custom exercise' : 'Neue Übung anlegen'}
+        subtitle={
+          language === 'en'
+            ? 'Available right away in your plan and quick swap.'
+            : 'Danach direkt im Plan oder beim Besetzt-Tausch verfügbar.'
+        }
       >
-        <div className="space-y-3 pb-2">
+        <div className="space-y-3.5 pb-2">
           <div>
-            <label className="block text-[12px] text-ink-secondary mb-1">
-              Übungsname
+            <label className="block text-[11px] font-semibold uppercase tracking-[0.06em] text-ink-secondary mb-1.5">
+              {language === 'en' ? 'Exercise name' : 'Übungsname'}
             </label>
             <input
               type="text"
               value={newExName}
               onChange={(e) => setNewExName(e.target.value)}
-              placeholder="z. B. Technogym Chest Press"
-              className="w-full rounded-xl bg-surface-2 px-3 py-2.5 text-[16px] text-white placeholder:text-ink-tertiary"
+              placeholder={
+                language === 'en' ? 'e.g. Chest Press Machine' : 'z. B. Technogym Chest Press'
+              }
+              className="w-full rounded-2xl bg-white/[0.06] border border-white/[0.10] px-3.5 py-3 text-[16px] text-white placeholder:text-ink-tertiary focus:outline-none focus:ring-2 focus:ring-[rgba(var(--app-action-rgb,126,178,232),0.55)]"
             />
           </div>
           <div className="grid grid-cols-2 gap-2.5">
             <div>
-              <label className="block text-[12px] text-ink-secondary mb-1">
-                Zielmuskel
+              <label className="block text-[11px] font-semibold uppercase tracking-[0.06em] text-ink-secondary mb-1.5">
+                {language === 'en' ? 'Target muscle' : 'Zielmuskel'}
               </label>
-              <select
-                value={newExMuscle}
-                onChange={(e) => setNewExMuscle(e.target.value as MuscleGroup)}
-                className="w-full rounded-xl bg-surface-2 px-3 py-2.5 text-[16px] text-white"
-              >
-                {Object.entries(MUSCLE_LABELS).map(([k, label]) => (
-                  <option key={k} value={k}>
-                    {label}
-                  </option>
-                ))}
-              </select>
+              <div className="relative h-[48px] rounded-2xl bg-white/[0.06] border border-white/[0.10] px-3.5 flex items-center justify-between gap-2 focus-within:ring-2 focus-within:ring-[rgba(var(--app-action-rgb,126,178,232),0.55)]">
+                <span className="text-[15px] text-white truncate">
+                  {getMuscleLabel(newExMuscle, language)}
+                </span>
+                <ChevronDown className="h-4 w-4 shrink-0 text-ink-secondary" />
+                <select
+                  aria-label={language === 'en' ? 'Target muscle' : 'Zielmuskel'}
+                  value={newExMuscle}
+                  onChange={(e) => setNewExMuscle(e.target.value as MuscleGroup)}
+                  className="absolute inset-0 h-full w-full opacity-0 cursor-pointer text-[16px]"
+                >
+                  {(Object.keys(MUSCLE_LABELS) as MuscleGroup[]).map((k) => (
+                    <option key={k} value={k} className="bg-[#18181b] text-white">
+                      {getMuscleLabel(k, language)}
+                    </option>
+                  ))}
+                </select>
+              </div>
             </div>
             <div>
-              <label className="block text-[12px] text-ink-secondary mb-1">
-                Steigerungsschritt
+              <label className="block text-[11px] font-semibold uppercase tracking-[0.06em] text-ink-secondary mb-1.5">
+                {language === 'en' ? 'Weight step' : 'Steigerungsschritt'}
               </label>
-              <select
-                value={newExStep}
-                onChange={(e) => setNewExStep(Number(e.target.value))}
-                className="w-full rounded-xl bg-surface-2 px-3 py-2.5 text-[16px] text-white"
-              >
-                {STEP_OPTIONS.map((st) => (
-                  <option key={st} value={st}>
-                    ±{formatWeight(st)} kg
-                  </option>
-                ))}
-              </select>
+              <div className="relative h-[48px] rounded-2xl bg-white/[0.06] border border-white/[0.10] px-3.5 flex items-center justify-between gap-2 focus-within:ring-2 focus-within:ring-[rgba(var(--app-action-rgb,126,178,232),0.55)]">
+                <span className="text-[15px] text-white tabular-nums whitespace-nowrap">
+                  ±{formatWeight(newExStep)} kg
+                </span>
+                <ChevronDown className="h-4 w-4 shrink-0 text-ink-secondary" />
+                <select
+                  aria-label={language === 'en' ? 'Weight step' : 'Steigerungsschritt'}
+                  value={newExStep}
+                  onChange={(e) => setNewExStep(Number(e.target.value))}
+                  className="absolute inset-0 h-full w-full opacity-0 cursor-pointer text-[16px]"
+                >
+                  {STEP_OPTIONS.map((st) => (
+                    <option key={st} value={st} className="bg-[#18181b] text-white">
+                      ±{formatWeight(st)} kg
+                    </option>
+                  ))}
+                </select>
+              </div>
             </div>
           </div>
 
           <div className="grid grid-cols-2 gap-2.5">
             <div>
-              <label className="block text-[12px] text-ink-secondary mb-1">
-                Gewichtsart
+              <label className="block text-[11px] font-semibold uppercase tracking-[0.06em] text-ink-secondary mb-1.5">
+                {language === 'en' ? 'Weight type' : 'Gewichtsart'}
               </label>
-              <select
-                value={newExUnit}
-                onChange={(e) => setNewExUnit(e.target.value as WeightUnit)}
-                className="w-full rounded-xl bg-surface-2 px-3 py-2.5 text-[16px] text-white"
-              >
-                <option value="total">Gerät / Gesamt</option>
-                <option value="per_hand">Kurzhantel (pro Hand)</option>
-                <option value="bodyweight_plus">Körpergewicht + Zusatz</option>
-                <option value="assisted">Gegengewicht / Hilfe (Klimmzug/Dip)</option>
-              </select>
+              <div className="relative h-[48px] rounded-2xl bg-white/[0.06] border border-white/[0.10] px-3.5 flex items-center justify-between gap-2 focus-within:ring-2 focus-within:ring-[rgba(var(--app-action-rgb,126,178,232),0.55)]">
+                <span className="text-[15px] text-white truncate">
+                  {newExUnit === 'total'
+                    ? language === 'en'
+                      ? 'Machine / Total'
+                      : 'Gerät / Gesamt'
+                    : newExUnit === 'per_hand'
+                      ? language === 'en'
+                        ? 'Dumbbell (per hand)'
+                        : 'Kurzhantel (pro Hand)'
+                      : newExUnit === 'bodyweight_plus'
+                        ? language === 'en'
+                          ? 'Bodyweight + load'
+                          : 'Körpergewicht + Zusatz'
+                        : language === 'en'
+                          ? 'Assisted (Pull-up/Dip)'
+                          : 'Gegengewicht / Hilfe'}
+                </span>
+                <ChevronDown className="h-4 w-4 shrink-0 text-ink-secondary" />
+                <select
+                  aria-label={language === 'en' ? 'Weight type' : 'Gewichtsart'}
+                  value={newExUnit}
+                  onChange={(e) => setNewExUnit(e.target.value as WeightUnit)}
+                  className="absolute inset-0 h-full w-full opacity-0 cursor-pointer text-[16px]"
+                >
+                  <option value="total" className="bg-[#18181b] text-white">
+                    {language === 'en' ? 'Machine / Total' : 'Gerät / Gesamt'}
+                  </option>
+                  <option value="per_hand" className="bg-[#18181b] text-white">
+                    {language === 'en' ? 'Dumbbell (per hand)' : 'Kurzhantel (pro Hand)'}
+                  </option>
+                  <option value="bodyweight_plus" className="bg-[#18181b] text-white">
+                    {language === 'en' ? 'Bodyweight + load' : 'Körpergewicht + Zusatz'}
+                  </option>
+                  <option value="assisted" className="bg-[#18181b] text-white">
+                    {language === 'en' ? 'Assisted (Pull-up/Dip)' : 'Gegengewicht / Hilfe'}
+                  </option>
+                </select>
+              </div>
             </div>
             <div className="flex items-end">
               <button
                 type="button"
                 onClick={() => setNewExUnilateral((v) => !v)}
-                className={`w-full h-[46px] rounded-xl text-[14px] font-medium border ${
+                className="w-full h-[48px] rounded-2xl text-[14px] font-medium border transition-colors"
+                style={
                   newExUnilateral
-                    ? 'border-accent-blue bg-accent-blue/15 text-white'
-                    : 'border-transparent bg-surface-2 text-ink-secondary'
-                }`}
+                    ? {
+                        borderColor: 'rgba(var(--app-action-rgb, 126, 178, 232), 0.55)',
+                        backgroundColor: 'rgba(var(--app-action-rgb, 126, 178, 232), 0.16)',
+                        color: '#ffffff',
+                      }
+                    : {
+                        borderColor: 'rgba(255, 255, 255, 0.10)',
+                        backgroundColor: 'rgba(255, 255, 255, 0.06)',
+                        color: 'rgba(255, 255, 255, 0.65)',
+                      }
+                }
               >
-                Einseitig (L+R)
+                {m.workout.unilateral}
               </button>
             </div>
           </div>
@@ -710,9 +867,9 @@ export const PlanAndDataView: React.FC<PlanAndDataViewProps> = ({
           <button
             type="button"
             onClick={createCustomExercise}
-            className="w-full h-12 rounded-full bg-white text-[16px] font-semibold text-black"
+            className="w-full h-12 rounded-full bg-white text-[15.5px] font-semibold text-black active:scale-[0.98] transition-transform mt-1"
           >
-            Übung speichern
+            {language === 'en' ? 'Save exercise' : 'Übung speichern'}
           </button>
         </div>
       </ModalSheet>
@@ -721,8 +878,12 @@ export const PlanAndDataView: React.FC<PlanAndDataViewProps> = ({
       <ModalSheet
         open={resetConfirmOpen}
         onClose={() => setResetConfirmOpen(false)}
-        title="Plan V2 zurücksetzen?"
-        subtitle="Deine geloggten Trainings und Körperwerte bleiben zu 100 % erhalten."
+        title={language === 'en' ? 'Restore default plan?' : 'Standardplan wiederherstellen?'}
+        subtitle={
+          language === 'en'
+            ? 'Your logged workouts and body metrics stay 100% safe.'
+            : 'Deine geloggten Trainings und Körperwerte bleiben zu 100 % erhalten.'
+        }
       >
         <div className="space-y-2.5 pb-2">
           <button
@@ -730,14 +891,14 @@ export const PlanAndDataView: React.FC<PlanAndDataViewProps> = ({
             onClick={handleResetPlanOnly}
             className="w-full h-12 rounded-full bg-accent-red text-[15px] font-semibold text-white"
           >
-            Ja, Plan V2 auf Standard setzen
+            {language === 'en' ? 'Yes, restore defaults' : 'Ja, Standardwerte setzen'}
           </button>
           <button
             type="button"
             onClick={() => setResetConfirmOpen(false)}
             className="w-full h-12 rounded-full bg-white/[0.08] text-[15px] font-medium text-white"
           >
-            Abbrechen
+            {language === 'en' ? 'Cancel' : 'Abbrechen'}
           </button>
         </div>
       </ModalSheet>

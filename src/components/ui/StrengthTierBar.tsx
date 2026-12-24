@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { STRENGTH_TIERS, type StrengthLevelResult } from '../../engine/standards';
+import { localizeTierLabel, useI18n } from '../../i18n';
 
 interface StrengthTierBarProps {
   level: StrengthLevelResult;
@@ -12,6 +13,8 @@ export const StrengthTierBar: React.FC<StrengthTierBarProps> = ({
   compact = false,
   highlightShimmer = false,
 }) => {
+  const { language } = useI18n();
+  const isEn = language === 'en';
   const [animatedPct, setAnimatedPct] = useState(0);
 
   useEffect(() => {
@@ -24,22 +27,19 @@ export const StrengthTierBar: React.FC<StrengthTierBarProps> = ({
   return (
     <div className={compact ? 'space-y-1.5' : 'space-y-2'}>
       <div className="flex items-center justify-between gap-2">
-        <div className="flex items-center gap-1.5 min-w-0">
-          <span
-            className={`inline-flex items-center rounded-full px-2 py-0.5 text-[11px] font-semibold tracking-tight ${level.tier.bgClass} ${level.tier.textClass} ${
-              highlightShimmer ? 'shimmer-badge' : ''
-            }`}
-          >
-            {level.tier.label}
-          </span>
-          {!compact && (
-            <span className="text-[11px] text-ink-tertiary">
-              (80-kg-Maßstab)
-            </span>
-          )}
-        </div>
-        <span className="text-[11px] font-medium text-ink-secondary truncate tabular-nums">
-          {level.distanceText}
+        <span
+          className={`inline-flex shrink-0 items-center rounded-full px-2 py-0.5 text-[11px] font-semibold tracking-tight ${level.tier.bgClass} ${level.tier.textClass} ${
+            highlightShimmer ? 'shimmer-badge' : ''
+          }`}
+        >
+          {localizeTierLabel(level.tier.label, language)}
+        </span>
+        <span className="min-w-0 text-right text-[11px] font-medium text-ink-secondary truncate tabular-nums">
+          {isEn && level.nextTier && level.deltaWeightKg !== null
+            ? `+${level.deltaWeightKg} kg to ${localizeTierLabel(level.nextTier.label, language)}`
+            : isEn && !level.nextTier
+              ? 'Top tier'
+              : level.distanceText}
         </span>
       </div>
 
@@ -94,21 +94,37 @@ export const StrengthTierBar: React.FC<StrengthTierBarProps> = ({
       </div>
 
       {!compact && (
-        <div className="grid grid-cols-5 text-[10px] text-ink-tertiary pt-0.5">
-          {STRENGTH_TIERS.map((t) => (
-            <span
-              key={t.id}
-              className={`truncate ${
-                t.index === 0
-                  ? 'text-left'
-                  : t.index === 4
-                    ? 'text-right'
-                    : 'text-center'
-              } ${t.id === level.tier.id ? 'text-white font-semibold' : ''}`}
-            >
-              {t.shortLabel}
-            </span>
-          ))}
+        <div className="grid grid-cols-5 gap-1 text-[10px] text-ink-tertiary pt-0.5">
+          {STRENGTH_TIERS.map((t) => {
+            const shortEn: Record<string, string> = {
+              beginner: 'Base',
+              novice: 'Solid',
+              intermediate: 'Adv.',
+              advanced: 'Strong',
+              elite: 'Elite',
+            };
+            const shortDe: Record<string, string> = {
+              beginner: 'Basis',
+              novice: 'Normal',
+              intermediate: 'Fortg.',
+              advanced: 'Stark',
+              elite: 'Elite',
+            };
+            return (
+              <span
+                key={t.id}
+                className={`truncate ${
+                  t.index === 0
+                    ? 'text-left'
+                    : t.index === 4
+                      ? 'text-right'
+                      : 'text-center'
+                } ${t.id === level.tier.id ? 'text-white font-semibold' : ''}`}
+              >
+                {isEn ? (shortEn[t.id] ?? t.shortLabel) : (shortDe[t.id] ?? t.shortLabel)}
+              </span>
+            );
+          })}
         </div>
       )}
     </div>

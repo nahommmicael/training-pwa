@@ -15,10 +15,12 @@ import {
 import { ModalSheet } from '../ui/ModalSheet';
 import {
   STONE_LABELS,
+  STONE_LABELS_EN,
   STONE_ORDER,
   StoneLookRow,
   type StoneTheme,
 } from '../ui/StoneAppBackground';
+import { useI18n } from '../../i18n';
 import { importFullBackup } from '../../db/backup';
 import { commitOnboardingPlan } from '../../db/onboardingCommit';
 import { getTemplateShortCode } from '../../engine/schedule';
@@ -126,6 +128,9 @@ export const OnboardingFlow: React.FC<OnboardingFlowProps> = ({
   onComplete,
   onDismiss,
 }) => {
+  const { m, language } = useI18n();
+  const isEn = language === 'en';
+  const stoneLabels = isEn ? STONE_LABELS_EN : STONE_LABELS;
   const [drafts, setDrafts] = useState<DraftMap>(() => loadSavedDrafts());
   const [history, setHistory] = useState<RouteEntry[]>([{ screen: 'style', kind: 'guided' }]);
   const [sheet, setSheet] = useState<ActiveSheet>(null);
@@ -319,10 +324,10 @@ export const OnboardingFlow: React.FC<OnboardingFlowProps> = ({
         {handoff.beat === 0 ? (
           <div key="beat-0" className="animate-apple-resolve space-y-2.5 max-w-xs">
             <p className="text-[12px] font-semibold uppercase tracking-[0.18em] text-white/55">
-              Einen Moment
+              {isEn ? 'Just a moment' : 'Einen Moment'}
             </p>
             <h1 className="text-[30px] leading-[1.12] font-semibold tracking-[-0.025em] text-white">
-              Alles wird für dich vorbereitet.
+              {isEn ? 'Preparing everything for you.' : 'Alles wird für dich vorbereitet.'}
             </h1>
           </div>
         ) : (
@@ -331,7 +336,7 @@ export const OnboardingFlow: React.FC<OnboardingFlowProps> = ({
               className="text-[12px] font-semibold uppercase tracking-[0.18em]"
               style={{ color: 'var(--app-action)' }}
             >
-              Bereit zum Start
+              {isEn ? 'Ready to train' : 'Bereit zum Start'}
             </p>
             <h1 className="text-[31px] leading-[1.12] font-semibold tracking-[-0.025em] text-white">
               {handoff.planName}
@@ -439,17 +444,17 @@ export const OnboardingFlow: React.FC<OnboardingFlowProps> = ({
           <div className="flex-1 flex flex-col justify-between gap-5 pt-2 pb-2">
             <div className="space-y-2">
               <h1 className="text-[32px] leading-[1.08] font-bold tracking-[-0.03em] text-white">
-                Wähle
+                {m.onboarding.styleTitleTop}
                 <br />
-                <span style={{ color: 'var(--app-action)' }}>deinen Stil.</span>
+                <span style={{ color: 'var(--app-action)' }}>{m.onboarding.styleTitleAccent}</span>
               </h1>
               <p className="text-[14px] leading-relaxed text-ink-secondary max-w-[34ch]">
-                Farbwelt und Körperansicht gelten für die ganze App und sind jederzeit änderbar.
+                {m.onboarding.styleIntro}
               </p>
             </div>
 
             <div className="space-y-4">
-              <div className="grid grid-cols-2 gap-2.5" role="group" aria-label="Farbwelt wählen">
+              <div className="grid grid-cols-2 gap-2.5" role="group" aria-label={m.onboarding.styleEyebrow}>
                 {STONE_ORDER.map((id) => {
                   const active = id === stone;
                   return (
@@ -476,7 +481,7 @@ export const OnboardingFlow: React.FC<OnboardingFlowProps> = ({
                       </div>
                       <div>
                         <span className="block text-[15px] font-semibold text-white drop-shadow">
-                          {STONE_LABELS[id]}
+                          {stoneLabels[id]}
                         </span>
                         <span className="block text-[11.5px] text-white/75 drop-shadow">
                           {STONE_SUBTITLES[id]}
@@ -490,17 +495,20 @@ export const OnboardingFlow: React.FC<OnboardingFlowProps> = ({
               <section className="space-y-2">
                 <div className="flex items-baseline justify-between px-0.5">
                   <span className="text-[12px] font-semibold uppercase tracking-wider text-ink-tertiary">
-                    Körperansicht
+                    {m.onboarding.bodyViewLabel}
                   </span>
-                  <span className="text-[11px] text-ink-tertiary">Optional</span>
+                  <span className="text-[11px] text-ink-tertiary">{m.common.optional}</span>
                 </div>
                 <div
                   className="grid grid-cols-3 gap-1.5 rounded-full border border-white/[0.09] bg-white/[0.04] p-1"
                   role="group"
-                  aria-label="Körperansicht für deine Muskel-Übersicht"
+                  aria-label={m.onboarding.bodyViewLabel}
                 >
                   {bodyForms.map((form) => {
                     const active = d.bodyForm === form;
+                    const formLabel = isEn
+                      ? ({ Männlich: 'Male', Weiblich: 'Female', Divers: 'Neutral' }[form] ?? form)
+                      : form;
                     return (
                       <button
                         key={form}
@@ -513,13 +521,13 @@ export const OnboardingFlow: React.FC<OnboardingFlowProps> = ({
                           color: active ? '#0b0c0f' : 'rgba(255, 255, 255, 0.7)',
                         }}
                       >
-                        {form}
+                        {formLabel}
                       </button>
                     );
                   })}
                 </div>
                 <p className="text-[11.5px] text-ink-tertiary px-0.5">
-                  Für deine spätere Muskel-Übersicht im Verlauf.
+                  {m.onboarding.bodyViewHint}
                 </p>
               </section>
             </div>
@@ -530,7 +538,7 @@ export const OnboardingFlow: React.FC<OnboardingFlowProps> = ({
                 onClick={() => go('welcome')}
                 className="w-full h-[54px] rounded-full bg-white text-black text-[16px] font-semibold flex items-center justify-center gap-2 shadow-[0_10px_30px_rgba(0,0,0,0.35)] active:scale-[0.985] transition"
               >
-                Weiter
+                {m.common.next}
                 <ArrowRight className="h-5 w-5" />
               </button>
               <button
@@ -538,7 +546,9 @@ export const OnboardingFlow: React.FC<OnboardingFlowProps> = ({
                 onClick={() => go('welcome')}
                 className="w-full py-2 text-[13px] font-medium text-ink-secondary hover:text-white transition"
               >
-                Mit {STONE_LABELS[stone]} überspringen
+                {isEn
+                  ? `Skip with ${stoneLabels[stone]}`
+                  : `Mit ${stoneLabels[stone]} überspringen`}
               </button>
             </div>
           </div>
@@ -549,12 +559,12 @@ export const OnboardingFlow: React.FC<OnboardingFlowProps> = ({
           <div className="flex-1 flex flex-col justify-between gap-8 pt-4 pb-2">
             <div className="space-y-3">
               <h1 className="text-[36px] leading-[1.06] font-bold tracking-[-0.03em] text-white">
-                Dein Training.
+                {m.onboarding.welcomeTitleTop}
                 <br />
-                <span style={{ color: 'var(--app-action)' }}>Dein Rhythmus.</span>
+                <span style={{ color: 'var(--app-action)' }}>{m.onboarding.welcomeTitleAccent}</span>
               </h1>
               <p className="text-[16px] leading-relaxed text-ink-secondary max-w-[30ch]">
-                Finde einen Trainingsplan, der zu deinem Alltag passt — ganz ohne Konto.
+                {m.onboarding.welcomeIntro}
               </p>
             </div>
 
@@ -565,7 +575,7 @@ export const OnboardingFlow: React.FC<OnboardingFlowProps> = ({
                   onClick={onDismiss}
                   className="w-full h-12 rounded-full border border-white/[0.12] bg-white/[0.06] text-[15px] font-semibold text-white active:scale-[0.985] transition"
                 >
-                  Zu meinem Training
+                  {isEn ? 'Back to my workout' : 'Zu meinem Training'}
                 </button>
               )}
 
@@ -574,7 +584,13 @@ export const OnboardingFlow: React.FC<OnboardingFlowProps> = ({
                 onClick={() => go(canResumeGuided ? 'summary' : 'week', 'guided')}
                 className="w-full h-[54px] rounded-full bg-white text-black text-[16px] font-semibold flex items-center justify-center gap-2 shadow-[0_10px_30px_rgba(0,0,0,0.35)] active:scale-[0.985] transition"
               >
-                {canResumeGuided ? 'Einrichtung fortsetzen' : 'Plan finden'}
+                {canResumeGuided
+                  ? isEn
+                    ? 'Resume setup'
+                    : 'Einrichtung fortsetzen'
+                  : isEn
+                    ? 'Find my plan'
+                    : 'Plan finden'}
                 <ArrowRight className="h-5 w-5" />
               </button>
 
@@ -589,10 +605,12 @@ export const OnboardingFlow: React.FC<OnboardingFlowProps> = ({
                   </span>
                   <span className="flex-1 min-w-0">
                     <span className="block text-[15px] font-semibold text-white">
-                      Vorlagen ansehen
+                      {isEn ? 'Browse templates' : 'Vorlagen ansehen'}
                     </span>
                     <span className="block text-[12px] text-ink-secondary">
-                      8 geprüfte Pläne · inkl. Torso/Limbs, PPL & Glutes
+                      {isEn
+                        ? '8 proven splits · incl. Torso/Limbs, PPL & Glutes'
+                        : '8 geprüfte Pläne · inkl. Torso/Limbs, PPL & Glutes'}
                     </span>
                   </span>
                   <ArrowRight className="h-4 w-4 text-ink-tertiary shrink-0" />
@@ -608,10 +626,12 @@ export const OnboardingFlow: React.FC<OnboardingFlowProps> = ({
                   </span>
                   <span className="flex-1 min-w-0">
                     <span className="block text-[15px] font-semibold text-white">
-                      Eigenen Plan erstellen
+                      {isEn ? 'Build custom plan' : 'Eigenen Plan erstellen'}
                     </span>
                     <span className="block text-[12px] text-ink-secondary">
-                      Freie Übungswahl & eigene Tage
+                      {isEn
+                        ? 'Custom exercises & flexible days'
+                        : 'Freie Übungswahl & eigene Tage'}
                     </span>
                   </span>
                   <ArrowRight className="h-4 w-4 text-ink-tertiary shrink-0" />
@@ -748,7 +768,7 @@ export const OnboardingFlow: React.FC<OnboardingFlowProps> = ({
                     key={kind}
                     className="apple-surface rounded-[22px] p-4 space-y-2.5"
                   >
-                    <div className="text-[11px] font-semibold uppercase tracking-wider text-ink-tertiary">
+                    <div className="text-[11px] font-semibold uppercase tracking-wider text-white/65">
                       {plan.level} · {plan.days.length} Tage · ca.{' '}
                       {kind === 'split' ? '45–85 Min.' : plan.units[0].time}
                     </div>
@@ -1887,7 +1907,7 @@ function ResultStep({
   return (
     <div className="space-y-4 pb-8">
       <div className="space-y-1">
-        <div className="text-[11px] font-semibold uppercase tracking-wider text-ink-tertiary">
+        <div className="text-[11px] font-semibold uppercase tracking-wider text-white/65">
           {guided
             ? recommended
               ? 'Deine Empfehlung'
@@ -1978,7 +1998,7 @@ function ResultStep({
 
       {upcomingDates.length > 0 && (
         <section className="space-y-2">
-          <h3 className="text-[12px] font-semibold uppercase tracking-wider text-ink-tertiary px-1">
+          <h3 className="text-[12px] font-semibold uppercase tracking-wider text-white/65 px-1">
             Deine nächsten Termine
           </h3>
           <div className="apple-surface rounded-[20px] divide-y divide-white/[0.06]">
@@ -2016,7 +2036,7 @@ function ResultStep({
       )}
 
       <section className="space-y-2">
-        <h3 className="text-[12px] font-semibold uppercase tracking-wider text-ink-tertiary px-1">
+        <h3 className="text-[12px] font-semibold uppercase tracking-wider text-white/65 px-1">
           Trainingseinheiten
         </h3>
         <div className="apple-surface rounded-[22px] divide-y divide-white/[0.06]">
@@ -2028,7 +2048,7 @@ function ResultStep({
 
       {!free && (
         <div className="px-1 space-y-1">
-          <h3 className="text-[12px] font-semibold uppercase tracking-wider text-ink-tertiary">
+          <h3 className="text-[12px] font-semibold uppercase tracking-wider text-white/65">
             Ausstattung
           </h3>
           <p className="text-[13px] text-ink-secondary">{equipmentText}</p>

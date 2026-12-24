@@ -36,7 +36,6 @@ import {
   getLatestUserBodyweightKg,
 } from '../../engine/workoutActions';
 import {
-  MUSCLE_LABELS,
   type BodyMetric, type AppSettings,
   type Exercise,
   type WorkoutLog,
@@ -51,6 +50,13 @@ import { VolumeZoneBar } from '../ui/VolumeZoneBar';
 
 import { profileRows } from './dashboardData';
 import { buildDemoProfile, type DemoProfileKind } from './demoProfiles';
+import {
+  getMuscleLabel,
+  localizeExerciseName,
+  localizeTemplateText,
+  localizeTierLabel,
+  useI18n,
+} from '../../i18n';
 const Dashboard = React.lazy(() => import('./Dashboard'));
 interface ProgressViewProps {
   settings: AppSettings;
@@ -70,16 +76,6 @@ const SEGMENTS: Array<[Segment, string]> = [
   ['history', 'Historie'],
 ];
 
-function formatDateDe(tsOrDate: number | string): string {
-  const d =
-    typeof tsOrDate === 'number' ? new Date(tsOrDate) : new Date(tsOrDate + 'T12:00:00');
-  return d.toLocaleDateString('de-DE', {
-    day: '2-digit',
-    month: '2-digit',
-    year: '2-digit',
-  });
-}
-
 export const ProgressView: React.FC<ProgressViewProps> = ({
   logs: allLogs,
   bodyMetrics: allMetrics,
@@ -89,6 +85,25 @@ export const ProgressView: React.FC<ProgressViewProps> = ({
   exercisesMap,
   templates,
 }) => {
+  const { m, language, locale } = useI18n();
+  const isEn = language === 'en';
+  const formatDate = (tsOrDate: number | string) => {
+    const d =
+      typeof tsOrDate === 'number' ? new Date(tsOrDate) : new Date(tsOrDate + 'T12:00:00');
+    return d.toLocaleDateString(locale, {
+      day: '2-digit',
+      month: '2-digit',
+      year: '2-digit',
+    });
+  };
+  const segments: Array<[Segment, string]> =
+    language === 'en'
+      ? [
+          ['overview', 'Overview'],
+          ['strength', 'Strength'],
+          ['history', 'History'],
+        ]
+      : SEGMENTS;
   const profile = settings.activeProfileId;
   const logs = useMemo(
     () => profileRows(allLogs, profile, includeLegacy),
@@ -116,6 +131,16 @@ export const ProgressView: React.FC<ProgressViewProps> = ({
   );
   const activeLogs = demoData ? demoData.logs : logs;
   const activeMetrics = demoData ? demoData.metrics : bodyMetrics;
+  const isFemaleScale = useMemo(() => {
+    if (demoMode === 'female') return true;
+    if (demoMode === 'male') return false;
+    try {
+      const raw = JSON.parse(localStorage.getItem('progress-options:' + (profile ?? 'local')) ?? '{}');
+      return raw.female === true;
+    } catch {
+      return false;
+    }
+  }, [demoMode, profile]);
   const filteredHistoryLogs = useMemo(() => {
     const base = [...activeLogs].sort((a, b) => b.finishedAt - a.finishedAt);
     if (historyPeriod === 'all') return base;
@@ -186,10 +211,17 @@ export const ProgressView: React.FC<ProgressViewProps> = ({
     [weightStats.weeklyDeltaKg, waistStats.deltaCm, overallStrengthTrendPct],
   );
 
-  // Day-filtered exercises for zero-dropdown Kraft view
+  // Day-filtered exercises for zero-dropdown Kraft view (exercises with logged data first on "All")
   const filteredExercises = useMemo(() => {
     if (dayFilter === 'all') {
-      return [...exercises].sort((a, b) => a.name.localeCompare(b.name));
+      return [...exercises].sort((a, b) => {
+        const aHas = getHistoryForExercise(a.id, activeLogs).length > 0 ? 1 : 0;
+        const bHas = getHistoryForExercise(b.id, activeLogs).length > 0 ? 1 : 0;
+        if (aHas !== bHas) return bHas - aHas;
+        return localizeExerciseName(a.id, a.name, language).localeCompare(
+          localizeExerciseName(b.id, b.name, language),
+        );
+      });
     }
     const tpl = sortedTemplates.find((t) => t.id === dayFilter);
     if (!tpl) return exercises;
@@ -201,14 +233,14 @@ export const ProgressView: React.FC<ProgressViewProps> = ({
     return list;
   }, [dayFilter, sortedTemplates, exercisesMap, exercises]);
 
-  const activeExercise =
-    filteredExercises.find((e) => e.id === selectedExerciseId) ??
-    filteredExercises[0] ??
-    exercisesMap.get(selectedExerciseId);
+  const activeExercise = selectedExerciseId
+    ? filteredExercises.find((e) => e.id === selectedExerciseId) ??
+      exercisesMap.get(selectedExerciseId)
+    : undefined;
 
   const exerciseStrengthSeries = useMemo(() => {
     if (!activeExercise) return [];
-    const chronological = [...logs]
+    const chronological = [...activeLogs]
       .sort((a, b) => a.finishedAt - b.finishedAt)
       .flatMap((log) =>
         log.entries
@@ -234,46 +266,16 @@ export const ProgressView: React.FC<ProgressViewProps> = ({
           })),
       );
     return chronological;
-  }, [activeExercise, logs, userBw]);
+  }, [activeExercise, activeLogs, userBw]);
 
   const activeExerciseHistoryNewest = useMemo(
-    () => (activeExercise ? getHistoryForExercise(activeExercise.id, logs) : []),
-    [activeExercise, logs],
+    () => (activeExercise ? getHistoryForExercise(activeExercise.id, activeLogs) : []),
+    [activeExercise, activeLogs],
   );
   const activePlateau = useMemo(
     () => detectPlateau(activeExerciseHistoryNewest, activeExercise?.weightUnit ?? 'total'),
     [activeExerciseHistoryNewest, activeExercise],
   );
-
-  // Even with 0 logged workouts, compute baseline Day-1 level so card is alive and informative!
-  const activeExerciseStrengthLevel = useMemo(() => {
-    if (!activeExercise) return null;
-    if (exerciseStrengthSeries.length > 0) {
-      const latest = exerciseStrengthSeries[exerciseStrengthSeries.length - 1];
-      const bestSet = latest.entry.sets[0];
-      if (bestSet) {
-        return evaluateStrengthLevel({
-          exercise: activeExercise,
-          weightKg: bestSet.weightKg,
-          reps: bestSet.reps,
-          e1RmOverride: latest.bestE1Rm,
-          userBodyweightKg: userBw,
-        });
-      }
-    }
-    const startW = calibrateStartWeight({
-      defaultStartKg: activeExercise.defaultStartKg,
-      stepKg: activeExercise.stepKg,
-      weightUnit: activeExercise.weightUnit,
-      userBodyweightKg: userBw,
-    });
-    return evaluateStrengthLevel({
-      exercise: activeExercise,
-      weightKg: startW,
-      reps: 8,
-      userBodyweightKg: userBw,
-    });
-  }, [activeExercise, exerciseStrengthSeries, userBw]);
 
   const todayStr = toLocalDateKey(new Date());
   const saveMetricToday = async (field: 'weight' | 'waist', val: number) => {
@@ -356,7 +358,7 @@ export const ProgressView: React.FC<ProgressViewProps> = ({
     <div className="mx-auto max-w-md px-4 pt-safe pb-28 space-y-3">
       <header className="flex items-center justify-between gap-2 pt-1 cascade-1">
         <h1 className="text-[32px] font-bold tracking-[-0.04em] text-white leading-tight">
-          Fortschritt
+          {language === 'en' ? 'Progress' : 'Fortschritt'}
         </h1>
         <button
           type="button"
@@ -366,12 +368,20 @@ export const ProgressView: React.FC<ProgressViewProps> = ({
         >
           <span>
             {demoMode === 'male'
-              ? 'Demo · Mann'
+              ? language === 'en'
+                ? 'Demo · Male'
+                : 'Demo · Mann'
               : demoMode === 'female'
-                ? 'Demo · Frau'
+                ? language === 'en'
+                  ? 'Demo · Female'
+                  : 'Demo · Frau'
                 : modern
-                  ? 'Ansicht'
-                  : 'Klassisch'}
+                  ? language === 'en'
+                    ? 'View'
+                    : 'Ansicht'
+                  : language === 'en'
+                    ? 'Classic'
+                    : 'Klassisch'}
           </span>
           <ChevronDown className="h-3.5 w-3.5 text-ink-secondary" />
         </button>
@@ -387,7 +397,7 @@ export const ProgressView: React.FC<ProgressViewProps> = ({
             transition: 'transform 280ms cubic-bezier(0.22, 1, 0.36, 1)',
           }}
         />
-        {SEGMENTS.map(([id, label]) => (
+        {segments.map(([id, label]) => (
           <button
             key={id}
             type="button"
@@ -685,7 +695,7 @@ export const ProgressView: React.FC<ProgressViewProps> = ({
                     isSelected ? 'bg-white text-black' : 'bg-[#18181B] text-ink-secondary'
                   }`}
                 >
-                  {tpl.code}
+                  {localizeTemplateText(tpl.code, language)}
                 </button>
               );
             })}
@@ -696,14 +706,14 @@ export const ProgressView: React.FC<ProgressViewProps> = ({
                 dayFilter === 'all' ? 'bg-white text-black' : 'bg-[#18181B] text-ink-secondary'
               }`}
             >
-              Alle
+              {isEn ? 'All' : 'Alle'}
             </button>
           </div>
 
-          {/* Apple Inset-Grouped List of Exercises with Live Mini Strength Badges */}
+          {/* Apple Inset-Grouped Accordion List — tapping any exercise opens its strength details inline! */}
           <section className="apple-surface rounded-[24px] divide-y divide-white/[0.06] overflow-hidden cascade-1">
             {filteredExercises.map((ex) => {
-              const hist = getHistoryForExercise(ex.id, logs);
+              const hist = getHistoryForExercise(ex.id, activeLogs);
               const latest = hist[0];
               const isSelected = activeExercise?.id === ex.id;
               const bestSet = latest?.sets[0];
@@ -721,142 +731,157 @@ export const ProgressView: React.FC<ProgressViewProps> = ({
                 reps: bestSet?.reps ?? 8,
                 e1RmOverride: latest?.bestE1Rm,
                 userBodyweightKg: userBw,
+                female: isFemaleScale,
               });
+              const exSeries = isSelected ? exerciseStrengthSeries : [];
+              const exPlateau = isSelected ? activePlateau : false;
 
               return (
-                <button
-                  key={ex.id}
-                  type="button"
-                  onClick={() => setSelectedExerciseId(ex.id)}
-                  className={`w-full px-4 py-3 text-left flex items-center justify-between gap-3 transition-colors ${
-                    isSelected ? 'bg-white/[0.07]' : 'active:bg-white/[0.04]'
-                  }`}
-                >
-                  <div className="min-w-0 flex-1">
-                    <p className="text-[14px] font-semibold text-white truncate">{ex.name}</p>
-                    <p className="text-[12px] text-ink-secondary tabular-nums mt-0.5">
-                      {latest && bestSet
-                        ? `Aktuell: ${formatWeight(bestSet.weightKg)} kg × ${bestSet.reps}`
-                        : refWeight > 0
-                          ? `Richtwert Tag 1: ${formatWeight(refWeight)} kg`
-                          : 'Körpergewicht'}
-                    </p>
-                  </div>
+                <div key={ex.id}>
+                  <button
+                    type="button"
+                    aria-expanded={isSelected}
+                    onClick={() =>
+                      setSelectedExerciseId(isSelected ? '' : ex.id)
+                    }
+                    className={`w-full px-4 py-3 text-left flex items-center justify-between gap-3 transition-colors ${
+                      isSelected ? 'bg-white/[0.07]' : 'active:bg-white/[0.04]'
+                    }`}
+                  >
+                    <div className="min-w-0 flex-1">
+                      <p className="text-[14px] font-semibold text-white truncate">
+                        {localizeExerciseName(ex.id, ex.name, language)}
+                      </p>
+                      <p className="text-[12px] text-ink-secondary tabular-nums mt-0.5">
+                        {latest && bestSet
+                          ? `${isEn ? 'Latest' : 'Aktuell'}: ${formatWeight(bestSet.weightKg)} kg × ${bestSet.reps}`
+                          : refWeight > 0
+                            ? `${isEn ? 'Ref Day 1' : 'Richtwert Tag 1'}: ${formatWeight(refWeight)} kg`
+                            : m.workout.bodyweight}
+                      </p>
+                    </div>
 
-                  <div className="flex items-center gap-2 shrink-0">
-                    <span
-                      className={`rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${
-                        latest
-                          ? `${lvl.tier.bgClass} ${lvl.tier.textClass}`
-                          : 'bg-white/[0.06] text-ink-secondary'
-                      }`}
-                    >
-                      {latest ? lvl.tier.label : 'Start'}
-                    </span>
-                    <ChevronRight
-                      className={`h-4 w-4 transition-transform ${
-                        isSelected ? 'text-white rotate-90' : 'text-ink-tertiary'
-                      }`}
-                    />
-                  </div>
-                </button>
+                    <div className="flex items-center gap-2 shrink-0">
+                      <span
+                        className={`rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${
+                          latest
+                            ? `${lvl.tier.bgClass} ${lvl.tier.textClass}`
+                            : 'bg-white/[0.06] text-ink-secondary'
+                        }`}
+                      >
+                        {latest ? localizeTierLabel(lvl.tier.label, language) : 'Start'}
+                      </span>
+                      <ChevronRight
+                        className={`h-4 w-4 transition-transform ${
+                          isSelected ? 'text-white rotate-90' : 'text-ink-tertiary'
+                        }`}
+                      />
+                    </div>
+                  </button>
+
+                  {isSelected && (
+                    <div className="bg-black/30 px-4 pb-4 pt-3 space-y-3 border-t border-white/[0.06]">
+                      <div className="flex items-center justify-between gap-2">
+                        <p className="text-[12px] font-medium text-ink-secondary">
+                          {getMuscleLabel(ex.primaryMuscle, language)}
+                        </p>
+                        <TrendingUp
+                          className="h-4 w-4 shrink-0"
+                          style={{ color: 'var(--app-action)' }}
+                        />
+                      </div>
+
+                      <div className="rounded-2xl bg-black/45 p-3 space-y-1">
+                        <StrengthTierBar level={lvl} />
+                        {exSeries.length === 0 && (
+                          <p className="text-[11px] text-ink-tertiary pt-1">
+                            {isEn
+                              ? 'Preview based on Day-1 reference — updates with your real level after your first session.'
+                              : 'Vorschau auf Basis des Richtwerts – nach dem 1. Training zeigt der Balken deinen echten Stand.'}
+                          </p>
+                        )}
+                      </div>
+
+                      {exPlateau && (
+                        <div className="rounded-2xl bg-accent-amber/12 px-3.5 py-2.5 text-[12px] text-accent-amber flex items-center gap-2">
+                          <AlertCircle className="h-4 w-4 shrink-0" />
+                          {isEn
+                            ? '3 sessions without weight or rep progression.'
+                            : '3 Einheiten ohne Kraft- oder Wiederholungs-Plus.'}
+                        </div>
+                      )}
+
+                      {exSeries.length > 0 && (
+                        <>
+                          <div className="grid grid-cols-2 gap-2.5">
+                            <div className="rounded-2xl bg-black/45 p-3">
+                              <p className="text-[11px] text-ink-secondary">
+                                {isEn ? 'Best e1RM (Epley)' : 'Bestes e1RM (Epley)'}
+                              </p>
+                              <p className="mt-1 text-[19px] font-semibold text-accent-green tabular-nums">
+                                {formatWeight(
+                                  Math.max(...exSeries.map((p) => p.bestE1Rm)),
+                                )}{' '}
+                                kg
+                              </p>
+                            </div>
+                            <div className="rounded-2xl bg-black/45 p-3">
+                              <p className="text-[11px] text-ink-secondary">
+                                {ex.weightUnit === 'assisted'
+                                  ? isEn
+                                    ? 'Lowest assist'
+                                    : 'Niedrigste Hilfe'
+                                  : isEn
+                                    ? 'Top weight'
+                                    : 'Höchstes Gewicht'}
+                              </p>
+                              <p className="mt-1 text-[19px] font-semibold text-white tabular-nums">
+                                {formatWeight(
+                                  ex.weightUnit === 'assisted'
+                                    ? Math.min(...exSeries.map((p) => p.maxWeight))
+                                    : Math.max(...exSeries.map((p) => p.maxWeight)),
+                                )}{' '}
+                                {ex.weightUnit === 'assisted'
+                                  ? m.workout.kgAssist
+                                  : ex.weightUnit === 'per_hand'
+                                    ? 'kg/H'
+                                    : 'kg'}
+                              </p>
+                            </div>
+                          </div>
+
+                          {exSeries.length >= 2 && (
+                            <StrengthE1RmChart points={exSeries} />
+                          )}
+
+                          <div className="divide-y divide-white/[0.06] pt-1">
+                            {[...exSeries]
+                              .reverse()
+                              .slice(0, 6)
+                              .map((item, idx) => (
+                                <div
+                                  key={idx}
+                                  className="py-2 flex items-center justify-between text-[13px]"
+                                >
+                                  <span className="text-ink-secondary tabular-nums">
+                                    {formatDate(item.date)}
+                                  </span>
+                                  <span className="text-white tabular-nums">
+                                    {item.entry.sets
+                                      .map((s) => `${formatWeight(s.weightKg)}×${s.reps}`)
+                                      .join(' · ')}
+                                  </span>
+                                </div>
+                              ))}
+                          </div>
+                        </>
+                      )}
+                    </div>
+                  )}
+                </div>
               );
             })}
           </section>
-
-          {/* Selected Exercise Detail Card (Always Alive — Shows 80-kg Scale Even Before First Session!) */}
-          {activeExercise && (
-            <section className="apple-surface rounded-[24px] p-4 space-y-4 cascade-2">
-              <div className="flex items-start justify-between gap-2">
-                <div>
-                  <p className="text-[12px] text-ink-secondary">
-                    {MUSCLE_LABELS[activeExercise.primaryMuscle]}
-                  </p>
-                  <h2 className="text-[18px] font-bold text-white">{activeExercise.name}</h2>
-                </div>
-                <TrendingUp className="h-5 w-5 text-accent-blue shrink-0" />
-              </div>
-
-              {activeExerciseStrengthLevel && (
-                <div className="rounded-2xl bg-black/45 p-3 space-y-1">
-                  <StrengthTierBar level={activeExerciseStrengthLevel} />
-                  {exerciseStrengthSeries.length === 0 && (
-                    <p className="text-[11px] text-ink-tertiary pt-1">
-                      Vorschau basierend auf deinem {formatWeight(userBw)}-kg-Richtwert – nach
-                      dem 1. Training zeigt der Balken deinen echten Stand.
-                    </p>
-                  )}
-                </div>
-              )}
-
-              {activePlateau && (
-                <div className="rounded-2xl bg-accent-amber/12 px-3.5 py-2.5 text-[12px] text-accent-amber flex items-center gap-2">
-                  <AlertCircle className="h-4 w-4 shrink-0" />3 Einheiten ohne Kraft- oder
-                  Wiederholungs-Plus.
-                </div>
-              )}
-
-              {exerciseStrengthSeries.length > 0 && (
-                <>
-                  <div className="grid grid-cols-2 gap-2.5">
-                    <div className="rounded-2xl bg-black/45 p-3">
-                      <p className="text-[11px] text-ink-secondary">Bestes e1RM (Epley)</p>
-                      <p className="mt-1 text-[20px] font-semibold text-accent-green tabular-nums">
-                        {formatWeight(
-                          Math.max(...exerciseStrengthSeries.map((p) => p.bestE1Rm)),
-                        )}{' '}
-                        kg
-                      </p>
-                    </div>
-                    <div className="rounded-2xl bg-black/45 p-3">
-                      <p className="text-[11px] text-ink-secondary">
-                        {activeExercise.weightUnit === 'assisted'
-                          ? 'Niedrigste Hilfe'
-                          : 'Höchstes Gewicht'}
-                      </p>
-                      <p className="mt-1 text-[20px] font-semibold text-white tabular-nums">
-                        {formatWeight(
-                          activeExercise.weightUnit === 'assisted'
-                            ? Math.min(...exerciseStrengthSeries.map((p) => p.maxWeight))
-                            : Math.max(...exerciseStrengthSeries.map((p) => p.maxWeight)),
-                        )}{' '}
-                        {activeExercise.weightUnit === 'assisted'
-                          ? 'kg Hilfe'
-                          : activeExercise.weightUnit === 'per_hand'
-                            ? 'kg/H'
-                            : 'kg'}
-                      </p>
-                    </div>
-                  </div>
-
-                  {exerciseStrengthSeries.length >= 2 && (
-                    <StrengthE1RmChart points={exerciseStrengthSeries} />
-                  )}
-
-                  <div className="divide-y divide-white/[0.06] pt-1">
-                    {[...exerciseStrengthSeries]
-                      .reverse()
-                      .slice(0, 6)
-                      .map((item, idx) => (
-                        <div
-                          key={idx}
-                          className="py-2 flex items-center justify-between text-[13px]"
-                        >
-                          <span className="text-ink-secondary tabular-nums">
-                            {formatDateDe(item.date)}
-                          </span>
-                          <span className="text-white tabular-nums">
-                            {item.entry.sets
-                              .map((s) => `${formatWeight(s.weightKg)}×${s.reps}`)
-                              .join(' · ')}
-                          </span>
-                        </div>
-                      ))}
-                  </div>
-                </>
-              )}
-            </section>
-          )}
         </div>
       )}
 
@@ -867,10 +892,10 @@ export const ProgressView: React.FC<ProgressViewProps> = ({
             <div className="inline-flex rounded-full border border-white/[0.08] bg-black/45 p-0.5">
               {(
                 [
-                  [7, '7 T.'],
-                  [28, '28 T.'],
-                  [90, '90 T.'],
-                  ['all', 'Alle'],
+                  [7, isEn ? '7d' : '7 T.'],
+                  [28, isEn ? '28d' : '28 T.'],
+                  [90, isEn ? '90d' : '90 T.'],
+                  ['all', isEn ? 'All' : 'Alle'],
                 ] as const
               ).map(([p, lbl]) => {
                 const active = historyPeriod === p;
@@ -890,16 +915,20 @@ export const ProgressView: React.FC<ProgressViewProps> = ({
               })}
             </div>
             <span className="text-[12px] text-ink-secondary tabular-nums">
-              {filteredHistoryLogs.length} Einh.
+              {filteredHistoryLogs.length} {isEn ? 'sess.' : 'Einh.'}
             </span>
           </div>
 
           {filteredHistoryLogs.length === 0 ? (
             <div className="apple-surface rounded-[24px] p-8 text-center space-y-1.5">
               <Calendar className="h-6 w-6 text-ink-tertiary mx-auto" />
-              <p className="text-[15px] font-medium text-white">Keine Einheiten im Zeitraum</p>
+              <p className="text-[15px] font-medium text-white">
+                {isEn ? 'No sessions in this range' : 'Keine Einheiten im Zeitraum'}
+              </p>
               <p className="text-[13px] text-ink-secondary">
-                Wähle einen größeren Zeitraum oder starte ein Training.
+                {isEn
+                  ? 'Choose a wider range or start a workout.'
+                  : 'Wähle einen größeren Zeitraum oder starte ein Training.'}
               </p>
             </div>
           ) : (
@@ -916,15 +945,16 @@ export const ProgressView: React.FC<ProgressViewProps> = ({
                 >
                   <div className="min-w-0">
                     <p className="text-[12px] text-ink-secondary tabular-nums">
-                      {formatDateDe(log.finishedAt)} ·{' '}
-                      {Math.max(1, Math.round(log.durationSec / 60))} Min.
+                      {formatDate(log.finishedAt)} ·{' '}
+                      {Math.max(1, Math.round(log.durationSec / 60))} {m.common.minShort}
                     </p>
                     <p className="mt-0.5 text-[15px] font-semibold text-white truncate">
-                      {log.templateTitle}
+                      {localizeTemplateText(log.templateTitle, language)}
                     </p>
                     <p className="mt-0.5 text-[12px] text-ink-secondary tabular-nums">
-                      {log.totalSets} {log.totalSets === 1 ? 'Satz' : 'Sätze'} ·{' '}
-                      {log.totalVolumeKg.toLocaleString('de-DE')} kg Volumen
+                      {log.totalSets}{' '}
+                      {log.totalSets === 1 ? m.common.setSingular : m.common.setPlural} ·{' '}
+                      {log.totalVolumeKg.toLocaleString(locale)} kg {m.summary.volume}
                     </p>
                   </div>
                   <ChevronRight className="h-4 w-4 text-ink-tertiary shrink-0" />
@@ -939,12 +969,12 @@ export const ProgressView: React.FC<ProgressViewProps> = ({
       <ModalSheet
         open={selectedLog !== null}
         onClose={() => setSelectedLog(null)}
-        title={selectedLog?.templateTitle ?? ''}
+        title={selectedLog ? localizeTemplateText(selectedLog.templateTitle, language) : ''}
         subtitle={
           selectedLog
-            ? `${formatDateDe(selectedLog.finishedAt)} · ${selectedLog.totalSets} ${
-                selectedLog.totalSets === 1 ? 'Satz' : 'Sätze'
-              } · Tippen zum Bearbeiten`
+            ? `${formatDate(selectedLog.finishedAt)} · ${selectedLog.totalSets} ${
+                selectedLog.totalSets === 1 ? m.common.setSingular : m.common.setPlural
+              } · ${isEn ? 'Tap to edit' : 'Tippen zum Bearbeiten'}`
             : undefined
         }
       >
@@ -956,7 +986,9 @@ export const ProgressView: React.FC<ProgressViewProps> = ({
                 className="rounded-2xl bg-white/[0.06] p-3 space-y-2"
               >
                 <div className="flex items-center justify-between gap-2">
-                  <p className="text-[14px] font-semibold text-white">{entry.exerciseName}</p>
+                  <p className="text-[14px] font-semibold text-white">
+                    {localizeExerciseName(entry.exerciseId, entry.exerciseName, language)}
+                  </p>
                   {entry.isPr && (
                     <span className="rounded-full bg-accent-green/15 px-2 py-0.5 text-[10px] font-semibold text-accent-green">
                       PR
@@ -969,7 +1001,9 @@ export const ProgressView: React.FC<ProgressViewProps> = ({
                       key={sIdx}
                       className="flex items-center justify-between text-[13px] rounded-xl bg-black/40 px-3 py-2"
                     >
-                      <span className="text-ink-secondary tabular-nums">Satz {sIdx + 1}</span>
+                      <span className="text-ink-secondary tabular-nums">
+                        {m.workout.setLabel} {sIdx + 1}
+                      </span>
                       <div className="flex items-center gap-2">
                         <button
                           type="button"
@@ -980,7 +1014,7 @@ export const ProgressView: React.FC<ProgressViewProps> = ({
                               setIdx: sIdx,
                               field: 'weight',
                               value: s.weightKg,
-                              title: `${entry.exerciseName} · Satz ${sIdx + 1}`,
+                              title: `${localizeExerciseName(entry.exerciseId, entry.exerciseName, language)} · ${m.workout.setLabel} ${sIdx + 1}`,
                             })
                           }
                           className="rounded-lg bg-white/[0.09] px-2.5 py-1 font-medium text-white tabular-nums"
@@ -997,12 +1031,12 @@ export const ProgressView: React.FC<ProgressViewProps> = ({
                               setIdx: sIdx,
                               field: 'reps',
                               value: s.reps,
-                              title: `Wiederholungen · Satz ${sIdx + 1}`,
+                              title: `${m.common.repsShort} · ${m.workout.setLabel} ${sIdx + 1}`,
                             })
                           }
                           className="rounded-lg bg-white/[0.09] px-2.5 py-1 font-medium text-white tabular-nums"
                         >
-                          {s.reps} Wdh.
+                          {s.reps} {m.common.repsShort}
                         </button>
                       </div>
                     </div>
@@ -1013,15 +1047,19 @@ export const ProgressView: React.FC<ProgressViewProps> = ({
 
             {deleteId === selectedLog.id ? (
               <div className="space-y-2 text-center">
-                <p>Diese Einheit und alle zugehörigen Sätze endgültig löschen?</p>
+                <p>
+                  {isEn
+                    ? 'Permanently delete this session and all its sets?'
+                    : 'Diese Einheit und alle zugehörigen Sätze endgültig löschen?'}
+                </p>
                 <button
                   className="h-12 w-full rounded-full bg-white/10 text-accent-red"
                   onClick={() => handleDeleteLog(selectedLog.id)}
                 >
-                  Endgültig löschen
+                  {isEn ? 'Delete permanently' : 'Endgültig löschen'}
                 </button>
                 <button className="h-12 w-full" onClick={() => confirmDelete(undefined)}>
-                  Abbrechen
+                  {m.common.cancel}
                 </button>
               </div>
             ) : (
@@ -1031,7 +1069,7 @@ export const ProgressView: React.FC<ProgressViewProps> = ({
                 className="w-full h-12 rounded-full bg-white/[0.08] text-[14px] font-medium text-accent-red flex items-center justify-center gap-2"
               >
                 <Trash2 className="h-4 w-4" />
-                Eintrag aus Historie löschen
+                {isEn ? 'Delete workout entry' : 'Eintrag aus Historie löschen'}
               </button>
             )}
           </div>
