@@ -45,12 +45,16 @@ export function summarize(logs: AtlasSession[]) {
           .filter((e) => e.secondary?.includes(id))
           .map((entry) => ({ day: log.day, entry })),
       );
+      const sets = direct.reduce((sum, r) => sum + r.entry.sets, 0);
+      const involved = indirect.reduce((sum, r) => sum + r.entry.sets, 0);
+      const effectiveSets = Math.round((sets + involved * 0.5) * 10) / 10;
       return {
         id,
         direct,
         indirect,
-        sets: direct.reduce((sum, r) => sum + r.entry.sets, 0),
-        involved: indirect.reduce((sum, r) => sum + r.entry.sets, 0),
+        sets,
+        involved,
+        effectiveSets,
         days: new Set(direct.map((r) => r.day)).size,
       };
     })

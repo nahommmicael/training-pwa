@@ -145,15 +145,47 @@ const EXERCISE_STANDARDS_80KG: Record<string, TierThresholds> = {
   cable_rope_hammer_curl: [24, 34, 46, 60],
   captain_chair_leg_raise: [36, 39.5, 43.5, 48.5],
   reverse_crunch: [36, 39.5, 43.5, 48.5],
+  // Core barbell & free-weight standards (80 kg male baseline e1RM)
+  barbell_bench_press: [65, 90, 115, 140],
+  barbell_incline_bench: [55, 75, 97.5, 120],
+  barbell_back_squat: [85, 120, 155, 190],
+  barbell_deadlift: [105, 145, 185, 225],
+  barbell_rdl: [80, 115, 150, 185],
+  barbell_ohp: [42.5, 57.5, 72.5, 90],
+  barbell_row: [60, 82.5, 105, 130],
+  barbell_hip_thrust: [90, 135, 180, 225],
+  ez_bar_curl: [30, 42.5, 55, 67.5],
+  skullcrusher_ez: [30, 42.5, 55, 67.5],
+  pull_up_free: [85, 100, 117.5, 135],
+  chin_up_free: [87.5, 102.5, 120, 137.5],
+  dip_free: [85, 102.5, 122.5, 142.5],
 };
+
+const LOWER_BODY_MUSCLES = new Set([
+  'quads',
+  'glutes',
+  'hamstrings',
+  'adductors',
+  'calves',
+  'abs',
+]);
 
 function getThresholdsForExercise(
   exercise: Exercise,
   userBodyweightKg: number = 80,
+  female: boolean = false,
 ): TierThresholds {
-  const safeBw = userBodyweightKg > 35 ? userBodyweightKg : 80;
+  const defaultRefBw = female ? 64 : 80;
+  const safeBw = userBodyweightKg > 35 ? userBodyweightKg : defaultRefBw;
   // Gentle allometric-like bodyweight scaling anchored at 80 kg = 1.0x
   const bwFactor = 0.4 + 0.6 * (safeBw / 80);
+  // Evidence-based relative strength scaling for female lifters (~62% upper, ~78% lower/core)
+  const sexFactor = !female
+    ? 1
+    : LOWER_BODY_MUSCLES.has(exercise.primaryMuscle)
+      ? 0.78
+      : 0.62;
+  const factor = bwFactor * sexFactor;
 
   let base = EXERCISE_STANDARDS_80KG[exercise.id];
   if (!base) {
@@ -173,10 +205,10 @@ function getThresholdsForExercise(
   }
 
   return [
-    Math.round(base[0] * bwFactor * 10) / 10,
-    Math.round(base[1] * bwFactor * 10) / 10,
-    Math.round(base[2] * bwFactor * 10) / 10,
-    Math.round(base[3] * bwFactor * 10) / 10,
+    Math.round(base[0] * factor * 10) / 10,
+    Math.round(base[1] * factor * 10) / 10,
+    Math.round(base[2] * factor * 10) / 10,
+    Math.round(base[3] * factor * 10) / 10,
   ];
 }
 
@@ -198,6 +230,7 @@ export function evaluateStrengthLevel(params: {
   reps: number;
   e1RmOverride?: number;
   userBodyweightKg?: number;
+  female?: boolean;
 }): StrengthLevelResult {
   const {
     exercise,
@@ -205,9 +238,10 @@ export function evaluateStrengthLevel(params: {
     reps,
     e1RmOverride,
     userBodyweightKg = 80,
+    female = false,
   } = params;
 
-  const thresholds = getThresholdsForExercise(exercise, userBodyweightKg);
+  const thresholds = getThresholdsForExercise(exercise, userBodyweightKg, female);
   const [tAvg, tInt, tAth, tEli] = thresholds;
 
   const e1Rm =

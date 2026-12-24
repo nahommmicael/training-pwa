@@ -2,8 +2,8 @@ import { useEffect, useRef, useState } from 'react';
 import { ChevronRight, List, PersonStanding, Info } from 'lucide-react';
 import { SheetFrame } from './ui';
 import { AtlasView } from './AtlasView';
-const formatDay = (day: number) =>
-  new Date(day * 86400000).toLocaleDateString('de-DE', {
+const formatDay = (day: number, lang: 'de' | 'en' = 'de') =>
+  new Date(day * 86400000).toLocaleDateString(lang === 'en' ? 'en-US' : 'de-DE', {
     timeZone: 'UTC',
     weekday: 'short',
     day: 'numeric',
@@ -20,96 +20,235 @@ import {
   type Summary,
 } from './data';
 
-export const setText = (n: number) => (n === 1 ? '1 Satz' : n + ' Sätze');
-export const dayText = (n: number) => (n === 1 ? '1 Trainingstag' : n + ' Trainingstage');
+const regionsEn: Record<Region, string> = {
+  chest: 'Chest',
+  lats: 'Lats',
+  upper_back: 'Upper Back',
+  traps: 'Traps & Neck',
+  lower_back: 'Lower Back',
+  front_delts: 'Front Delts',
+  side_delts: 'Side Delts',
+  rear_delts: 'Rear Delts',
+  biceps: 'Biceps',
+  triceps: 'Triceps',
+  forearms: 'Forearms',
+  abs: 'Abs',
+  obliques: 'Obliques',
+  glutes: 'Glutes',
+  quads: 'Quads',
+  hamstrings: 'Hamstrings',
+  adductors: 'Adductors',
+  calves: 'Calves',
+};
+
+const regionName = (id: Region, lang: 'de' | 'en') => (lang === 'en' ? regionsEn[id] : regions[id]);
+
+export const setText = (n: number, lang: 'de' | 'en' = 'de') =>
+  lang === 'en' ? (n === 1 ? '1 set' : `${n} sets`) : n === 1 ? '1 Satz' : `${n} Sätze`;
+export const dayText = (n: number, lang: 'de' | 'en' = 'de') =>
+  lang === 'en'
+    ? n === 1
+      ? '1 training day'
+      : `${n} training days`
+    : n === 1
+      ? '1 Trainingstag'
+      : `${n} Trainingstage`;
 
 function AreaDetails({
   row,
   prior,
   close,
   period,
+  days,
   gap,
+  lang,
+  formatExerciseName,
 }: {
   row: Area;
   prior?: Area;
   close: () => void;
   period: Period;
+  days?: number;
   gap: boolean;
+  lang: 'de' | 'en';
+  formatExerciseName: (name: string) => string;
 }) {
+  const isEn = lang === 'en';
+  const [showLog, setShowLog] = useState(false);
   const sources = [...row.direct].reverse();
+  const span = Math.max(7, period === 'all' ? (days ?? 28) : period);
+  const effSets = row.effectiveSets ?? Math.round((row.sets + row.involved * 0.5) * 10) / 10;
+  const setsPerWeek = Math.round((effSets / (span / 7)) * 10) / 10;
+
+  // Group direct exercises so the user sees a clean, scannable breakdown instead of endless scrolling
+  const groupedDirect = (() => {
+    const map = new Map<string, { name: string; sets: number; sessions: number; lastDay: number }>();
+    for (const { day, entry } of sources) {
+      const displayName = formatExerciseName(entry.name);
+      const existing = map.get(displayName);
+      if (existing) {
+        existing.sets += entry.sets;
+        existing.sessions += 1;
+        existing.lastDay = Math.max(existing.lastDay, day);
+      } else {
+        map.set(displayName, { name: displayName, sets: entry.sets, sessions: 1, lastDay: day });
+      }
+    }
+    return [...map.values()].sort((a, b) => b.sets - a.sets);
+  })();
+
+  const maxExSets = Math.max(1, groupedDirect[0]?.sets ?? 1);
+  const delta = prior && !gap ? row.sets - prior.sets : null;
+
   return (
-    <SheetFrame title={regions[row.id]} onClose={close}>
+    <SheetFrame title={regionName(row.id, lang)} onClose={close}>
       <small>
-        {period === 'all' ? 'Gesamtverlauf' : 'Letzte ' + period + ' Tage'} · {dayText(row.days)}{' '}
-        als Hauptziel
+        {period === 'all'
+          ? isEn
+            ? 'All time'
+            : 'Gesamtverlauf'
+          : isEn
+            ? `Last ${period} days`
+            : `Letzte ${period} Tage`}{' '}
+        · {dayText(row.days, lang)} {isEn ? 'as primary target' : 'als Hauptziel'}
       </small>
+
       <div className="region-counts">
         <span>
-          <strong>{gap && !row.sets ? '–' : setText(row.sets)}</strong> Hauptziel
+          <strong>
+            {gap && !row.sets
+              ? '–'
+              : row.involved > 0
+                ? `${effSets.toLocaleString(isEn ? 'en-US' : 'de-DE')} ${isEn ? 'eff.' : 'eff.'}`
+                : setText(row.sets, lang)}
+          </strong>
+          {effSets > 0
+            ? isEn
+              ? `${row.sets} direct · ~${setsPerWeek} / wk`
+              : `${row.sets} direkt · ~${setsPerWeek.toLocaleString('de-DE')} / Wo.`
+            : isEn
+              ? 'Primary'
+              : 'Hauptziel'}
         </span>
         <span>
-          <strong>{gap && !row.involved ? '–' : setText(row.involved)}</strong> Zusätzlich beteiligt
+          <strong>
+            {gap && !row.involved
+              ? '–'
+              : delta !== null
+                ? `${delta > 0 ? '+' : ''}${delta}`
+                : setText(row.involved, lang)}
+          </strong>
+          {delta !== null
+            ? isEn
+              ? `vs. prior ${period}d (${prior!.sets})`
+              : `zu den ${period} T. davor (${prior!.sets})`
+            : isEn
+              ? 'Secondary (×0.5)'
+              : 'Mitbeteiligt (×0,5)'}
         </span>
       </div>
-      {prior && !gap && (
-        <p className="period-comparison">
-          <strong>
-            {row.sets === prior.sets
-              ? 'Gleich viele Sätze'
-              : setText(Math.abs(row.sets - prior.sets)) +
-                (row.sets > prior.sets ? ' mehr' : ' weniger')}
-          </strong>
-          <small>
-            Als Hauptziel in den {period} Tagen davor · {setText(prior.sets)}
-          </small>
-        </p>
-      )}
+
       {['forearms', 'traps', 'obliques', 'lower_back'].includes(row.id) && (
         <small>
-          Für diesen Bereich liegen nur begrenzte Zuordnungen vor. Eine fehlende Zuordnung sagt
-          nichts über die tatsächliche Belastung aus.
+          {isEn
+            ? 'Limited exercise mappings exist for this area. Fewer logged sets do not mean zero load.'
+            : 'Für diesen Bereich liegen nur begrenzte Zuordnungen vor. Eine fehlende Zuordnung sagt nichts über die tatsächliche Belastung aus.'}
         </small>
       )}
-      <h3>Übungen mit diesem Hauptziel</h3>
+
+      <h3>{isEn ? 'Top exercises' : 'Übungs-Aufteilung'}</h3>
       {gap && (
-        <p className="calm-hint">Unvollständige Zuordnung. Angezeigt sind nur bekannte Sätze.</p>
+        <p className="calm-hint">
+          {isEn
+            ? 'Incomplete mapping. Only known sets are shown.'
+            : 'Unvollständige Zuordnung. Angezeigt sind nur bekannte Sätze.'}
+        </p>
       )}
-      {sources.length > 0 ? (
+      {groupedDirect.length > 0 ? (
+        <div className="list region-sources">
+          {groupedDirect.map((item) => {
+            const pct = Math.max(8, Math.round((item.sets / maxExSets) * 100));
+            return (
+              <div
+                className="row"
+                key={item.name}
+                style={{ flexDirection: 'column', alignItems: 'stretch', gap: 6 }}
+              >
+                <div style={{ display: 'flex', justifyContent: 'space-between', gap: 10 }}>
+                  <span style={{ fontWeight: 600, minWidth: 0 }}>{item.name}</span>
+                  <small style={{ whiteSpace: 'nowrap', opacity: 0.9 }}>
+                    {setText(item.sets, lang)} · {item.sessions}×
+                  </small>
+                </div>
+                <div
+                  style={{
+                    height: 4,
+                    borderRadius: 99,
+                    background: 'rgba(255,255,255,0.08)',
+                    overflow: 'hidden',
+                  }}
+                >
+                  <div
+                    style={{
+                      width: `${pct}%`,
+                      height: '100%',
+                      borderRadius: 99,
+                      background: 'var(--action, #7eb2e8)',
+                    }}
+                  />
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      ) : (
+        <p>
+          {isEn
+            ? 'No logged sets with this primary target yet.'
+            : 'Kein dokumentierter Satz mit diesem Hauptziel.'}
+        </p>
+      )}
+
+      {sources.length > groupedDirect.length && (
+        <button
+          type="button"
+          className="text"
+          style={{ marginTop: 4 }}
+          onClick={() => setShowLog((v) => !v)}
+        >
+          {showLog
+            ? isEn
+              ? 'Hide individual entries'
+              : 'Einzeleinträge ausblenden'
+            : isEn
+              ? `Show all ${sources.length} entries`
+              : `Alle ${sources.length} Einzeleinträge anzeigen`}
+        </button>
+      )}
+
+      {showLog && sources.length > 0 && (
         <div className="list region-sources">
           {sources.map(({ day, entry }, i) => (
             <div className="row" key={i}>
               <span>
-                {entry.name}
-                <small>{formatDay(day)}</small>
+                {formatExerciseName(entry.name)}
+                <small>{formatDay(day, lang)}</small>
               </span>
-              <small>{setText(entry.sets)}</small>
+              <small>{setText(entry.sets, lang)}</small>
             </div>
           ))}
         </div>
-      ) : (
-        <p>Kein dokumentierter Satz mit diesem Hauptziel.</p>
       )}
-      <h3>Zusätzlich beteiligt</h3>
-      {row.involved > 0 ? (
+
+      {row.involved > 0 && (
         <>
+          <h3>{isEn ? 'Secondary involvement' : 'Zusätzlich beteiligt'}</h3>
           <p>
-            {setText(row.involved)} bei anderen Übungen. Diese Sätze sind bereits beim jeweiligen
-            Hauptziel gezählt.
+            {isEn
+              ? `${setText(row.involved, lang)} from other exercises (counted under their primary muscle).`
+              : `${setText(row.involved, lang)} bei anderen Übungen. Diese Sätze sind bereits beim jeweiligen Hauptziel gezählt.`}
           </p>
-          <div className="list region-sources">
-            {[...row.indirect].reverse().map(({ day, entry }, i) => (
-              <div className="row" key={i}>
-                <span>
-                  {entry.name}
-                  <small>{formatDay(day)}</small>
-                </span>
-                <small>{setText(entry.sets)}</small>
-              </div>
-            ))}
-          </div>
         </>
-      ) : (
-        <small>Keine weiteren Beteiligungen hinterlegt.</small>
       )}
     </SheetFrame>
   );
@@ -125,13 +264,18 @@ export function MuscleAtlas({
   period,
   profile,
   days,
+  lang = 'de',
+  formatExerciseName = (name) => name,
 }: {
   summary: Summary;
   previous?: Summary;
   period: Period;
   profile: number | string;
   days?: number;
+  lang?: 'de' | 'en';
+  formatExerciseName?: (name: string) => string;
 }) {
+  const isEn = lang === 'en';
   const [list, setList] = useState(false);
   const [selected, select] = useState<Region | 'info'>();
   const panel = useRef<HTMLElement>(null);
@@ -192,24 +336,31 @@ export function MuscleAtlas({
   return (
     <section ref={panel} className="panel atlas-card">
       <div className="between">
-        <h2>Muskelatlas</h2>
+        <h2>{isEn ? 'Muscle Atlas' : 'Muskelatlas'}</h2>
         <button
           className="text atlas-switch"
-          aria-label={list ? 'Karte' : 'Liste'}
+          aria-label={list ? (isEn ? 'Body' : 'Karte') : isEn ? 'List' : 'Liste'}
           onClick={() => {
             setList(!list);
           }}
         >
           {list ? <PersonStanding size={16} /> : <List size={16} />}
-          {list ? 'Karte' : 'Liste'}
+          {list ? (isEn ? 'Body' : 'Karte') : isEn ? 'List' : 'Liste'}
         </button>
       </div>
       <small>
         {summary.hasData
-          ? setText(summary.total) + (period === 'all' ? ' gesamt' : ' in ' + period + ' Tagen')
+          ? isEn
+            ? `${summary.total} ${summary.total === 1 ? 'set' : 'sets'}` +
+              (period === 'all' ? ' total' : ` in ${period} days`)
+            : setText(summary.total) + (period === 'all' ? ' gesamt' : ' in ' + period + ' Tagen')
           : gaps
-            ? 'Satzdaten unvollständig'
-            : 'Noch keine Trainingsdaten'}
+            ? isEn
+              ? 'Incomplete set data'
+              : 'Satzdaten unvollständig'
+            : isEn
+              ? 'No workout data yet'
+              : 'Noch keine Trainingsdaten'}
       </small>
       {gaps && (
         <p className="dash-note">
@@ -227,11 +378,12 @@ export function MuscleAtlas({
               disabled={!summary.hasData}
             >
               <span>
-                {regions[row.id]}
+                {regionName(row.id, lang)}
                 {row.involved > 0 && (
                   <small>
-                    Bei {row.involved === 1 ? 'einem Satz' : row.involved + ' Sätzen'} zusätzlich
-                    beteiligt
+                    {isEn
+                      ? `Secondary in ${setText(row.involved, lang)}`
+                      : `Bei ${row.involved === 1 ? 'einem Satz' : row.involved + ' Sätzen'} zusätzlich beteiligt`}
                   </small>
                 )}
               </span>
@@ -289,17 +441,17 @@ export function MuscleAtlas({
           {summary.hasData && (split.pushPull > 0 || split.upperLower > 0) && (
             <details className="distribution">
               <summary>
-                Trainingsverteilung <ChevronRight size={16} />
+                {isEn ? 'Training balance' : 'Trainingsverteilung'} <ChevronRight size={16} />
               </summary>
-              <div className="balance-capsule" aria-label="Trainingsbalance nach direkten Sätzen">
+              <div className="balance-capsule" aria-label={isEn ? 'Training balance' : 'Trainingsbalance nach direkten Sätzen'}>
                 {split.pushPull > 0 && (
                   <div className="balance-row">
                     <div className="balance-labels">
                       <span>
-                        Drücken <strong>{split.pushPct} %</strong>
+                        {isEn ? 'Push' : 'Drücken'} <strong>{split.pushPct} %</strong>
                       </span>
                       <span>
-                        Ziehen <strong>{split.pullPct} %</strong>
+                        {isEn ? 'Pull' : 'Ziehen'} <strong>{split.pullPct} %</strong>
                       </span>
                     </div>
                     <div className="balance-track" aria-hidden="true">
@@ -311,10 +463,10 @@ export function MuscleAtlas({
                   <div className="balance-row">
                     <div className="balance-labels">
                       <span>
-                        Oberkörper <strong>{split.upperPct} %</strong>
+                        {isEn ? 'Upper' : 'Oberkörper'} <strong>{split.upperPct} %</strong>
                       </span>
                       <span>
-                        Unterkörper <strong>{split.lowerPct} %</strong>
+                        {isEn ? 'Lower' : 'Unterkörper'} <strong>{split.lowerPct} %</strong>
                       </span>
                     </div>
                     <div className="balance-track" aria-hidden="true">
@@ -323,48 +475,44 @@ export function MuscleAtlas({
                   </div>
                 )}
                 <small>
-                  Nach Hauptmuskel, ohne Rumpf.{' '}
-                  {split.pushPull > 0 && setText(split.pushPull) + ' für Druck- und Zugmuskeln. '}
-                  {setText(split.upperLower)} für Ober- und Unterkörper. Keine Zielvorgabe.
+                  {isEn
+                    ? `Primary muscle only, excluding core. ${split.pushPull > 0 ? `${setText(split.pushPull, lang)} push/pull. ` : ''}${setText(split.upperLower, lang)} upper/lower.`
+                    : `Nach Hauptmuskel, ohne Rumpf. ${split.pushPull > 0 ? `${setText(split.pushPull)} für Druck- und Zugmuskeln. ` : ''}${setText(split.upperLower)} für Ober- und Unterkörper. Keine Zielvorgabe.`}
                 </small>
               </div>
             </details>
           )}
           {!summary.hasData && (
             <p className="dash-note">
-              Nach deiner ersten Einheit mit Satzdaten leuchten die trainierten Bereiche auf.
+              {isEn
+                ? 'Trained muscle groups will light up after your first logged workout.'
+                : 'Nach deiner ersten Einheit mit Satzdaten leuchten die trainierten Bereiche auf.'}
             </p>
           )}
         </>
       )}
       <button className="atlas-help text" onClick={() => select('info')}>
         <Info size={15} />
-        So zählen die Sätze
+        {isEn ? 'How sets are counted' : 'So zählen die Sätze'}
       </button>
       {!list && summary.hasData && (
-        <small className="atlas-tip">Tippe auf eine Muskelgruppe für Details.</small>
+        <small className="atlas-tip">
+          {isEn
+            ? 'Tap any muscle group for details.'
+            : 'Tippe auf eine Muskelgruppe für Details.'}
+        </small>
       )}
       {selected === 'info' ? (
-        <SheetFrame title="So zählt der Atlas" onClose={close}>
+        <SheetFrame title={isEn ? 'How the atlas counts' : 'So zählt der Atlas'} onClose={close}>
           <p>
-            Jeder zugeordnete Satz im Trainingsprotokoll zählt einmal für den Hauptmuskel. Bei
-            einseitigen Übungen zählt ein protokolliertes Seitenpaar als ein Satz.
+            {isEn
+              ? 'Each logged working set counts once toward its primary muscle. For unilateral exercises, a logged left+right pair counts as one set.'
+              : 'Jeder zugeordnete Satz im Trainingsprotokoll zählt einmal für den Hauptmuskel. Bei einseitigen Übungen zählt ein protokolliertes Seitenpaar als ein Satz.'}
           </p>
           <p>
-            Beim Brustdrücken ist zum Beispiel der Trizeps mitbeteiligt. Diese Sätze stehen separat
-            in den Details zum Trizeps.
-          </p>
-          <p>
-            Alle Bereiche teilen dieselbe Heatmap-Skala für{' '}
-            {period === 'all' ? 'den Gesamtverlauf' : period + ' Tage'} – von kühlem Steingrau über
-            Glutrot und Orange bis Weißgold. Je heller und wärmer ein Bereich leuchtet, desto mehr
-            direkte Arbeitssätze wurden dort erfasst. Bereiche mit 0 Hauptzielsätzen, die bei
-            anderen Übungen mitarbeiten, schimmern nur ganz zart. Die Skala ist kein festes
-            Trainingsziel und sagt nichts über Wachstum oder Erholung aus.
-          </p>
-          <p>
-            Steingrau kennzeichnet Bereiche ohne erfasste Aktivität sowie Körperteile außerhalb der
-            18 Gruppen. Bei Datenlücken ist die Summe unvollständig.
+            {isEn
+              ? 'Secondary muscles (like triceps during chest presses) are credited as 0.5 fractional sets in effective weekly volume — matching recent hypertrophy meta-analyses (Pelland et al., 2025).'
+              : 'Mitbeteiligte Muskeln (z. B. Trizeps beim Brustdrücken) fließen im effektiven Wochenvolumen als 0,5-Fractional-Sätze ein – entsprechend aktueller Hypertrophie-Metaanalysen (Pelland et al., 2025).'}
           </p>
         </SheetFrame>
       ) : (
@@ -377,8 +525,11 @@ export function MuscleAtlas({
             }
             row={summary.rows.find((r) => r.id === selected)!}
             period={period}
+            days={days}
             close={close}
             gap={gaps}
+            lang={lang}
+            formatExerciseName={formatExerciseName}
           />
         )
       )}

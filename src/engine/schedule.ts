@@ -154,8 +154,49 @@ export function formatRoundedReadyClock(ts: number): string {
   return formatLocalClock(rounded);
 }
 
+export type SplitGroup = 'torso' | 'limbs' | 'push' | 'pull' | 'full';
+
 export function getSplitCategory(templateId: string): 'torso' | 'limbs' {
-  return templateId.startsWith('limbs') ? 'limbs' : 'torso';
+  const lower = templateId.toLowerCase();
+  if (lower.startsWith('limbs') || lower.includes('lower') || lower.includes('legs') || lower.includes('glute') || lower.includes('unter')) {
+    return 'limbs';
+  }
+  return 'torso';
+}
+
+export function inferTemplateSplitGroup(
+  template?: WorkoutTemplate | null,
+  fallbackId?: string,
+): SplitGroup {
+  const id = (template?.id ?? fallbackId ?? '').toLowerCase();
+  if (id.startsWith('torso')) return 'torso';
+  if (id.startsWith('limbs')) return 'limbs';
+
+  const text = `${template?.code ?? ''} ${template?.title ?? ''} ${id}`.toLowerCase();
+  if (/(ganzkörper|full\s*body|gk\b)/.test(text)) return 'full';
+  if (/(unterkörper|lower|beine|legs|glute)/.test(text)) return 'limbs';
+  if (/(oberkörper|upper|torso)/.test(text)) return 'torso';
+  if (/\bpush\b/.test(text)) return 'push';
+  if (/\bpull\b/.test(text)) return 'pull';
+  return getSplitCategory(id);
+}
+
+export function templatesConflictBackToBack(
+  a?: WorkoutTemplate | null,
+  b?: WorkoutTemplate | null,
+  fallbackIdA?: string,
+  fallbackIdB?: string,
+): boolean {
+  const groupA = inferTemplateSplitGroup(a, fallbackIdA);
+  const groupB = inferTemplateSplitGroup(b, fallbackIdB);
+  if (groupA === 'full' || groupB === 'full') return true;
+  if (groupA === groupB) return true;
+  if (a && b && a.slots.length > 0 && b.slots.length > 0) {
+    const idsA = new Set(a.slots.map((s) => s.primaryExerciseId));
+    const shared = b.slots.filter((s) => idsA.has(s.primaryExerciseId)).length;
+    if (shared / Math.min(a.slots.length, b.slots.length) >= 0.4) return true;
+  }
+  return false;
 }
 
 /**
@@ -367,7 +408,10 @@ export function applyDominoShiftInWeek(params: {
   return [...openSet].sort();
 }
 
-export function evaluateWeekBalance(days: ScheduledWeekDay[]): WeekBalanceSummary {
+export function evaluateWeekBalance(
+  days: ScheduledWeekDay[],
+  templatesById?: Map<string, WorkoutTemplate>,
+): WeekBalanceSummary {
   const scheduledOrDone = days.filter(
     (d) =>
       (d.status === 'completed' ||
@@ -382,15 +426,19 @@ export function evaluateWeekBalance(days: ScheduledWeekDay[]): WeekBalanceSummar
 
   for (let i = 0; i < scheduledOrDone.length; i++) {
     const cur = scheduledOrDone[i];
+    const curTpl = templatesById?.get(cur.templateId!);
     const cat = getSplitCategory(cur.templateId!);
     if (cat === 'torso') torsoCount += 1;
     else limbsCount += 1;
 
     if (i > 0) {
       const prev = scheduledOrDone[i - 1];
-      const prevCat = getSplitCategory(prev.templateId!);
+      const prevTpl = templatesById?.get(prev.templateId!);
       const dayGap = cur.dayIndex - prev.dayIndex;
-      if (prevCat === cat && dayGap <= 1) {
+      if (
+        dayGap <= 1 &&
+        templatesConflictBackToBack(prevTpl, curTpl, prev.templateId, cur.templateId)
+      ) {
         hasBackToBackSameCategory = true;
       }
     }
@@ -621,7 +669,7 @@ export function computeWeeklySchedule(params: {
     }
 
     let baseWeekTarget = 0;
-    for (let i = weekStartEffectiveIdx; i <= 4; i++) {
+    for (let i = weekStartEffectiveIdx; i <= 6; i++) {
       if (preferredSet.has(days[i].weekday)) {
         baseWeekTarget += 1;
       }
@@ -631,12 +679,32 @@ export function computeWeeklySchedule(params: {
       (d) => d.dayIndex >= weekStartEffectiveIdx && d.status === 'postponed',
     ).length;
 
+    // Smart mid-week onboarding fill:
+    // If the user starts a fresh plan mid-week (e.g. Thursday on a Mo/Mi/Fr 3x plan)
+    // and only 0 or 1 preferred day remains, automatically target a realistic recovery-safe
+    // count for the remaining week (e.g. Fr + So = 2x instead of just 1x).
+    const fullWeekTarget = Math.min(7, preferredSet.size);
+    const daysLeftInWeek = 7 - todayIdx;
+    const isFreshMidWeekStart =
+      weekStartEffectiveIdx > 0 &&
+      completedThisWeek === 0 &&
+      postponedInWeekCount === 0;
+    if (isFreshMidWeekStart && baseWeekTarget < fullWeekTarget && daysLeftInWeek >= 1) {
+      const smartTarget =
+        daysLeftInWeek >= 3
+          ? Math.min(fullWeekTarget, 2)
+          : Math.min(fullWeekTarget, 1);
+      if (smartTarget > baseWeekTarget) {
+        baseWeekTarget = smartTarget;
+      }
+    }
+
     const remainingTargetForWeek = Math.max(0, baseWeekTarget - completedThisWeek);
     const assignedSet = new Set<number>();
 
     if (remainingTargetForWeek > 0) {
-      // Pass 1: Preferred weekdays (today..Fr)
-      for (let i = todayIdx; i <= 4; i++) {
+      // Pass 1: Preferred weekdays (today..So)
+      for (let i = todayIdx; i <= 6; i++) {
         if (assignedSet.size >= remainingTargetForWeek) break;
         const d = days[i];
         if (
@@ -648,8 +716,8 @@ export function computeWeeklySchedule(params: {
         }
       }
 
-      // Pass 2: Open weekdays like Wednesday (today..Fr)
-      if (assignedSet.size < remainingTargetForWeek) {
+      // Pass 2: Open weekdays Mon..Fri (e.g. Wednesday auto-recruit)
+      if (assignedSet.size < remainingTargetForWeek && !isFreshMidWeekStart) {
         for (let i = todayIdx; i <= 4; i++) {
           if (assignedSet.size >= remainingTargetForWeek) break;
           const d = days[i];
@@ -660,6 +728,34 @@ export function computeWeeklySchedule(params: {
           ) {
             assignedSet.add(i);
           }
+        }
+      }
+
+      // Pass 2b: Smart recovery-spaced fill for fresh mid-week start (e.g. Thu start on Mo/Mi/Fr -> Fr + So)
+      if (assignedSet.size < remainingTargetForWeek && isFreshMidWeekStart) {
+        while (assignedSet.size < remainingTargetForWeek) {
+          let bestIdx = -1;
+          let bestMinGap = -1;
+          for (let i = todayIdx; i <= 6; i++) {
+            const d = days[i];
+            if (
+              d.status === 'completed' ||
+              d.status === 'postponed' ||
+              assignedSet.has(i)
+            ) {
+              continue;
+            }
+            const minGap =
+              assignedSet.size === 0
+                ? 7 - i // prefer starting sooner (e.g. today/tomorrow) when empty
+                : Math.min(...[...assignedSet].map((a) => Math.abs(i - a)));
+            if (minGap > bestMinGap) {
+              bestMinGap = minGap;
+              bestIdx = i;
+            }
+          }
+          if (bestIdx < 0) break;
+          assignedSet.add(bestIdx);
         }
       }
 
@@ -747,7 +843,7 @@ export function computeWeeklySchedule(params: {
   const plannedDaysText =
     plannedDayShorts.length > 0 ? ` (${plannedDayShorts.join(' & ')})` : '';
 
-  const balance = evaluateWeekBalance(days);
+  const balance = evaluateWeekBalance(days, templatesById);
 
   let todayMode: TodayMode;
   let headline = '';
@@ -926,17 +1022,33 @@ export function checkTimeRecoveryStatus(params: {
         : lastDate.toLocaleDateString('de-DE', { weekday: 'long' });
   const roundedHours = Math.max(1, Math.round(hoursSinceLast));
 
-  const lastCat = getSplitCategory(latest.templateId);
-  const candCat = getSplitCategory(candidateTemplate.id);
+  const lastTpl = templates.find((t) => t.id === latest.templateId) ?? null;
+  const candGroup = inferTemplateSplitGroup(candidateTemplate, candidateTemplate.id);
+  const sameMuscleConflict = templatesConflictBackToBack(
+    lastTpl,
+    candidateTemplate,
+    latest.templateId,
+    candidateTemplate.id,
+  );
 
   // 1. Same muscle group < 42h
-  if (hoursSinceLast < 42 && lastCat === candCat) {
-    const oppositeCat = candCat === 'torso' ? 'limbs' : 'torso';
+  if (hoursSinceLast < 42 && sameMuscleConflict) {
     const sorted = [...templates].sort((a, b) => a.order - b.order);
     const suggestedTemplate = sorted.find(
-      (t) => getSplitCategory(t.id) === oppositeCat,
+      (t) =>
+        t.id !== candidateTemplate.id &&
+        !templatesConflictBackToBack(lastTpl, t, latest.templateId, t.id),
     );
-    const area = candCat === 'torso' ? 'Oberkörper' : 'Unterkörper';
+    const area =
+      candGroup === 'limbs'
+        ? 'Unterkörper'
+        : candGroup === 'push'
+          ? 'Push'
+          : candGroup === 'pull'
+            ? 'Pull'
+            : candGroup === 'full'
+              ? 'Ganzkörper'
+              : 'Oberkörper';
     return {
       kind: 'same_muscle_soon',
       hoursSinceLast: roundedHours,

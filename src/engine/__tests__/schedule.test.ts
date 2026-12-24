@@ -342,4 +342,59 @@ describe('smart weekly schedule & recovery engine', () => {
     });
     expect(friAfternoon.kind).toBe('ready');
   });
+
+  it('fills mid-week start on a 3x Mo/Mi/Fr plan smartly with recovery spacing (Fr + So = 2x instead of 1x)', () => {
+    const thu = new Date('2026-12-24T12:00:00'); // Thursday
+    const custom3xTemplates = [
+      { ...SEED_TEMPLATES[1], id: 'tpl_lower_a', code: 'Unterkörper A', title: 'Glutes', order: 0 },
+      { ...SEED_TEMPLATES[0], id: 'tpl_upper_a', code: 'Oberkörper', title: 'Haltung', order: 1 },
+      { ...SEED_TEMPLATES[3], id: 'tpl_lower_b', code: 'Unterkörper B', title: 'Rückseite', order: 2 },
+    ];
+    const res = computeWeeklySchedule({
+      now: thu,
+      logs: [],
+      templates: custom3xTemplates,
+      nextTemplateId: 'tpl_lower_a',
+      trainingWeekdays: [1, 3, 5], // Mo, Mi, Fr
+      planStartDateKey: '2026-12-24',
+    });
+
+    expect(res.weekTarget).toBe(2);
+    expect(res.remainingThisWeek).toBe(2);
+    expect(res.days[4].status).toBe('planned'); // Fr
+    expect(res.days[5].status).toBe('rest');    // Sa (recovery gap!)
+    expect(res.days[6].status).toBe('planned'); // So
+  });
+
+  it('respects weekend preferred weekdays (Di/Do/Sa) and detects back-to-back full-body conflicts', () => {
+    const mon = new Date('2026-12-14T10:00:00');
+    const gkTemplates = [
+      { ...SEED_TEMPLATES[0], id: 'tpl_gk_a', code: 'Ganzkörper A', title: 'Ganzkörper A', order: 0 },
+      { ...SEED_TEMPLATES[1], id: 'tpl_gk_b', code: 'Ganzkörper B', title: 'Ganzkörper B', order: 1 },
+    ];
+    const res = computeWeeklySchedule({
+      now: mon,
+      logs: [],
+      templates: gkTemplates,
+      nextTemplateId: 'tpl_gk_a',
+      trainingWeekdays: [2, 4, 6], // Di, Do, Sa
+    });
+
+    expect(res.weekTarget).toBe(3);
+    expect(res.days[1].status).toBe('planned'); // Di
+    expect(res.days[3].status).toBe('planned'); // Do
+    expect(res.days[5].status).toBe('planned'); // Sa
+    expect(res.balance.hasBackToBackSameCategory).toBe(false);
+
+    // Back-to-back Ganzkörper (within 24h) should trigger same_muscle_soon recovery hint
+    const gkLog = makeLog('gk1', 'tpl_gk_a', '2026-12-14');
+    const advice = checkTimeRecoveryStatus({
+      nowMs: new Date('2026-12-15T12:00:00').getTime(),
+      logs: [gkLog],
+      templates: gkTemplates,
+      candidateTemplate: gkTemplates[1],
+    });
+    expect(advice.kind).toBe('same_muscle_soon');
+    expect(advice.headline).toContain('Ganzkörper');
+  });
 });

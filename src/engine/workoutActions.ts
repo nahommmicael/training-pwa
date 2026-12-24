@@ -368,6 +368,9 @@ export async function finishActiveWorkout(params: {
     });
   }
 
+  const plannedSets = active.exercises.reduce((sum, ex) => sum + ex.sets.length, 0);
+  const isPartial = totalSets > 0 && plannedSets > 0 && totalSets < plannedSets;
+
   const log: WorkoutLog = {
     id: `wl_${finishedAt}`,
     profileId: active.profileId ?? settings.activeProfileId,
@@ -382,6 +385,8 @@ export async function finishActiveWorkout(params: {
     sessionMode: active.sessionMode,
     totalVolumeKg: Math.round(totalVolumeKg),
     totalSets,
+    plannedSets,
+    isPartial,
     entries,
   };
 

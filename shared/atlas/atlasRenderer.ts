@@ -175,28 +175,39 @@ export function renderAtlas(canvas: HTMLCanvasElement, female: boolean, fallback
   float backRim = pow(max(0.0, dot(grainN, rimDir)), 2.2);
   surface += mix(vec3(0.46, 0.50, 0.56), baseTint * 1.9, 0.48) * (fresnel * 0.22 + backRim * 0.11);
 
-  // Thermal Heatmap glowing like warm ember radiating through honed dark basalt
-  if (vCoverage > 0.02) {
+  // Soft contrast curve on the dark basalt base (keeps sculpted stone identical)
+  surface = surface / (1.0 + surface * 0.24);
+
+  // Radiant inner-ember Heatmap Glow (luminous subsurface heat, never matte paint)
+  if (vCoverage > 0.015) {
    float h = vHeat / vCoverage;
    vec3 heatCol = thermalColor(h);
-   float emberGrain = mix(0.90, 1.08, mineralGrain);
+   float glowStrength = smoothstep(0.04, 1.0, h);
 
-   float tintMask = smoothstep(0.02, 0.86, vCoverage) * mix(0.62, 1.0, smoothstep(0.15, 0.34, h));
-   vec3 heatedDiffuse = mix(basaltAlbedo, heatCol * 0.82 * emberGrain, tintMask * 0.94) * (sculptLight * 1.18);
+   // Soft wide subsurface warmth bleeding into surrounding dark basalt
+   float haloMask = smoothstep(0.015, 0.90, vCoverage) * mix(0.55, 1.0, smoothstep(0.12, 0.34, h));
+   // Focused bright core at the heart of each trained muscle
+   float coreMask = pow(smoothstep(0.08, 1.0, vCoverage), 1.35);
 
-   // Self-luminous ember core (stays vivid on shadow side while keeping stone texture)
-   float glowStrength = smoothstep(0.05, 1.0, h);
-   float glowMask = 0.54 + 0.46 * keyWrap;
-   vec3 innerEmissive = heatCol * (0.18 + 0.54 * pow(glowStrength, 1.16)) * glowMask * emberGrain * tintMask;
+   // Warm incandescent core lift (shifts hottest centers toward glowing gold-white)
+   float hotCore = coreMask * pow(glowStrength, 1.35);
+   vec3 radiantCol = mix(heatCol, vec3(1.0, 0.95, 0.80), hotCore * 0.38);
 
-   // Warm thermal Fresnel rim halo around active heated muscle groups
-   vec3 thermalRim = heatCol * fresnel * (0.20 + 0.48 * glowStrength) * tintMask;
+   // Subtle subsurface tint + strong additive self-luminous emission
+   float sculptLift = 0.68 + 0.32 * keyWrap;
+   vec3 subsurfaceTint = heatCol * (0.16 + 0.24 * glowStrength) * haloMask * sculptLift;
+   vec3 innerEmissive = radiantCol * (0.28 + 0.72 * pow(glowStrength, 1.05)) * coreMask * (0.76 + 0.24 * facing);
 
-   surface = mix(surface, heatedDiffuse + innerEmissive + thermalRim, tintMask);
+   // Luminous Fresnel rim halo wrapping heated muscle contours
+   vec3 thermalRim = heatCol * fresnel * (0.24 + 0.56 * glowStrength) * haloMask;
+
+   // Blend smoothly over dark stone while preserving luminous glow intensity
+   surface = mix(surface, surface * 0.62 + subsurfaceTint, haloMask * 0.72) + innerEmissive + thermalRim;
+
+   // Gentle highlight knee above 0.88 so bright cores glow richly without harsh clipping
+   surface = surface / (1.0 + max(surface - 0.88, 0.0) * 0.45);
   }
 
-  // Soft filmic tone curve for rich dark basalt contrast without harsh clipping
-  surface = surface / (1.0 + surface * 0.26);
   gl_FragColor = vec4(surface, 1.0);
   #include <colorspace_fragment>
  }`,
