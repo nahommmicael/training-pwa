@@ -4,6 +4,7 @@ import {
   ChevronUp,
   Compass,
   Download,
+  FileSpreadsheet,
   Globe,
   GripVertical,
   Plus,
@@ -13,8 +14,15 @@ import {
 } from 'lucide-react';
 import { db } from '../../db/database';
 import { SEED_EXERCISES, SEED_TEMPLATES } from '../../db/seedPlanV2';
+import {
+  buildImportPayload,
+  exportWorkoutsToCsv,
+  parseWorkoutCsv,
+  type CsvImportPreview,
+} from '../../engine/csvTransfer';
 import { playTimerChime, unlockAudio } from '../../engine/hardware';
 import { formatWeight } from '../../engine/progression';
+import { toLocalDateKey } from '../../engine/schedule';
 import {
   estimateWorkoutMinutes,
   exportFullBackup,
@@ -86,6 +94,10 @@ export const PlanAndDataView: React.FC<PlanAndDataViewProps> = ({
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const [resetConfirmOpen, setResetConfirmOpen] = useState(false);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const csvFileInputRef = useRef<HTMLInputElement | null>(null);
+  const [csvPreview, setCsvPreview] = useState<CsvImportPreview | null>(null);
+  const [csvOverrides, setCsvOverrides] = useState<Record<string, string | null>>({});
+  const [csvImporting, setCsvImporting] = useState(false);
   const [dragState, setDragState] = useState<{
     templateId: string;
     originIdx: number;
@@ -200,13 +212,126 @@ export const PlanAndDataView: React.FC<PlanAndDataViewProps> = ({
     }
   };
 
+  const handleCsvExport = async () => {
+    try {
+      const allLogs = await db.workoutLogs.toArray();
+      const activeProfile = settings.activeProfileId;
+      const scopedLogs = activeProfile
+        ? allLogs.filter((l) => !l.profileId || l.profileId === activeProfile)
+        : allLogs;
+      if (scopedLogs.length === 0) {
+        setStatusMessage(
+          language === 'en'
+            ? 'No workouts logged yet to export.'
+            : 'Noch keine Trainings zum Exportieren vorhanden.',
+        );
+        return;
+      }
+      const csv = exportWorkoutsToCsv(scopedLogs);
+      const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `training-workouts-${toLocalDateKey(new Date())}.csv`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+      setStatusMessage(
+        language === 'en'
+          ? `Exported ${scopedLogs.length} workouts as CSV.`
+          : `${scopedLogs.length} Trainings als CSV exportiert.`,
+      );
+    } catch {
+      setStatusMessage(
+        language === 'en' ? 'CSV export failed.' : 'CSV-Export fehlgeschlagen.',
+      );
+    }
+  };
+
+  const handleCsvFileSelect = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    try {
+      const text = await file.text();
+      const existingLogs = await db.workoutLogs.toArray();
+      const preview = parseWorkoutCsv(text, exercises, existingLogs);
+      if (preview.format === 'unknown' || preview.workouts.length === 0) {
+        setStatusMessage(
+          preview.warnings[0] ??
+            (language === 'en'
+              ? 'Could not read workouts from this CSV file.'
+              : 'Keine Trainings in dieser CSV-Datei erkannt.'),
+        );
+        return;
+      }
+      const initialOverrides: Record<string, string | null> = {};
+      for (const item of preview.mappings) {
+        initialOverrides[item.sourceName] = item.matchedExerciseId;
+      }
+      setCsvOverrides(initialOverrides);
+      setCsvPreview(preview);
+    } catch {
+      setStatusMessage(
+        language === 'en'
+          ? 'Error: Could not parse CSV file.'
+          : 'Fehler: CSV-Datei konnte nicht gelesen werden.',
+      );
+    } finally {
+      e.target.value = '';
+    }
+  };
+
+  const handleConfirmCsvImport = async () => {
+    if (!csvPreview || csvImporting) return;
+    setCsvImporting(true);
+    try {
+      const existingLogs = await db.workoutLogs.toArray();
+      const { newLogs, newExercises } = buildImportPayload({
+        preview: csvPreview,
+        mappingOverrides: csvOverrides,
+        catalog: exercises,
+        existingLogs,
+        profileId: settings.activeProfileId,
+      });
+
+      await db.transaction('rw', [db.workoutLogs, db.exercises], async () => {
+        if (newExercises.length > 0) {
+          await db.exercises.bulkPut(newExercises);
+        }
+        if (newLogs.length > 0) {
+          await db.workoutLogs.bulkPut(newLogs);
+        }
+      });
+
+      const totalSets = newLogs.reduce((acc, l) => acc + l.totalSets, 0);
+      setCsvPreview(null);
+      setCsvOverrides({});
+      setStatusMessage(
+        language === 'en'
+          ? `Imported ${newLogs.length} workouts (${totalSets} sets).`
+          : `${newLogs.length} Trainings (${totalSets} Sätze) importiert.`,
+      );
+    } catch {
+      setStatusMessage(
+        language === 'en' ? 'CSV import failed.' : 'CSV-Import fehlgeschlagen.',
+      );
+    } finally {
+      setCsvImporting(false);
+    }
+  };
+
   const handleResetPlanOnly = async () => {
     await db.transaction('rw', [db.templates, db.exercises], async () => {
       await db.exercises.bulkPut(SEED_EXERCISES);
       await db.templates.bulkPut(SEED_TEMPLATES);
     });
     setResetConfirmOpen(false);
-    setStatusMessage('Master-Plan V2 auf Standardwerte zurückgesetzt.');
+    setStatusMessage(
+      language === 'en'
+        ? 'Default plan restored.'
+        : 'Standardplan wiederhergestellt.',
+    );
   };
 
   return (
@@ -567,6 +692,55 @@ export const PlanAndDataView: React.FC<PlanAndDataViewProps> = ({
           />
         </div>
 
+        {/* CSV Import (Hevy / Strong / App) & CSV Export */}
+        <div className="rounded-2xl bg-black/35 border border-white/[0.07] p-3 space-y-2.5">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2 min-w-0">
+              <FileSpreadsheet
+                className="h-4 w-4 shrink-0"
+                style={{ color: 'var(--app-action)' }}
+              />
+              <div className="min-w-0">
+                <p className="text-[13.5px] font-semibold text-white">
+                  {language === 'en'
+                    ? 'CSV Import & Export'
+                    : 'CSV-Import & -Export'}
+                </p>
+                <p className="text-[11px] text-ink-secondary">
+                  {language === 'en'
+                    ? 'Hevy, Strong & own workout CSVs'
+                    : 'Hevy, Strong & eigene Trainings-CSVs'}
+                </p>
+              </div>
+            </div>
+          </div>
+          <div className="grid grid-cols-2 gap-2">
+            <button
+              type="button"
+              onClick={() => csvFileInputRef.current?.click()}
+              className="h-10 rounded-full bg-white/[0.09] text-[13px] font-semibold text-white flex items-center justify-center gap-1.5 active:bg-white/[0.15]"
+            >
+              <Upload className="h-3.5 w-3.5" />
+              {language === 'en' ? 'Import CSV' : 'CSV importieren'}
+            </button>
+            <button
+              type="button"
+              onClick={handleCsvExport}
+              className="h-10 rounded-full bg-white/[0.06] border border-white/[0.08] text-[13px] font-medium text-white flex items-center justify-center gap-1.5 active:bg-white/[0.12]"
+            >
+              <Download className="h-3.5 w-3.5" />
+              {language === 'en' ? 'Export CSV' : 'CSV exportieren'}
+            </button>
+            <input
+              ref={csvFileInputRef}
+              type="file"
+              accept=".csv,text/csv,text/plain"
+              onChange={handleCsvFileSelect}
+              className="hidden"
+            />
+          </div>
+        </div>
+
         {onOpenOnboarding && (
           <div className="space-y-1.5 pt-1">
             <button
@@ -882,6 +1056,160 @@ export const PlanAndDataView: React.FC<PlanAndDataViewProps> = ({
             {language === 'en' ? 'Save exercise' : 'Übung speichern'}
           </button>
         </div>
+      </ModalSheet>
+
+      {/* CSV Import Preview & Exercise Mapping Sheet */}
+      <ModalSheet
+        open={csvPreview !== null}
+        onClose={() => {
+          if (!csvImporting) setCsvPreview(null);
+        }}
+        title={
+          csvPreview?.format === 'hevy'
+            ? 'Hevy CSV'
+            : csvPreview?.format === 'strong'
+              ? 'Strong CSV'
+              : language === 'en'
+                ? 'Workout CSV Import'
+                : 'Trainings-CSV importieren'
+        }
+        subtitle={
+          language === 'en'
+            ? 'Existing logs stay untouched · duplicates are skipped automatically.'
+            : 'Bestehende Daten bleiben erhalten · Duplikate werden automatisch übersprungen.'
+        }
+      >
+        {csvPreview && (
+          <div className="space-y-3.5 pb-2">
+            <div className="grid grid-cols-3 gap-2">
+              <div className="rounded-2xl bg-white/[0.05] border border-white/[0.08] p-2.5 text-center">
+                <p className="text-[18px] font-bold text-white tabular-nums">
+                  {csvPreview.newWorkoutCount}
+                </p>
+                <p className="text-[11px] text-ink-secondary">
+                  {language === 'en' ? 'New sessions' : 'Neue Trainings'}
+                </p>
+              </div>
+              <div className="rounded-2xl bg-white/[0.05] border border-white/[0.08] p-2.5 text-center">
+                <p className="text-[18px] font-bold text-white tabular-nums">
+                  {csvPreview.totalWorkingSets}
+                </p>
+                <p className="text-[11px] text-ink-secondary">
+                  {language === 'en' ? 'Working sets' : 'Arbeitssätze'}
+                </p>
+              </div>
+              <div className="rounded-2xl bg-white/[0.05] border border-white/[0.08] p-2.5 text-center">
+                <p className="text-[18px] font-bold text-white tabular-nums">
+                  {csvPreview.mappings.length}
+                </p>
+                <p className="text-[11px] text-ink-secondary">
+                  {language === 'en' ? 'Exercises' : 'Übungen'}
+                </p>
+              </div>
+            </div>
+
+            {(csvPreview.duplicateWorkoutCount > 0 || csvPreview.skippedWarmupSets > 0) && (
+              <p className="text-[12px] text-ink-secondary px-1">
+                {csvPreview.duplicateWorkoutCount > 0 && (
+                  <span>
+                    {language === 'en'
+                      ? `${csvPreview.duplicateWorkoutCount} duplicate session(s) skipped`
+                      : `${csvPreview.duplicateWorkoutCount} bereits vorhandene Einheit(en) übersprungen`}
+                  </span>
+                )}
+                {csvPreview.duplicateWorkoutCount > 0 && csvPreview.skippedWarmupSets > 0 && ' · '}
+                {csvPreview.skippedWarmupSets > 0 && (
+                  <span>
+                    {language === 'en'
+                      ? `${csvPreview.skippedWarmupSets} warmup sets ignored`
+                      : `${csvPreview.skippedWarmupSets} Aufwärmsätze ignoriert`}
+                  </span>
+                )}
+              </p>
+            )}
+
+            <div className="space-y-1.5">
+              <p className="text-[11px] font-semibold uppercase tracking-[0.06em] text-white/65 px-1">
+                {language === 'en' ? 'Exercise mapping' : 'Übungs-Zuordnung'}
+              </p>
+              <div className="max-h-[34dvh] overflow-y-auto rounded-2xl bg-white/[0.04] border border-white/[0.08] divide-y divide-white/[0.06]">
+                {csvPreview.mappings.map((item) => {
+                  const selectedId = csvOverrides[item.sourceName] ?? '';
+                  const matchedEx = selectedId ? exercisesMap.get(selectedId) : undefined;
+                  return (
+                    <div key={item.sourceName} className="px-3 py-2.5 space-y-1.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-[13px] font-medium text-white truncate">
+                          {item.sourceName}
+                        </span>
+                        <span className="text-[11px] text-ink-secondary tabular-nums shrink-0">
+                          {item.setCount} {language === 'en' ? 'sets' : 'Sätze'}
+                        </span>
+                      </div>
+                      <div className="relative h-9 rounded-xl bg-white/[0.06] border border-white/[0.09] px-3 flex items-center justify-between gap-2">
+                        <span
+                          className={`text-[12.5px] truncate ${
+                            matchedEx ? 'text-white' : 'text-amber-300'
+                          }`}
+                        >
+                          {matchedEx
+                            ? localizeExerciseName(matchedEx.id, matchedEx.name, language)
+                            : language === 'en'
+                              ? `+ Create custom (${getMuscleLabel(item.inferredMuscle, language)})`
+                              : `+ Neu anlegen (${getMuscleLabel(item.inferredMuscle, language)})`}
+                        </span>
+                        <ChevronDown className="h-3.5 w-3.5 shrink-0 text-ink-secondary" />
+                        <select
+                          aria-label={item.sourceName}
+                          value={selectedId}
+                          onChange={(e) =>
+                            setCsvOverrides((prev) => ({
+                              ...prev,
+                              [item.sourceName]: e.target.value || null,
+                            }))
+                          }
+                          className="absolute inset-0 h-full w-full opacity-0 cursor-pointer text-[16px]"
+                        >
+                          <option value="" className="bg-[#18181b] text-white">
+                            {language === 'en'
+                              ? `+ Create custom (${getMuscleLabel(item.inferredMuscle, language)})`
+                              : `+ Neu anlegen (${getMuscleLabel(item.inferredMuscle, language)})`}
+                          </option>
+                          {[...exercises]
+                            .sort((a, b) =>
+                              localizeExerciseName(a.id, a.name, language).localeCompare(
+                                localizeExerciseName(b.id, b.name, language),
+                              ),
+                            )
+                            .map((ex) => (
+                              <option key={ex.id} value={ex.id} className="bg-[#18181b] text-white">
+                                {localizeExerciseName(ex.id, ex.name, language)}
+                              </option>
+                            ))}
+                        </select>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+
+            <button
+              type="button"
+              disabled={csvPreview.newWorkoutCount === 0 || csvImporting}
+              onClick={() => void handleConfirmCsvImport()}
+              className="w-full h-12 rounded-full bg-white text-[15px] font-semibold text-black disabled:opacity-40 active:scale-[0.98] transition-transform"
+            >
+              {csvPreview.newWorkoutCount === 0
+                ? language === 'en'
+                  ? 'All sessions already imported'
+                  : 'Alle Trainings bereits vorhanden'
+                : language === 'en'
+                  ? `Import ${csvPreview.newWorkoutCount} workout${csvPreview.newWorkoutCount === 1 ? '' : 's'}`
+                  : `${csvPreview.newWorkoutCount} ${csvPreview.newWorkoutCount === 1 ? 'Training' : 'Trainings'} importieren`}
+            </button>
+          </div>
+        )}
       </ModalSheet>
 
       {/* Reset Plan Confirmation */}
