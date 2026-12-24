@@ -24,6 +24,7 @@ import { PlanAndDataView } from './components/plan/PlanAndDataView';
 import { DesignLabV3View } from './components/lab/DesignLabV3View';
 import { OnboardingFlow } from './components/onboarding/OnboardingFlow';
 import { shouldShowInitialOnboarding } from './db/onboardingCommit';
+import { I18nProvider } from './i18n';
 import {
   StoneAppBackground,
   StoneThemeSheet,
@@ -241,75 +242,14 @@ export function App() {
   }
 
   return (
-    <div
-      data-stone={stone}
-      className={`relative isolate min-h-dvh text-white ${
-        isActiveWorkoutScreen ? 'workout-mode-background' : 'bg-[#08090c]'
-      }`}
-    >
-      <StoneAppBackground visible={!isActiveWorkoutScreen} stone={stone} />
-
-      <svg
-        aria-hidden="true"
-        width="0"
-        height="0"
-        className="pointer-events-none fixed opacity-0"
+    <I18nProvider language={settings.language}>
+      <div
+        data-stone={stone}
+        className={`relative isolate min-h-dvh text-white ${
+          isActiveWorkoutScreen ? 'workout-mode-background' : 'bg-[#08090c]'
+        }`}
       >
-        <defs>
-          <filter
-            id="main-antique-glass"
-            x="-12%"
-            y="-12%"
-            width="124%"
-            height="124%"
-            colorInterpolationFilters="sRGB"
-          >
-            <feTurbulence
-              type="fractalNoise"
-              baseFrequency="0.014 0.019"
-              numOctaves="2"
-              seed="12"
-              result="cast"
-            />
-            <feGaussianBlur in="cast" stdDeviation="3.2" result="smoothCast" />
-            <feDisplacementMap
-              in="SourceGraphic"
-              in2="smoothCast"
-              scale="38"
-              xChannelSelector="R"
-              yChannelSelector="G"
-              result="refracted"
-            />
-            <feGaussianBlur in="refracted" stdDeviation="2" />
-          </filter>
-          <filter
-            id="home-antique-glass"
-            x="-12%"
-            y="-12%"
-            width="124%"
-            height="124%"
-            colorInterpolationFilters="sRGB"
-          >
-            <feTurbulence
-              type="fractalNoise"
-              baseFrequency="0.014 0.019"
-              numOctaves="2"
-              seed="12"
-              result="cast"
-            />
-            <feGaussianBlur in="cast" stdDeviation="3.2" result="smoothCast" />
-            <feDisplacementMap
-              in="SourceGraphic"
-              in2="smoothCast"
-              scale="38"
-              xChannelSelector="R"
-              yChannelSelector="G"
-              result="refracted"
-            />
-            <feGaussianBlur in="refracted" stdDeviation="3.5" />
-          </filter>
-        </defs>
-      </svg>
+      <StoneAppBackground visible={!isActiveWorkoutScreen} stone={stone} />
 
       <div
         className={`relative z-10 ${isActiveWorkoutScreen && !showOnboarding ? 'workout-glass-context' : 'app-glass-context'}`}
@@ -411,7 +351,8 @@ export function App() {
         onSelect={setStone}
         onClose={() => setLookOpen(false)}
       />
-    </div>
+      </div>
+    </I18nProvider>
   );
 }
 

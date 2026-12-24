@@ -224,6 +224,8 @@ export interface WeeklyPlanOverride {
 export interface AppSettings {
   id: 'app';
   activeProfileId?: string;
+  /** UI language code (auto-detected from navigator.language if unset) */
+  language?: 'de' | 'en';
   nextTemplateId: string;
   /** Active profile-level circumference measures shown in Körperwerte (default: ['waist']) */
   trackedMeasures?: CircumferenceKey[];

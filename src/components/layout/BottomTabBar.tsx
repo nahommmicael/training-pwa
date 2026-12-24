@@ -1,5 +1,6 @@
 import React from 'react';
 import { BarChart3, Dumbbell, SlidersHorizontal, type LucideIcon } from 'lucide-react';
+import { useI18n } from '../../i18n';
 
 export type AppTab = 'training' | 'progress' | 'plan';
 
@@ -14,14 +15,19 @@ export const BottomTabBar: React.FC<BottomTabBarProps> = ({
   hasActiveWorkout,
   onChange,
 }) => {
+  const { m, language } = useI18n();
   const tabs: Array<{
     id: AppTab;
     label: string;
     icon: LucideIcon;
   }> = [
-    { id: 'training', label: hasActiveWorkout ? 'Aktiv' : 'Training', icon: Dumbbell },
-    { id: 'progress', label: 'Verlauf', icon: BarChart3 },
-    { id: 'plan', label: 'Plan', icon: SlidersHorizontal },
+    {
+      id: 'training',
+      label: hasActiveWorkout ? (language === 'en' ? 'Active' : 'Aktiv') : m.tabs.training,
+      icon: Dumbbell,
+    },
+    { id: 'progress', label: m.tabs.progress, icon: BarChart3 },
+    { id: 'plan', label: m.tabs.plan, icon: SlidersHorizontal },
   ];
 
   return (

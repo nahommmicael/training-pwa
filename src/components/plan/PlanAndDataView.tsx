@@ -6,6 +6,7 @@ import {
   ChevronUp,
   Compass,
   Download,
+  Globe,
   Plus,
   RotateCcw,
   Upload,
@@ -30,6 +31,7 @@ import {
   type WorkoutTemplate,
 } from '../../types/training';
 import { ModalSheet } from '../ui/ModalSheet';
+import { useI18n, type AppLanguage } from '../../i18n';
 
 interface PlanAndDataViewProps {
   templates: WorkoutTemplate[];
@@ -49,6 +51,7 @@ export const PlanAndDataView: React.FC<PlanAndDataViewProps> = ({
   settings,
   onOpenOnboarding,
 }) => {
+  const { m, language } = useI18n();
   const sortedTemplates = useMemo(
     () => [...templates].sort((a, b) => a.order - b.order),
     [templates],
@@ -309,11 +312,48 @@ export const PlanAndDataView: React.FC<PlanAndDataViewProps> = ({
         })}
       </section>
 
-      {/* Audio & Backup Settings */}
+      {/* Audio, Language & Backup Settings */}
       <section className="apple-surface rounded-[24px] p-4 space-y-3 cascade-3">
         <h2 className="text-[17px] font-semibold text-white">
-          Einstellungen & Backup
+          {m.settings.sectionTitle}
         </h2>
+
+        <div className="rounded-2xl bg-black/40 px-3.5 py-2.5 flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <Globe className="h-4 w-4 text-ink-secondary shrink-0" />
+            <span className="text-[14px] font-medium text-white">
+              {m.settings.languageLabel}
+            </span>
+          </div>
+          <div className="inline-flex rounded-full bg-white/[0.06] p-0.5" role="group" aria-label={m.settings.languageLabel}>
+            {(
+              [
+                ['de', m.settings.languageGerman],
+                ['en', m.settings.languageEnglish],
+              ] as Array<[AppLanguage, string]>
+            ).map(([code, label]) => {
+              const active = language === code;
+              return (
+                <button
+                  key={code}
+                  type="button"
+                  aria-pressed={active}
+                  onClick={() => {
+                    void db.settings.put({ ...settings, language: code });
+                  }}
+                  className="h-7 rounded-full px-3 text-[12px] font-semibold transition"
+                  style={
+                    active
+                      ? { backgroundColor: 'var(--app-action)', color: '#0b0c0f' }
+                      : { color: 'rgba(255, 255, 255, 0.72)' }
+                  }
+                >
+                  {label}
+                </button>
+              );
+            })}
+          </div>
+        </div>
 
         <div className="rounded-2xl bg-black/40 px-3.5 py-3 space-y-2.5">
           <div className="flex items-center justify-between gap-2">

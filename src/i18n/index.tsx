@@ -1,0 +1,86 @@
+import React, { createContext, useContext, useEffect, useMemo } from 'react';
+import { de, type Messages } from './de';
+import { en } from './en';
+
+export type AppLanguage = 'de' | 'en';
+
+export const LOCALE_BY_LANGUAGE: Record<AppLanguage, string> = {
+  de: 'de-DE',
+  en: 'en-US',
+};
+
+const DICTIONARIES: Record<AppLanguage, Messages> = {
+  de,
+  en,
+};
+
+export function detectInitialLanguage(): AppLanguage {
+  if (typeof navigator === 'undefined') return 'de';
+  const lang = (navigator.language || '').toLowerCase();
+  return lang.startsWith('en') ? 'en' : 'de';
+}
+
+export function resolveLanguage(preferred?: AppLanguage): AppLanguage {
+  if (preferred === 'de' || preferred === 'en') return preferred;
+  return detectInitialLanguage();
+}
+
+export function getMessages(lang: AppLanguage): Messages {
+  return DICTIONARIES[lang];
+}
+
+export function formatLocaleNumber(
+  value: number,
+  lang: AppLanguage,
+  options?: Intl.NumberFormatOptions,
+): string {
+  return value.toLocaleString(LOCALE_BY_LANGUAGE[lang], options);
+}
+
+export function formatLocaleDate(
+  date: Date,
+  lang: AppLanguage,
+  options: Intl.DateTimeFormatOptions,
+): string {
+  return date.toLocaleDateString(LOCALE_BY_LANGUAGE[lang], options);
+}
+
+interface I18nContextValue {
+  language: AppLanguage;
+  locale: string;
+  m: Messages;
+}
+
+const I18nContext = createContext<I18nContextValue>({
+  language: 'de',
+  locale: 'de-DE',
+  m: de,
+});
+
+export const I18nProvider: React.FC<{
+  language?: AppLanguage;
+  children: React.ReactNode;
+}> = ({ language, children }) => {
+  const resolved = resolveLanguage(language);
+
+  useEffect(() => {
+    if (typeof document !== 'undefined') {
+      document.documentElement.lang = resolved;
+    }
+  }, [resolved]);
+
+  const value = useMemo<I18nContextValue>(
+    () => ({
+      language: resolved,
+      locale: LOCALE_BY_LANGUAGE[resolved],
+      m: DICTIONARIES[resolved],
+    }),
+    [resolved],
+  );
+
+  return <I18nContext.Provider value={value}>{children}</I18nContext.Provider>;
+};
+
+export function useI18n(): I18nContextValue {
+  return useContext(I18nContext);
+}
