@@ -25,6 +25,8 @@ import { DesignLabV3View } from './components/lab/DesignLabV3View';
 import { OnboardingFlow } from './components/onboarding/OnboardingFlow';
 import { shouldShowInitialOnboarding } from './db/onboardingCommit';
 import { I18nProvider } from './i18n';
+import { AuthProvider, useAuth } from './cloud/AuthContext';
+import { markLocalStateDirty } from './cloud/syncEngine';
 import {
   StoneAppBackground,
   StoneThemeSheet,
@@ -40,7 +42,8 @@ const STONE_THEME_COLORS: Record<StoneTheme, string> = {
   rose: '#413135',
 };
 
-export function App() {
+function AppInner() {
+  const { syncNow } = useAuth();
   const [seeded, setSeeded] = useState(false);
   const [activeTab, setActiveTab] = useState<AppTab>('training');
   const [summary, setSummary] = useState<WorkoutSummaryData | null>(null);
@@ -226,7 +229,9 @@ export function App() {
         ghostWinsCount,
       });
     }
-  }, [activeWorkout, exercisesMap, logs, templates, settings, userBodyweightKg]);
+    markLocalStateDirty();
+    void syncNow();
+  }, [activeWorkout, exercisesMap, logs, templates, settings, userBodyweightKg, syncNow]);
 
   const handleDiscardWorkout = useCallback(async () => {
     await db.activeWorkout.delete('current');
@@ -378,6 +383,14 @@ export function App() {
       />
       </div>
     </I18nProvider>
+  );
+}
+
+export function App() {
+  return (
+    <AuthProvider>
+      <AppInner />
+    </AuthProvider>
   );
 }
 

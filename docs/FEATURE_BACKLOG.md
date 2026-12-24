@@ -25,7 +25,8 @@ Status-Legende: `Implementiert` · `Teilweise implementiert` · `Offen` · `Gepl
 | Persistenter Marmor-Hintergrund in Haupt-App (`UI-003`) & 5 Metall-Ader-Stufen in `?lab=v3` (`UI-001`) | **Implementiert** | `MarbleAppBackground.tsx`, `App.tsx`, `DesignLabV3View.tsx` |
 | Isoliertes UX-Labor `ux-lab/` (`V1.0` für Onboarding/Planwahl) | **Implementiert** *(Labor)* | Separate Vite-App (`npm run dev:ux` / `build:ux`) |
 | **Phase-A-Updates (24.12.2026):** 80 Übungen (inkl. Langhantel/Freihantel/Bodyweight) + Equipment-Filter, geschlechtsfaire Kraftstandards (m/w), 0,5× Fractional Sets im 3D-Atlas, Fokus-Trainingsmodus (ohne Tab-Bar, `+ Übung` inkl. Quick-Create, Teil-Sessions `TRAIN-001`), schlaue Mid-Week-/Muskel-Kalenderlogik, Drag-&-Drop-Plan-Sortierung, Sliding-Pill-Übergänge, DE/EN-i18n (`src/i18n/*`), 4 Stone-Themes & Live-UX-Fixes | **Implementiert** | 15/15 Testdateien, 123/123 Tests grün |
-| **Phase B1 — Hevy-/Strong-CSV-Importer & eigener CSV-Export:** Auto-Erkennung (Hevy, Strong, App-CSV, `,`/`;`, kg/lbs, Warmup-Filter, Duplikatschutz), 80er-Katalog-Matching inkl. interaktiver Vorschau & Zuordnung in `Plan & Daten` | **Implementiert** | `src/engine/csvTransfer.ts`, `PlanAndDataView.tsx`, `csvTransfer.test.ts`; nächste Etappe B2 (Supabase Auth & Sync) |
+| **Phase B1 — Hevy-/Strong-CSV-Importer & eigener CSV-Export:** Auto-Erkennung (Hevy, Strong, App-CSV, `,`/`;`, kg/lbs, Warmup-Filter, Duplikatschutz), 80er-Katalog-Matching inkl. interaktiver Vorschau & Zuordnung in `Plan & Daten` | **Implementiert** | `src/engine/csvTransfer.ts`, `PlanAndDataView.tsx`, `csvTransfer.test.ts` |
+| **Phase B2 — Supabase Auth & Offline-First Cloud-Sync:** Optionales Login (Magic Link, E-Mail/Passwort, Google), 3-Tabellen-RLS-Schema (`user_state`, `workout_logs`, `body_metrics`), deterministischer Multi-Device-Merge (`±2 Min.`-Duplikatschutz, Custom-Exercise-Union) & Auto-Sync | **Implementiert & verbunden** | `src/cloud/*`, `CloudAccountSection.tsx`, `supabase/schema.sql`, `syncEngine.test.ts`, Supabase EU-Projekt `training-app` (`eu-central-1`) |
 | Automatisierte Unit-Tests (Vitest) | **Implementiert** | `src/engine/__tests__/*`, `src/db/__tests__/*`, `src/i18n/__tests__/*`, `ux-lab/tests/*` |
 
 ## B. Bekannte Einschränkungen & Offene Probleme
@@ -46,6 +47,7 @@ Status-Legende: `Implementiert` · `Teilweise implementiert` · `Offen` · `Gepl
 - **Persönliche Trainingspläne & Lokales Profil (`MAIN-001` / Dexie `version(2)`)** *(Priorität Hoch, nach `ux-lab`-Entscheidung)* — Lokales Profil, unabhängige Plankopien, abwärtskompatibles Backup, geführter 2-/3-Tage-Ganzkörper-Einstieg & freier Plan-Editor.
 - **Modus-Anzeige immer sichtbar** *(Priorität Mittel)* — Im `ActiveWorkoutView`-Header dauerhaft `Normal`, `Wenig Schlaf` oder `Express` anzeigen.
 - **System für unvollständige/abgebrochene Trainings (`TRAIN-001`)** *(Priorität Mittel)* — Saubere Trennung zwischen regulär erledigt, bewusst gekürzt und offen gelassen ohne verzerrte Progression.
+- **Neue Übung in `Plan & Daten` direkt in eine Trainingseinheit einfügen** *(Priorität Mittel, vorgemerkt)* — Beim Anlegen über `+ Übung` oben rechts in `Plan & Daten` direkt auswählen können, in welche Einheit des aktiven Plans die Übung hinzugefügt wird (plus generelles Hinzufügen/Entfernen von Übungen pro Einheit direkt in `Plan & Daten`).
 
 ## D. Geplante Erweiterungen — Phase 3 (Ernährung)
 - **Ernährungs-Tracking (Dexie `version(3)`)** *(Geplant)* — Neue Tabellen nach `version(2)` (Profile/Pläne), ohne Trainingsdaten zu gefährden.

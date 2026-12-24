@@ -3,3 +3,6 @@ dist
 /dist-ux/
 .DS_Store
 *.local
+.env
+.env.*
+!.env.example

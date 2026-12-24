@@ -38,6 +38,7 @@ import {
   type WorkoutTemplate,
 } from '../../types/training';
 import { ModalSheet } from '../ui/ModalSheet';
+import { CloudAccountSection } from './CloudAccountSection';
 import {
   getMuscleLabel,
   localizeExerciseName,
@@ -534,6 +535,8 @@ export const PlanAndDataView: React.FC<PlanAndDataViewProps> = ({
         <h2 className="text-[17px] font-semibold text-white">
           {m.settings.sectionTitle}
         </h2>
+
+        <CloudAccountSection onStatus={setStatusMessage} />
 
         <div className="rounded-2xl bg-black/40 px-3.5 py-2.5 flex items-center justify-between gap-2">
           <div className="flex items-center gap-2.5 min-w-0">
