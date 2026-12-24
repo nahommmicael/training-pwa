@@ -16,6 +16,27 @@ export type MuscleGroup =
   | 'abs';
 
 export type WeightUnit = 'total' | 'per_hand' | 'bodyweight_plus' | 'assisted';
+export type EquipmentCategory = 'machine' | 'barbell' | 'dumbbell' | 'cable' | 'bodyweight';
+
+export function inferExerciseEquipment(
+  ex: Pick<Exercise, 'id' | 'name' | 'weightUnit' | 'equipment'>,
+): EquipmentCategory {
+  if (ex.equipment) return ex.equipment;
+  const hay = `${ex.id} ${ex.name}`.toLowerCase();
+  if (ex.weightUnit === 'per_hand' || hay.includes('kurzhantel') || hay.includes('kh-') || hay.includes('db_') || hay.includes('goblet') || hay.includes('bulgarian')) {
+    return 'dumbbell';
+  }
+  if (hay.includes('barbell') || hay.includes('langhantel') || hay.includes('sz-') || hay.includes('ez_') || hay.includes('smith') || hay.includes('multipresse')) {
+    return 'barbell';
+  }
+  if (hay.includes('kabel') || hay.includes('cable') || hay.includes('latzug') || hay.includes('pulldown') || hay.includes('face_pull') || hay.includes('bayesian') || hay.includes('seil')) {
+    return 'cable';
+  }
+  if (ex.weightUnit === 'bodyweight_plus' || hay.includes('körpergewicht') || hay.includes('plank') || hay.includes('push_up') || hay.includes('pull_up') || hay.includes('chin_up') || hay.includes('dip_free') || hay.includes('beinheben') || hay.includes('reverse_crunch') || hay.includes('rückenstrecker')) {
+    return 'bodyweight';
+  }
+  return 'machine';
+}
 
 export interface EquipmentSetup {
   seat?: string;
@@ -31,6 +52,7 @@ export interface Exercise {
   primaryMuscle: MuscleGroup;
   secondaryMuscles: MuscleGroup[];
   weightUnit: WeightUnit;
+  equipment?: EquipmentCategory;
   isUnilateral: boolean;
   stepKg: number;
   /** Conservative Day-1 reference weight calibrated to an 80 kg male restarter */
@@ -149,6 +171,8 @@ export interface WorkoutLog {
   sessionMode?: SessionMode;
   totalVolumeKg: number;
   totalSets: number;
+  plannedSets?: number;
+  isPartial?: boolean;
   entries: LoggedExerciseEntry[];
 }
 

@@ -1,6 +1,13 @@
 import React, { createContext, useContext, useEffect, useMemo } from 'react';
+import type { CircumferenceKey, MuscleGroup } from '../types/training';
 import { de, type Messages } from './de';
 import { en } from './en';
+export {
+  localizeExerciseByName,
+  localizeExerciseName,
+  localizeTemplateText,
+  localizeTierLabel,
+} from './catalog';
 
 export type AppLanguage = 'de' | 'en';
 
@@ -27,6 +34,14 @@ export function resolveLanguage(preferred?: AppLanguage): AppLanguage {
 
 export function getMessages(lang: AppLanguage): Messages {
   return DICTIONARIES[lang];
+}
+
+export function getMuscleLabel(muscle: MuscleGroup, lang: AppLanguage): string {
+  return DICTIONARIES[lang].muscles[muscle];
+}
+
+export function getMeasureLabel(key: CircumferenceKey, lang: AppLanguage): string {
+  return DICTIONARIES[lang].measures[key];
 }
 
 export function formatLocaleNumber(
