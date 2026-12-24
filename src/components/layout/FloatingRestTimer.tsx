@@ -1,12 +1,14 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Check, Volume2, VolumeX, X } from 'lucide-react';
+import { Check, Timer, Volume2, VolumeX, X } from 'lucide-react';
 import type { RestTimerState } from '../../types/training';
 import { playTimerChime, unlockAudio } from '../../engine/hardware';
+import { useI18n } from '../../i18n';
 
 interface FloatingRestTimerProps {
   timer: RestTimerState | null;
   soundEnabled: boolean;
   soundVolume: number;
+  compactBottom?: boolean;
   onAdjustSeconds: (deltaSec: number) => void;
   onDismiss: () => void;
   onToggleSound: () => void;
@@ -16,10 +18,12 @@ export const FloatingRestTimer: React.FC<FloatingRestTimerProps> = ({
   timer,
   soundEnabled,
   soundVolume,
+  compactBottom = false,
   onAdjustSeconds,
   onDismiss,
   onToggleSound,
 }) => {
+  const { m } = useI18n();
   const [remainingMs, setRemainingMs] = useState<number>(0);
   const chimedEndsAtRef = useRef<number | null>(null);
 
@@ -75,7 +79,7 @@ export const FloatingRestTimer: React.FC<FloatingRestTimerProps> = ({
   const ratio = Math.min(1, Math.max(0, remainingMs / totalMs));
 
   const ringSize = 40;
-  const ringStroke = 3.2;
+  const ringStroke = 3;
   const radius = (ringSize - ringStroke) / 2;
   const circumference = 2 * Math.PI * radius;
   const dashOffset = circumference * (1 - ratio);
@@ -84,15 +88,23 @@ export const FloatingRestTimer: React.FC<FloatingRestTimerProps> = ({
   const secs = String(remainingSec % 60).padStart(2, '0');
 
   return (
-    <div className="fixed left-0 right-0 bottom-[calc(70px+var(--safe-bottom))] z-40 px-3 pointer-events-none">
+    <div
+      className={`fixed left-0 right-0 z-40 px-3 pointer-events-none transition-[bottom] duration-200 ${
+        compactBottom
+          ? 'bottom-[max(14px,var(--safe-bottom))]'
+          : 'bottom-[calc(70px+var(--safe-bottom))]'
+      }`}
+    >
       <div
-        className={`pointer-events-auto mx-auto max-w-md rounded-[22px] overflow-hidden animate-timer-in transition-colors frosted-bar shadow-[0_14px_38px_rgba(0,0,0,0.68),inset_0_1px_0_rgba(255,255,255,0.12)] ${
-          isDone ? 'bg-[#112617]/88 animate-timer-done' : ''
+        className={`pointer-events-auto mx-auto max-w-md rounded-[22px] overflow-hidden animate-timer-in transition-colors frosted-bar border shadow-[0_14px_38px_rgba(0,0,0,0.68),inset_0_1px_0_rgba(255,255,255,0.12)] ${
+          isDone
+            ? 'bg-[#102416]/90 border-accent-green/30 animate-timer-done'
+            : 'border-white/[0.11]'
         }`}
       >
         <div className="px-3.5 py-2.5 flex items-center justify-between gap-2">
           <div className="flex items-center gap-2.5 min-w-0">
-            {/* Compact Circular SVG Countdown Ring */}
+            {/* Compact Circular Signal-Green Countdown Ring */}
             <div
               className="relative flex items-center justify-center shrink-0"
               style={{ width: ringSize, height: ringSize }}
@@ -114,7 +126,7 @@ export const FloatingRestTimer: React.FC<FloatingRestTimerProps> = ({
                       cy={ringSize / 2}
                       r={radius}
                       fill="none"
-                      stroke="rgba(255,255,255,0.12)"
+                      stroke="rgba(48,209,88,0.18)"
                       strokeWidth={ringStroke}
                     />
                     <circle
@@ -122,25 +134,37 @@ export const FloatingRestTimer: React.FC<FloatingRestTimerProps> = ({
                       cy={ringSize / 2}
                       r={radius}
                       fill="none"
-                      stroke="#0A84FF"
+                      stroke="#30D158"
                       strokeWidth={ringStroke}
                       strokeLinecap="round"
                       strokeDasharray={circumference}
                       strokeDashoffset={dashOffset}
                     />
                   </svg>
-                  <span className="absolute text-[10px] font-bold text-white tabular-nums">
-                    {mins}:{secs}
-                  </span>
+                  <Timer
+                    className="absolute h-4 w-4 text-accent-green"
+                    strokeWidth={2}
+                  />
                 </>
               )}
             </div>
 
             <div className="min-w-0">
-              <p className="text-[13px] font-semibold text-white truncate">
-                {isDone ? 'Pause beendet – bereit!' : 'Satzpause'}
-              </p>
-              <p className="text-[11px] text-ink-secondary truncate">
+              {isDone ? (
+                <p className="text-[14px] font-semibold text-accent-green truncate">
+                  {m.restTimer.doneReady}
+                </p>
+              ) : (
+                <div className="flex items-baseline gap-1.5 min-w-0">
+                  <span className="text-[17px] font-bold tracking-tight text-accent-green tabular-nums leading-none">
+                    {mins}:{secs}
+                  </span>
+                  <span className="text-[12px] font-medium text-white/70 truncate">
+                    {m.restTimer.pause}
+                  </span>
+                </div>
+              )}
+              <p className="text-[11px] text-ink-secondary truncate mt-0.5">
                 {timer.exerciseName}
               </p>
             </div>
@@ -156,13 +180,13 @@ export const FloatingRestTimer: React.FC<FloatingRestTimerProps> = ({
                 }
                 onToggleSound();
               }}
-              aria-label={soundEnabled ? 'Ton aus' : 'Ton an'}
-              className="flex h-8 w-8 items-center justify-center rounded-xl bg-white/[0.08] text-ink-secondary active:bg-white/[0.15]"
+              aria-label={soundEnabled ? m.restTimer.soundOff : m.restTimer.soundOn}
+              className="flex h-8 w-8 items-center justify-center rounded-full bg-white/[0.07] border border-white/[0.09] text-ink-secondary active:bg-white/[0.15]"
             >
               {soundEnabled ? (
-                <Volume2 className="h-4 w-4" strokeWidth={1.75} />
+                <Volume2 className="h-3.5 w-3.5" strokeWidth={1.75} />
               ) : (
-                <VolumeX className="h-4 w-4" strokeWidth={1.75} />
+                <VolumeX className="h-3.5 w-3.5" strokeWidth={1.75} />
               )}
             </button>
             {!isDone && (
@@ -173,7 +197,7 @@ export const FloatingRestTimer: React.FC<FloatingRestTimerProps> = ({
                     unlockAudio();
                     onAdjustSeconds(-15);
                   }}
-                  className="h-8 px-2.5 rounded-xl bg-white/[0.08] text-[12px] font-medium text-white tabular-nums active:bg-white/[0.16]"
+                  className="h-8 px-2.5 rounded-full bg-white/[0.07] border border-white/[0.09] text-[12px] font-medium text-white tabular-nums active:bg-white/[0.16]"
                 >
                   -15s
                 </button>
@@ -183,7 +207,7 @@ export const FloatingRestTimer: React.FC<FloatingRestTimerProps> = ({
                     unlockAudio();
                     onAdjustSeconds(15);
                   }}
-                  className="h-8 px-2.5 rounded-xl bg-white/[0.08] text-[12px] font-medium text-white tabular-nums active:bg-white/[0.16]"
+                  className="h-8 px-2.5 rounded-full bg-white/[0.07] border border-white/[0.09] text-[12px] font-medium text-white tabular-nums active:bg-white/[0.16]"
                 >
                   +15s
                 </button>
@@ -192,10 +216,10 @@ export const FloatingRestTimer: React.FC<FloatingRestTimerProps> = ({
             <button
               type="button"
               onClick={onDismiss}
-              aria-label="Timer schließen"
-              className="flex h-8 w-8 items-center justify-center rounded-xl bg-white/[0.08] text-ink-secondary active:bg-white/[0.16]"
+              aria-label={m.restTimer.closeTimer}
+              className="flex h-8 w-8 items-center justify-center rounded-full bg-white/[0.07] border border-white/[0.09] text-ink-secondary active:bg-white/[0.16]"
             >
-              <X className="h-4 w-4" strokeWidth={2} />
+              <X className="h-3.5 w-3.5" strokeWidth={2} />
             </button>
           </div>
         </div>

@@ -50,6 +50,7 @@ import {
 } from '../../engine/workoutActions';
 import {
   CIRCUMFERENCE_META,
+  type ActiveWorkout,
   type AppSettings,
   type BodyMetric,
   type CircumferenceKey,
@@ -62,6 +63,13 @@ import { ActivityRing } from '../ui/ActivityRing';
 import { ModalSheet } from '../ui/ModalSheet';
 import { NumberPadSheet } from '../ui/NumberPadSheet';
 import { StoneLookRow, type StoneTheme } from '../ui/StoneAppBackground';
+import {
+  formatLocaleDate,
+  getMeasureLabel,
+  localizeExerciseName,
+  localizeTemplateText,
+  useI18n,
+} from '../../i18n';
 
 interface HomeViewProps {
   templates: WorkoutTemplate[];
@@ -71,6 +79,8 @@ interface HomeViewProps {
   settings: AppSettings;
   stone?: StoneTheme;
   onOpenLook?: () => void;
+  activeWorkout?: ActiveWorkout | null;
+  onResumeWorkout?: () => void;
 }
 
 function isStandaloneMode(): boolean {
@@ -90,7 +100,10 @@ export const HomeView: React.FC<HomeViewProps> = ({
   settings,
   stone = 'graphite',
   onOpenLook,
+  activeWorkout = null,
+  onResumeWorkout,
 }) => {
+  const { m, language } = useI18n();
   const sortedTemplates = useMemo(
     () => [...templates].sort((a, b) => a.order - b.order),
     [templates],
@@ -516,10 +529,16 @@ export const HomeView: React.FC<HomeViewProps> = ({
       <header className="pt-1 flex items-center justify-between gap-3 cascade-1">
         <div className="min-w-0">
           <p className="text-[13px] font-medium text-ink-secondary capitalize">
-            {todayFullDate}
+            {language === 'en'
+              ? formatLocaleDate(new Date(), 'en', {
+                  weekday: 'long',
+                  month: 'long',
+                  day: 'numeric',
+                })
+              : todayFullDate}
           </p>
           <h1 className="text-[32px] font-bold tracking-[-0.04em] text-white leading-[1.15]">
-            Training
+            {m.home.title}
           </h1>
         </div>
 
@@ -535,22 +554,23 @@ export const HomeView: React.FC<HomeViewProps> = ({
         <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-2 min-w-0">
             <strong className="text-[14px] font-semibold text-white tabular-nums">
-              Wochenziel · {schedule.weekTarget}×
+              {m.home.weekGoal} · {schedule.weekTarget}×
             </strong>
             {streakStats.streakWeeks > 0 && (
               <span className="text-[12px] text-ink-secondary tabular-nums">
-                · {streakStats.streakWeeks} Wo. Serie
+                · {streakStats.streakWeeks}{' '}
+                {language === 'en' ? 'wk streak' : 'Wo. Serie'}
               </span>
             )}
           </div>
           <button
             type="button"
             onClick={() => setWeekPlannerOpen(true)}
-            className="inline-flex items-center gap-1.5 text-[13px] font-semibold active:opacity-70 transition-opacity"
+            className="inline-flex min-h-[40px] -my-2 px-1 items-center gap-1.5 text-[13px] font-semibold active:opacity-70 transition-opacity"
             style={{ color: 'var(--app-action)' }}
           >
             <CalendarDays className="h-4 w-4" />
-            Woche planen
+            {m.home.planWeek}
           </button>
         </div>
 
@@ -587,7 +607,11 @@ export const HomeView: React.FC<HomeViewProps> = ({
                     isHighlighted ? 'text-white' : 'text-ink-secondary'
                   }`}
                 >
-                  {day.shortLabel}
+                  {language === 'en'
+                    ? ({ Mo: 'Mon', Di: 'Tue', Mi: 'Wed', Do: 'Thu', Fr: 'Fri', Sa: 'Sat', So: 'Sun' }[
+                        day.shortLabel
+                      ] ?? day.shortLabel)
+                    : day.shortLabel}
                 </span>
                 <span
                   className={`mt-0.5 text-[13px] font-semibold tabular-nums ${
@@ -621,12 +645,24 @@ export const HomeView: React.FC<HomeViewProps> = ({
         </div>
 
         <div className="border-t border-white/[0.07] pt-2.5 text-[12px] leading-relaxed text-ink-secondary">
-          <strong className="font-medium text-white/90">{schedule.headline}</strong>
-          {schedule.subline ? ` · ${schedule.subline}` : ''}
+          <strong className="font-medium text-white/90">
+            {language === 'en'
+              ? schedule.todayMode === 'completed_today'
+                ? 'Done for today'
+                : schedule.todayMode === 'training_due'
+                  ? `Due today: ${localizeTemplateText(activeTemplate?.code ?? 'Workout', language)}`
+                  : schedule.todayMode === 'weekend_free'
+                    ? 'Weekend rest'
+                    : 'Recovery day'
+              : schedule.headline}
+          </strong>
+          {language === 'de' && schedule.subline ? ` · ${schedule.subline}` : ''}
         </div>
         {undoShiftSnapshot && (
           <div className="flex items-center justify-between gap-2 pt-0.5 text-[12px]" role="status">
-            <span className="text-ink-secondary">Termin verschoben</span>
+            <span className="text-ink-secondary">
+              {language === 'en' ? 'Session shifted' : 'Termin verschoben'}
+            </span>
             <button
               type="button"
               onClick={() => void handleUndoShift()}
@@ -634,7 +670,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
               style={{ color: 'var(--app-action)' }}
             >
               <RotateCcw className="h-3.5 w-3.5" />
-              Rückgängig
+              {m.home.undo}
             </button>
           </div>
         )}
@@ -722,8 +758,76 @@ export const HomeView: React.FC<HomeViewProps> = ({
           </div>
         )}
 
-      {/* HERO WORKOUT CARD: 1:1 Labor Layout with Main-App Blurred Glass Surface */}
-      {activeTemplate && (
+      {/* LIVE SESSION CARD (replaces Hero Card while a workout is minimized) */}
+      {activeWorkout && onResumeWorkout ? (
+        (() => {
+          const runningTemplate = templates.find(
+            (t) => t.id === activeWorkout.templateId,
+          );
+          const doneSets = activeWorkout.exercises.reduce(
+            (sum, ex) => sum + ex.sets.filter((s) => s.completed).length,
+            0,
+          );
+          const totalSets = activeWorkout.exercises.reduce(
+            (sum, ex) => sum + ex.sets.length,
+            0,
+          );
+          const currentEx =
+            activeWorkout.exercises[activeWorkout.currentExerciseIndex];
+          const currentExName = currentEx
+            ? localizeExerciseName(
+                currentEx.exerciseId,
+                exercisesMap.get(currentEx.exerciseId)?.name ?? currentEx.exerciseId,
+                language,
+              )
+            : undefined;
+
+          return (
+            <section
+              className="apple-surface rounded-[28px] p-5 space-y-4 cascade-3"
+              style={{
+                backgroundImage:
+                  'radial-gradient(120% 90% at 100% 0%, rgba(48, 209, 88, 0.14), transparent 62%)',
+              }}
+            >
+              <div className="space-y-1">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="inline-flex items-center gap-2 text-[11px] font-semibold uppercase tracking-[0.12em] text-accent-green">
+                    <span className="relative flex h-2 w-2">
+                      <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-accent-green opacity-60" />
+                      <span className="relative inline-flex rounded-full h-2 w-2 bg-accent-green" />
+                    </span>
+                    {m.home.liveRunning}
+                  </span>
+                  <span className="text-[12px] font-medium text-ink-secondary tabular-nums">
+                    {doneSets}/{totalSets} {m.common.setPlural}
+                  </span>
+                </div>
+
+                <h2 className="pt-0.5 text-[24px] font-bold tracking-[-0.03em] text-white leading-tight">
+                  {runningTemplate
+                    ? localizeTemplateText(runningTemplate.code, language)
+                    : m.home.liveRunning}
+                </h2>
+                {currentExName && (
+                  <p className="text-[13px] text-ink-secondary truncate">
+                    {m.home.currentExercise}: {currentExName}
+                  </p>
+                )}
+              </div>
+
+              <button
+                type="button"
+                onClick={onResumeWorkout}
+                className="w-full h-[50px] rounded-full bg-accent-green text-[15px] font-semibold text-black flex items-center justify-center gap-2 shadow-[0_8px_24px_rgba(48,209,88,0.22)] active:scale-[0.98] transition-transform"
+              >
+                <Play className="h-4 w-4 fill-current" />
+                {m.home.resume}
+              </button>
+            </section>
+          );
+        })()
+      ) : activeTemplate ? (
         <section
           className="apple-surface rounded-[28px] p-5 space-y-4 cascade-3"
           style={{
@@ -744,34 +848,42 @@ export const HomeView: React.FC<HomeViewProps> = ({
                 }}
               >
                 {schedule.todayMode === 'completed_today'
-                  ? 'Heute erledigt'
+                  ? language === 'en'
+                    ? 'Done today'
+                    : 'Heute erledigt'
                   : isRestOrDoneMode
                     ? schedule.todayMode === 'weekend_free'
-                      ? 'Wochenend-Pause'
-                      : 'Regenerationstag'
+                      ? language === 'en'
+                        ? 'Weekend rest'
+                        : 'Wochenend-Pause'
+                      : language === 'en'
+                        ? 'Recovery day'
+                        : 'Regenerationstag'
                     : activeTemplate.id === settings.nextTemplateId
-                      ? 'Heute fällig'
-                      : 'Ausgewählt'}
+                      ? m.home.dueToday
+                      : language === 'en'
+                        ? 'Selected'
+                        : 'Ausgewählt'}
               </span>
 
-              <div className="flex items-center gap-3">
+              <div className="flex items-center gap-2">
                 {!isRestOrDoneMode && (
                   <button
                     type="button"
                     onClick={() => void handleDominoShiftToday()}
-                    className="inline-flex items-center gap-1.5 text-[13px] font-semibold active:opacity-70 transition-opacity"
+                    className="inline-flex min-h-[40px] -my-2 px-1.5 items-center gap-1.5 text-[13px] font-semibold active:opacity-70 transition-opacity"
                     style={{ color: 'var(--app-action)' }}
                   >
                     <CalendarRange className="h-3.5 w-3.5" />
-                    Verschieben
+                    {m.home.shift}
                   </button>
                 )}
                 <button
                   type="button"
                   onClick={() => setPickerOpen(true)}
-                  className="inline-flex items-center gap-1 text-[13px] font-medium text-ink-secondary active:opacity-70 transition-opacity"
+                  className="inline-flex min-h-[40px] -my-2 px-1.5 items-center gap-1 text-[13px] font-medium text-ink-secondary active:opacity-70 transition-opacity"
                 >
-                  Wechseln
+                  {m.home.switchUnit}
                   <ChevronDown className="h-3.5 w-3.5" />
                 </button>
               </div>
@@ -779,20 +891,25 @@ export const HomeView: React.FC<HomeViewProps> = ({
 
             {isRestOrDoneMode && (
               <p className="text-[12.5px] text-ink-secondary">
-                Nächste Einheit · {schedule.nextUpcomingDayLabel}
+                {m.home.nextSession} · {schedule.nextUpcomingDayLabel}
               </p>
             )}
 
             <h2 className="pt-0.5 text-[25px] font-bold tracking-[-0.03em] text-white leading-tight">
-              {activeTemplate.code}
+              {localizeTemplateText(activeTemplate.code, language)}
             </h2>
-            <p className="text-[13.5px] text-ink-secondary">{activeTemplate.title}</p>
+            {activeTemplate.title &&
+              activeTemplate.title.trim() !== activeTemplate.code.trim() && (
+                <p className="text-[13.5px] text-ink-secondary">
+                  {localizeTemplateText(activeTemplate.title, language)}
+                </p>
+              )}
 
             {/* Compact Labor Metrics Strip */}
             <div className="pt-2 flex flex-wrap items-center gap-x-3.5 gap-y-1 text-[12.5px] text-ink-secondary tabular-nums">
               <span className="inline-flex items-center gap-1.5">
                 <Clock3 className="h-3.5 w-3.5 opacity-80" />~
-                {estimateWorkoutMinutes(activeTemplate.slots, sessionMode)} Min.
+                {estimateWorkoutMinutes(activeTemplate.slots, sessionMode)} {m.common.minShort}
               </span>
               <span className="inline-flex items-center gap-1.5">
                 <Layers className="h-3.5 w-3.5 opacity-80" />
@@ -800,9 +917,11 @@ export const HomeView: React.FC<HomeViewProps> = ({
                   (sum, slot) => sum + resolveSlotForSessionMode(slot, sessionMode).targetSets,
                   0,
                 )}{' '}
-                Sätze
+                {m.common.setPlural}
               </span>
-              <span>{activeTemplate.slots.length} Übungen</span>
+              <span>
+                {activeTemplate.slots.length} {m.common.exercises}
+              </span>
               {lastPerformedForTemplate && <span>· {lastPerformedForTemplate}</span>}
             </div>
           </div>
@@ -818,7 +937,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
                   : 'text-ink-secondary'
               }`}
             >
-              Normal
+              {m.home.normal}
             </button>
             <button
               type="button"
@@ -830,7 +949,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
               }`}
             >
               <Moon className="h-3 w-3" />
-              Wenig Schlaf
+              {m.home.lowSleep}
             </button>
             <button
               type="button"
@@ -850,7 +969,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
               }
             >
               <Zap className="h-3 w-3" />
-              Express
+              {m.home.express}
             </button>
           </div>
 
@@ -859,7 +978,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
             <div className="rounded-2xl bg-black/35 border border-white/[0.06] px-3.5 py-2.5 space-y-1.5">
               <div className="flex items-center gap-1.5 text-[12px] font-semibold text-white/90">
                 <Target className="h-3.5 w-3.5 text-accent-green" />
-                Heute in Reichweite
+                {m.home.inReach}
               </div>
               {todayMissions.map((m) => (
                 <div
@@ -901,7 +1020,11 @@ export const HomeView: React.FC<HomeViewProps> = ({
                         {idx + 1}
                       </span>
                       <span className="text-white/95 truncate">
-                        {ex?.name ?? slot.primaryExerciseId}
+                        {localizeExerciseName(
+                          slot.primaryExerciseId,
+                          ex?.name ?? slot.primaryExerciseId,
+                          language,
+                        )}
                       </span>
                     </div>
                     <span className="shrink-0 text-[12px] text-ink-secondary tabular-nums">
@@ -919,8 +1042,8 @@ export const HomeView: React.FC<HomeViewProps> = ({
                 className="inline-flex min-h-10 items-center gap-1.5 text-[12.5px] font-medium text-ink-secondary active:opacity-75"
               >
                 {exercisePreviewExpanded
-                  ? 'Weniger anzeigen'
-                  : `Mehr anzeigen (${activeTemplate.slots.length - 3})`}
+                  ? m.home.showLess
+                  : `${m.home.showMore} (${activeTemplate.slots.length - 3})`}
                 {exercisePreviewExpanded ? (
                   <ChevronUp className="h-3.5 w-3.5" />
                 ) : (
@@ -948,9 +1071,11 @@ export const HomeView: React.FC<HomeViewProps> = ({
                   style={{ color: 'var(--app-action)' }}
                 />
                 <div>
-                  <p className="text-[13px] font-medium text-white">Startlast anpassen</p>
+                  <p className="text-[13px] font-medium text-white">{m.home.comebackTitle}</p>
                   <p className="text-[11px] text-ink-secondary">
-                    Nach {comebackInfo.daysPaused} Tagen Pause · optional
+                    {language === 'en'
+                      ? `After ${comebackInfo.daysPaused} days off · optional`
+                      : `Nach ${comebackInfo.daysPaused} Tagen Pause · optional`}
                   </p>
                 </div>
               </div>
@@ -958,7 +1083,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
                 className="text-[12px] font-semibold"
                 style={{ color: 'var(--app-action)' }}
               >
-                {isComebackActive ? 'Aktiv' : 'Aus'}
+                {isComebackActive ? m.home.comebackActive : m.home.comebackOff}
               </span>
             </button>
           )}
@@ -984,7 +1109,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
               className="w-full h-[50px] rounded-full bg-white/[0.11] border border-white/[0.12] text-[15px] font-semibold text-white flex items-center justify-center gap-2 active:scale-[0.98] transition-transform"
             >
               <Play className="h-4 w-4 fill-current" />
-              Trotzdem heute vorziehen
+              {m.home.pullForward}
             </button>
           ) : (
             <button
@@ -993,11 +1118,11 @@ export const HomeView: React.FC<HomeViewProps> = ({
               className="w-full h-[52px] rounded-full bg-white text-[15.5px] font-semibold text-black flex items-center justify-center gap-2 shadow-[0_8px_24px_rgba(255,255,255,0.12)] active:scale-[0.98] transition-transform"
             >
               <Play className="h-4 w-4 fill-current" />
-              Training starten
+              {m.home.startTraining}
             </button>
           )}
         </section>
-      )}
+      ) : null}
 
       {/* Clean Borderless Körper-Check-In */}
       <section className="apple-surface rounded-[24px] p-4 space-y-2.5 cascade-4">
@@ -1005,12 +1130,12 @@ export const HomeView: React.FC<HomeViewProps> = ({
           <div className="flex items-center gap-2">
             <Scale className="h-4 w-4 text-ink-secondary" />
             <h3 className="text-[16px] font-semibold text-white">
-              Körper-Check-In
+              {m.home.bodyCheckIn}
             </h3>
           </div>
           {weightSummary.current7dAvg !== null && (
             <span className="text-[12px] text-ink-secondary tabular-nums">
-              7-Tage-Ø {formatWeight(weightSummary.current7dAvg)} kg
+              {m.home.sevenDayAvg} {formatWeight(weightSummary.current7dAvg)} kg
             </span>
           )}
         </div>
@@ -1021,13 +1146,17 @@ export const HomeView: React.FC<HomeViewProps> = ({
             onClick={() => setPadTarget('weight')}
             className="w-full py-2.5 flex items-center justify-between text-left active:opacity-75"
           >
-            <span className="text-[14px] text-ink-secondary">Gewicht heute</span>
+            <span className="text-[14px] text-ink-secondary">
+              {language === 'en' ? 'Weight today' : 'Gewicht heute'}
+            </span>
             <span className="text-[16px] font-semibold text-white tabular-nums">
               {todayMetric?.weightKg
                 ? `${formatWeight(todayMetric.weightKg)} kg`
                 : weightSummary.latestRawKg
                   ? `${formatWeight(weightSummary.latestRawKg)} kg`
-                  : 'Eintragen'}
+                  : language === 'en'
+                    ? 'Log'
+                    : 'Eintragen'}
             </span>
           </button>
 
@@ -1037,7 +1166,8 @@ export const HomeView: React.FC<HomeViewProps> = ({
             className="w-full py-2.5 flex items-center justify-between text-left active:opacity-75"
           >
             <span className="text-[14px] text-ink-secondary">
-              {focusMeasureMeta.shortLabel} (alle 2–4 Wo.)
+              {getMeasureLabel(focusMeasure, language)}{' '}
+              {language === 'en' ? '(every 2–4 wks)' : '(alle 2–4 Wo.)'}
             </span>
             <span className="text-[16px] font-semibold text-white tabular-nums">
               {(focusMeasure === 'waist'
@@ -1052,7 +1182,9 @@ export const HomeView: React.FC<HomeViewProps> = ({
                   ? `${formatWeight(latestFocusMeasureVal)} cm`
                   : focusMeasure === 'waist' && waistSummary.latestWaistCm
                     ? `${formatWeight(waistSummary.latestWaistCm)} cm`
-                    : 'Eintragen'}
+                    : language === 'en'
+                      ? 'Log'
+                      : 'Eintragen'}
             </span>
           </button>
         </div>
@@ -1064,8 +1196,12 @@ export const HomeView: React.FC<HomeViewProps> = ({
       <ModalSheet
         open={pickerOpen}
         onClose={() => setPickerOpen(false)}
-        title="Trainingseinheit wählen"
-        subtitle="Der Kalender oben passt sich sofort an und schiebt die verdrängte Einheit auf den nächsten Trainingstag."
+        title={language === 'en' ? 'Choose workout session' : 'Trainingseinheit wählen'}
+        subtitle={
+          language === 'en'
+            ? 'Your weekly schedule updates automatically and shifts the replaced session to the next day.'
+            : 'Der Kalender oben passt sich sofort an und schiebt die verdrängte Einheit auf den nächsten Trainingstag.'
+        }
       >
         <div className="space-y-2 pb-2">
           {sortedTemplates.map((tpl) => {
@@ -1079,29 +1215,42 @@ export const HomeView: React.FC<HomeViewProps> = ({
                   void handleSelectTemplateForToday(tpl.id, true);
                   setPickerOpen(false);
                 }}
-                className={`w-full rounded-2xl p-3.5 text-left flex items-center justify-between transition-colors ${
-                  isSelected ? 'bg-accent-blue/15' : 'bg-white/[0.06]'
-                }`}
+                className="w-full rounded-2xl p-3.5 text-left flex items-center justify-between transition-colors"
+                style={{
+                  backgroundColor: isSelected
+                    ? 'rgba(var(--app-action-rgb), 0.15)'
+                    : 'rgba(255, 255, 255, 0.06)',
+                }}
               >
                 <div>
                   <div className="flex items-center gap-2">
                     <span className="text-[15px] font-semibold text-white">
-                      {tpl.code}
+                      {localizeTemplateText(tpl.code, language)}
                     </span>
                     {queueIdx === 0 && (
-                      <span className="rounded-full bg-accent-blue/20 px-2 py-0.5 text-[10px] font-semibold text-accent-blue">
-                        Dran
+                      <span
+                        className="rounded-full px-2 py-0.5 text-[10px] font-semibold"
+                        style={{
+                          backgroundColor: 'rgba(var(--app-action-rgb), 0.2)',
+                          color: 'var(--app-action)',
+                        }}
+                      >
+                        {language === 'en' ? 'Up next' : 'Dran'}
                       </span>
                     )}
                     {queueIdx === 1 && (
                       <span className="rounded-full bg-white/[0.08] px-2 py-0.5 text-[10px] font-medium text-ink-secondary">
-                        Danach
+                        {language === 'en' ? 'After' : 'Danach'}
                       </span>
                     )}
                   </div>
-                  <p className="text-[13px] text-ink-secondary">{tpl.title}</p>
+                  {tpl.title && tpl.title.trim() !== tpl.code.trim() && (
+                    <p className="text-[13px] text-ink-secondary">
+                      {localizeTemplateText(tpl.title, language)}
+                    </p>
+                  )}
                 </div>
-                {isSelected && <Check className="h-5 w-5 text-accent-blue" />}
+                {isSelected && <Check className="h-5 w-5" style={{ color: 'var(--app-action)' }} />}
               </button>
             );
           })}
@@ -1112,7 +1261,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
       <ModalSheet
         open={weekPlannerOpen}
         onClose={() => setWeekPlannerOpen(false)}
-        title="Woche planen"
+        title={m.home.planWeek}
       >
         <div className="space-y-5 pb-1">
           {/* 7 Circular Apple Clock-Style Day Toggles */}
@@ -1141,7 +1290,11 @@ export const HomeView: React.FC<HomeViewProps> = ({
                             : 'text-ink-secondary'
                       }`}
                     >
-                      {day.shortLabel}
+                      {language === 'en'
+                        ? ({ Mo: 'Mon', Di: 'Tue', Mi: 'Wed', Do: 'Thu', Fr: 'Fri', Sa: 'Sat', So: 'Sun' }[
+                            day.shortLabel
+                          ] ?? day.shortLabel)
+                        : day.shortLabel}
                     </span>
                     <span
                       className={`flex h-9 w-9 items-center justify-center rounded-full text-[13px] font-semibold tabular-nums transition-colors ${
@@ -1169,21 +1322,29 @@ export const HomeView: React.FC<HomeViewProps> = ({
             {schedule.balance.isBalanced ? (
               <p className="text-center text-[12px] text-ink-secondary tabular-nums">
                 {schedule.balance.totalSessions === 0
-                  ? 'Keine Einheiten geplant · Tage oben antippen'
-                  : `${schedule.balance.totalSessions} ${
-                      schedule.balance.totalSessions === 1
-                        ? 'Einheit'
-                        : 'Einheiten'
-                    } · ${schedule.balance.torsoCount}× Oberkörper, ${
-                      schedule.balance.limbsCount
-                    }× Unterkörper`}
+                  ? language === 'en'
+                    ? 'No sessions planned · tap days above'
+                    : 'Keine Einheiten geplant · Tage oben antippen'
+                  : language === 'en'
+                    ? `${schedule.balance.totalSessions} ${schedule.balance.totalSessions === 1 ? 'session' : 'sessions'} · ${schedule.balance.torsoCount}× upper, ${schedule.balance.limbsCount}× lower`
+                    : `${schedule.balance.totalSessions} ${
+                        schedule.balance.totalSessions === 1
+                          ? 'Einheit'
+                          : 'Einheiten'
+                      } · ${schedule.balance.torsoCount}× Oberkörper, ${
+                        schedule.balance.limbsCount
+                      }× Unterkörper`}
               </p>
             ) : (
               <div className="flex items-center justify-between gap-3 rounded-2xl bg-black/40 px-3.5 py-2.5">
                 <p className="text-[12px] text-accent-amber leading-snug">
                   {schedule.balance.hasBackToBackSameCategory
-                    ? 'Gleiche Muskelgruppe an 2 Tagen in Folge'
-                    : `${schedule.balance.torsoCount}× Oberkörper vs. ${schedule.balance.limbsCount}× Unterkörper`}
+                    ? language === 'en'
+                      ? 'Same muscle group on 2 consecutive days'
+                      : 'Gleiche Muskelgruppe an 2 Tagen in Folge'
+                    : language === 'en'
+                      ? `${schedule.balance.torsoCount}× upper vs. ${schedule.balance.limbsCount}× lower`
+                      : `${schedule.balance.torsoCount}× Oberkörper vs. ${schedule.balance.limbsCount}× Unterkörper`}
                 </p>
                 {currentOpenDateKeys.length > 0 && (
                   <button
@@ -1191,7 +1352,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
                     onClick={() => void handleAutoBalanceWeek()}
                     className="shrink-0 text-[12px] font-semibold text-white active:opacity-70"
                   >
-                    Ausbalancieren
+                    {language === 'en' ? 'Auto-balance' : 'Ausbalancieren'}
                   </button>
                 )}
               </div>

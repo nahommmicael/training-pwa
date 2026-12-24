@@ -172,8 +172,8 @@ button {
 
 .workout-mode-background {
   background:
-    radial-gradient(120% 42% at 50% 0%, rgba(86, 101, 130, 0.12), transparent 82%),
-    #050507;
+    radial-gradient(120% 42% at 50% 0%, rgba(var(--app-action-rgb, 126, 178, 232), 0.14), transparent 82%),
+    linear-gradient(180deg, #0b0c0f 0%, #07080a 100%);
 }
 
 /* Frosted Blur Glass Surface */

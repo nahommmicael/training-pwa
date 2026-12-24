@@ -15,7 +15,7 @@ export const BottomTabBar: React.FC<BottomTabBarProps> = ({
   hasActiveWorkout,
   onChange,
 }) => {
-  const { m, language } = useI18n();
+  const { m } = useI18n();
   const tabs: Array<{
     id: AppTab;
     label: string;
@@ -23,7 +23,7 @@ export const BottomTabBar: React.FC<BottomTabBarProps> = ({
   }> = [
     {
       id: 'training',
-      label: hasActiveWorkout ? (language === 'en' ? 'Active' : 'Aktiv') : m.tabs.training,
+      label: hasActiveWorkout ? m.tabs.active : m.tabs.training,
       icon: Dumbbell,
     },
     { id: 'progress', label: m.tabs.progress, icon: BarChart3 },

@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { Award, CheckCircle2, Flame, TrendingUp } from 'lucide-react';
 import { formatWeight } from '../../engine/progression';
 import type { WorkoutLog } from '../../types/training';
+import { useI18n } from '../../i18n';
 import { ActivityRing } from '../ui/ActivityRing';
 import { ModalSheet } from '../ui/ModalSheet';
 import { RollingNumber } from '../ui/RollingNumber';
@@ -28,6 +29,7 @@ export const WorkoutSummaryModal: React.FC<WorkoutSummaryModalProps> = ({
   summary,
   onClose,
 }) => {
+  const { m, language, locale } = useI18n();
   const [ringCount, setRingCount] = useState(0);
 
   useEffect(() => {
@@ -47,7 +49,7 @@ export const WorkoutSummaryModal: React.FC<WorkoutSummaryModalProps> = ({
     <ModalSheet
       open={Boolean(summary)}
       onClose={onClose}
-      title="Einheit abgeschlossen"
+      title={m.summary.title}
       subtitle={log.templateTitle}
     >
       <div className="space-y-4 pb-2">
@@ -59,12 +61,14 @@ export const WorkoutSummaryModal: React.FC<WorkoutSummaryModalProps> = ({
             </div>
             <div>
               <p className="text-[15px] font-semibold text-white">
-                Sauber durchgezogen
+                {m.summary.greatJob}
               </p>
               <p className="text-[12px] text-ink-secondary">
                 {summary.weekCompletedCount >= 4
-                  ? 'Wochenziel 4/4 komplett!'
-                  : `Wochen-Ring auf ${summary.weekCompletedCount} von 4`}
+                  ? m.summary.weekGoalComplete
+                  : language === 'en'
+                    ? `Weekly ring at ${summary.weekCompletedCount} of 4`
+                    : `Wochen-Ring auf ${summary.weekCompletedCount} von 4`}
               </p>
             </div>
           </div>
@@ -74,21 +78,21 @@ export const WorkoutSummaryModal: React.FC<WorkoutSummaryModalProps> = ({
         {/* Rolling Numbers Stats */}
         <div className="grid grid-cols-3 gap-2">
           <div className="rounded-2xl bg-white/[0.06] p-3 text-center">
-            <p className="text-[11px] text-ink-secondary">Dauer</p>
+            <p className="text-[11px] text-ink-secondary">{m.summary.duration}</p>
             <p className="mt-0.5 text-[18px] font-semibold text-white">
-              <RollingNumber value={minutes} suffix=" Min." />
+              <RollingNumber value={minutes} suffix={` ${m.common.minShort}`} />
             </p>
           </div>
           <div className="rounded-2xl bg-white/[0.06] p-3 text-center">
             <p className="text-[11px] text-ink-secondary">
-              {log.totalSets === 1 ? 'Satz' : 'Sätze'}
+              {log.totalSets === 1 ? m.common.setSingular : m.common.setPlural}
             </p>
             <p className="mt-0.5 text-[18px] font-semibold text-white">
               <RollingNumber value={log.totalSets} />
             </p>
           </div>
           <div className="rounded-2xl bg-white/[0.06] p-3 text-center">
-            <p className="text-[11px] text-ink-secondary">Volumen</p>
+            <p className="text-[11px] text-ink-secondary">{m.summary.volume}</p>
             <p className="mt-0.5 text-[18px] font-semibold text-white">
               <RollingNumber value={log.totalVolumeKg} suffix=" kg" />
             </p>
@@ -100,10 +104,12 @@ export const WorkoutSummaryModal: React.FC<WorkoutSummaryModalProps> = ({
           <div className="rounded-2xl bg-accent-green/12 px-3.5 py-2.5 flex items-center justify-between">
             <span className="inline-flex items-center gap-2 text-[13px] font-medium text-white">
               <Flame className="h-4 w-4 text-accent-green" />
-              Duell gegen letztes Mal
+              {m.summary.ghostDuel}
             </span>
             <span className="text-[13px] font-semibold text-accent-green tabular-nums">
-              {ghostWinsCount} {ghostWinsCount === 1 ? 'Satz' : 'Sätze'} stärker
+              {ghostWinsCount}{' '}
+              {ghostWinsCount === 1 ? m.common.setSingular : m.common.setPlural}{' '}
+              {m.summary.stronger}
             </span>
           </div>
         )}
@@ -126,7 +132,7 @@ export const WorkoutSummaryModal: React.FC<WorkoutSummaryModalProps> = ({
                 }`}
               />
               <p className="text-[13px] font-medium text-white truncate">
-                Zur letzten {log.templateTitle.split('·')[0].trim()}
+                {m.summary.vsLast} {log.templateTitle.split('·')[0].trim()}
               </p>
             </div>
             <span
@@ -137,7 +143,7 @@ export const WorkoutSummaryModal: React.FC<WorkoutSummaryModalProps> = ({
               }`}
             >
               {comparison.volumeDeltaKg >= 0 ? '+' : ''}
-              {comparison.volumeDeltaKg.toLocaleString('de-DE')} kg (
+              {comparison.volumeDeltaKg.toLocaleString(locale)} kg (
               {comparison.volumeDeltaPct >= 0 ? '+' : ''}
               {comparison.volumeDeltaPct} %)
             </span>
@@ -148,7 +154,7 @@ export const WorkoutSummaryModal: React.FC<WorkoutSummaryModalProps> = ({
         {comparison.newlyGreenMuscles.length > 0 && (
           <div className="rounded-2xl bg-[#112316] px-3.5 py-3 space-y-1.5">
             <p className="text-[12px] font-semibold text-accent-green">
-              Wochenziel jetzt im grünen Bereich
+              {m.summary.newlyGreen}
             </p>
             <div className="flex flex-wrap gap-1.5">
               {comparison.newlyGreenMuscles.map((muscle) => (
@@ -168,7 +174,7 @@ export const WorkoutSummaryModal: React.FC<WorkoutSummaryModalProps> = ({
             <div className="flex items-center gap-2 text-accent-green">
               <Award className="h-4 w-4" />
               <p className="text-[13px] font-semibold">
-                Neue Bestleistungen heute ({prs.length})
+                {m.summary.newPrs} ({prs.length})
               </p>
             </div>
             {prs.map((pr) => (
@@ -192,7 +198,7 @@ export const WorkoutSummaryModal: React.FC<WorkoutSummaryModalProps> = ({
           onClick={onClose}
           className="w-full h-[52px] rounded-full bg-white text-[16px] font-semibold text-black active:scale-[0.98] transition-transform"
         >
-          Fertig
+          {m.common.done}
         </button>
       </div>
     </ModalSheet>

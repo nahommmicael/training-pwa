@@ -46,6 +46,7 @@ export function App() {
   const [summary, setSummary] = useState<WorkoutSummaryData | null>(null);
   const [stone, setStone] = useState<StoneTheme>(() => loadStoneTheme());
   const [lookOpen, setLookOpen] = useState(false);
+  const [workoutMinimized, setWorkoutMinimized] = useState(false);
   const [onboardingMode, setOnboardingMode] = useState<'closed' | 'manual'>('closed');
   const [designLabOpen, setDesignLabOpen] = useState<boolean>(() => {
     if (typeof window === 'undefined') return false;
@@ -85,7 +86,25 @@ export function App() {
   const progressProfile =
     settings.activeProfileId ?? (profileIds?.length === 1 ? profileIds[0] : undefined);
   const hasActiveWorkout = Boolean(activeWorkout);
-  const isActiveWorkoutScreen = activeTab === 'training' && hasActiveWorkout;
+  const isActiveWorkoutScreen = activeTab === 'training' && hasActiveWorkout && !workoutMinimized;
+
+  useEffect(() => {
+    if (!hasActiveWorkout) setWorkoutMinimized(false);
+  }, [hasActiveWorkout]);
+
+  const handleTabChange = useCallback(
+    (tab: AppTab) => {
+      if (tab === 'training' && hasActiveWorkout) {
+        if (activeTab === 'training') {
+          setWorkoutMinimized((prev) => !prev);
+        } else {
+          setWorkoutMinimized(false);
+        }
+      }
+      setActiveTab(tab);
+    },
+    [activeTab, hasActiveWorkout],
+  );
   const hasExistingData = logs.length > 0 || bodyMetrics.length > 0 || hasActiveWorkout;
   const onboardingDataReady =
     seeded && rawLogs !== undefined && rawBodyMetrics !== undefined && activeProfile !== undefined;
@@ -108,7 +127,7 @@ export function App() {
   // Always reset scroll position to top on tab switch or workout start/finish
   useEffect(() => {
     window.scrollTo({ top: 0, left: 0, behavior: 'auto' });
-  }, [activeTab, hasActiveWorkout]);
+  }, [activeTab, hasActiveWorkout, workoutMinimized]);
 
   const exercisesMap = useMemo(() => {
     const map = new Map<string, Exercise>();
@@ -270,7 +289,7 @@ export function App() {
         ) : (
           <>
             {activeTab === 'training' &&
-              (activeWorkout ? (
+              (activeWorkout && !workoutMinimized ? (
                 <ActiveWorkoutView
                   active={activeWorkout}
                   templates={templates}
@@ -278,6 +297,7 @@ export function App() {
                   allExercises={exercises}
                   logs={logs}
                   userBodyweightKg={userBodyweightKg}
+                  onMinimize={() => setWorkoutMinimized(true)}
                   onRequestFinish={handleFinishWorkout}
                   onDiscardWorkout={handleDiscardWorkout}
                 />
@@ -290,6 +310,8 @@ export function App() {
                   settings={settings}
                   stone={stone}
                   onOpenLook={() => setLookOpen(true)}
+                  activeWorkout={activeWorkout ?? null}
+                  onResumeWorkout={() => setWorkoutMinimized(false)}
                 />
               ))}
 
@@ -330,16 +352,19 @@ export function App() {
             timer={activeWorkout?.restTimer ?? null}
             soundEnabled={settings.soundEnabled}
             soundVolume={settings.soundVolume ?? 0.75}
+            compactBottom={isActiveWorkoutScreen}
             onAdjustSeconds={handleAdjustRestTimer}
             onDismiss={handleDismissTimer}
             onToggleSound={handleToggleSound}
           />
 
-          <BottomTabBar
-            activeTab={activeTab}
-            hasActiveWorkout={Boolean(activeWorkout)}
-            onChange={setActiveTab}
-          />
+          {!isActiveWorkoutScreen && (
+            <BottomTabBar
+              activeTab={activeTab}
+              hasActiveWorkout={Boolean(activeWorkout)}
+              onChange={handleTabChange}
+            />
+          )}
         </>
       )}
 
