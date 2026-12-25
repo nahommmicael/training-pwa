@@ -43,10 +43,23 @@ import {
   type WorkoutTemplate,
 } from '../../types/training';
 import { ModalSheet } from '../ui/ModalSheet';
-import { StoneLookRow, type StoneTheme } from '../ui/StoneAppBackground';
+import { MotionDetails } from '../ui/MotionDetails';
+import {
+  STONE_LABELS,
+  STONE_LABELS_EN,
+  STONE_ORDER,
+  StoneLookRow,
+  type StoneTheme,
+} from '../ui/StoneAppBackground';
 import { CloudAccountSection } from './CloudAccountSection';
 import { PreferredFreeDaysPicker } from '../ui/PreferredFreeDaysPicker';
 import type { DemoProfileKind } from '../progress/demoProfiles';
+import {
+  PREVIEW_SANDBOX_ENABLED,
+  type PreviewAtlasMode,
+  type PreviewBodyModel,
+  type PreviewLoadPreset,
+} from '../../config/previewFlags';
 import {
   getMuscleLabel,
   localizeExerciseName,
@@ -61,6 +74,7 @@ interface PlanAndDataViewProps {
   exercisesMap: Map<string, Exercise>;
   settings: AppSettings;
   stone: StoneTheme;
+  onSelectStone?: (stone: StoneTheme) => void;
   bodyForm?: 'male' | 'female' | 'neutral';
   onChangeBodyForm?: (form: 'male' | 'female' | 'neutral') => void;
   devPrestigeTier?: number | null;
@@ -69,6 +83,14 @@ interface PlanAndDataViewProps {
   onPlayOnboardingReveal?: () => void;
   demoMode?: DemoProfileKind;
   onChangeDemoMode?: (mode: DemoProfileKind) => void;
+  previewBodyModel?: PreviewBodyModel;
+  onChangePreviewBodyModel?: (model: PreviewBodyModel) => void;
+  previewAtlasMode?: PreviewAtlasMode;
+  onChangePreviewAtlasMode?: (mode: PreviewAtlasMode) => void;
+  previewLoadPreset?: PreviewLoadPreset;
+  onChangePreviewLoadPreset?: (preset: PreviewLoadPreset) => void;
+  hasAnyPreviewOverride?: boolean;
+  onResetPreview?: () => void;
   onOpenLook?: () => void;
   onOpenDesignLab?: () => void;
   onOpenOnboarding?: () => void;
@@ -84,6 +106,7 @@ export const PlanAndDataView: React.FC<PlanAndDataViewProps> = ({
   exercisesMap,
   settings,
   stone,
+  onSelectStone,
   bodyForm = 'neutral',
   onChangeBodyForm,
   devPrestigeTier = null,
@@ -92,6 +115,14 @@ export const PlanAndDataView: React.FC<PlanAndDataViewProps> = ({
   onPlayOnboardingReveal,
   demoMode = 'real',
   onChangeDemoMode,
+  previewBodyModel = 'auto',
+  onChangePreviewBodyModel,
+  previewAtlasMode = 'auto',
+  onChangePreviewAtlasMode,
+  previewLoadPreset = 'auto',
+  onChangePreviewLoadPreset,
+  hasAnyPreviewOverride = false,
+  onResetPreview,
   onOpenLook,
   onOpenDesignLab,
   onOpenOnboarding,
@@ -761,8 +792,8 @@ export const PlanAndDataView: React.FC<PlanAndDataViewProps> = ({
           </div>
         )}
 
-        {onChangeDemoMode && (
-          <div className="rounded-2xl bg-black/40 px-3.5 py-3 space-y-2">
+        {PREVIEW_SANDBOX_ENABLED && onChangeDemoMode && (
+          <div className="rounded-2xl bg-black/40 px-3.5 py-3 space-y-2.5">
             <div>
               <p className="text-[14px] font-medium text-white">
                 {language === 'en' ? 'Example personas (preview)' : 'Beispiel-Personas (Vorschau)'}
@@ -808,6 +839,247 @@ export const PlanAndDataView: React.FC<PlanAndDataViewProps> = ({
                 );
               })}
             </SlidingSegmentedControl>
+
+            <MotionDetails
+              className="rounded-xl bg-white/[0.03] border border-white/[0.07]"
+              summaryClassName="flex items-center justify-between w-full cursor-pointer list-none px-3 py-2.5 text-[12.5px] font-semibold text-white/90"
+              summary={
+                <>
+                  <span className="inline-flex items-center gap-2">
+                    <span>{language === 'en' ? 'Preview Sandbox' : 'Vorschau-Sandbox'}</span>
+                    <span className="rounded-full bg-white/[0.08] px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-white/65">
+                      {hasAnyPreviewOverride ? (language === 'en' ? 'Active' : 'Aktiv') : 'Test'}
+                    </span>
+                  </span>
+                  <ChevronDown className="h-4 w-4 text-ink-tertiary motion-details-chevron" />
+                </>
+              }
+            >
+              <div className="px-3 pb-3 pt-1 space-y-3 border-t border-white/[0.06]">
+                {onChangeDevPrestigeTier && (
+                  <div className="space-y-1.5">
+                    <div className="flex items-center justify-between">
+                      <span className="text-[11px] font-semibold uppercase tracking-wider text-ink-tertiary">
+                        {language === 'en' ? 'Tier / Marbling' : 'Marmorierung / Stufe'}
+                      </span>
+                      {onPlayPrestigeWave && (
+                        <button
+                          type="button"
+                          onClick={onPlayPrestigeWave}
+                          className="text-[11px] font-semibold active:opacity-70"
+                          style={{ color: 'var(--app-action)' }}
+                        >
+                          {language === 'en' ? 'Play wave' : 'Welle abspielen'}
+                        </button>
+                      )}
+                    </div>
+                    <div className="flex flex-wrap gap-1.5">
+                      {(
+                        [
+                          [null, 'Auto'],
+                          [0, '0 · Basalt'],
+                          [1, '1 · Quarz'],
+                          [2, '2 · Silber'],
+                          [3, '3 · Bronze'],
+                          [4, '4 · Gold'],
+                        ] as Array<[number | null, string]>
+                      ).map(([val, label]) => {
+                        const active = devPrestigeTier === val;
+                        return (
+                          <button
+                            key={String(val)}
+                            type="button"
+                            aria-pressed={active}
+                            onClick={() => onChangeDevPrestigeTier(val)}
+                            className="h-8 px-2.5 rounded-full text-[11.5px] font-semibold transition active:scale-95"
+                            style={{
+                              backgroundColor: active
+                                ? 'var(--app-action)'
+                                : 'rgba(255, 255, 255, 0.06)',
+                              color: active ? '#0b0c0f' : 'rgba(255, 255, 255, 0.78)',
+                            }}
+                          >
+                            {label}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+
+                {onChangePreviewBodyModel && (
+                  <div className="space-y-1.5">
+                    <span className="block text-[11px] font-semibold uppercase tracking-wider text-ink-tertiary">
+                      {language === 'en' ? '3D body model' : '3D-Körpermodell'}
+                    </span>
+                    <div className="grid grid-cols-3 gap-1.5">
+                      {(
+                        [
+                          ['auto', 'Auto'],
+                          ['male', language === 'en' ? 'Male' : 'Mann'],
+                          ['female', language === 'en' ? 'Female' : 'Frau'],
+                        ] as Array<[PreviewBodyModel, string]>
+                      ).map(([val, label]) => {
+                        const active = previewBodyModel === val;
+                        return (
+                          <button
+                            key={val}
+                            type="button"
+                            aria-pressed={active}
+                            onClick={() => onChangePreviewBodyModel(val)}
+                            className="h-8 rounded-full text-[11.5px] font-semibold transition active:scale-95"
+                            style={{
+                              backgroundColor: active
+                                ? 'var(--app-action)'
+                                : 'rgba(255, 255, 255, 0.06)',
+                              color: active ? '#0b0c0f' : 'rgba(255, 255, 255, 0.78)',
+                            }}
+                          >
+                            {label}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+
+                {onChangePreviewAtlasMode && (
+                  <div className="space-y-1.5">
+                    <span className="block text-[11px] font-semibold uppercase tracking-wider text-ink-tertiary">
+                      {language === 'en' ? 'Atlas mode' : 'Atlas-Ansicht'}
+                    </span>
+                    <div className="grid grid-cols-3 gap-1.5">
+                      {(
+                        [
+                          ['auto', 'Auto'],
+                          ['volume', language === 'en' ? 'Volume' : 'Volumen'],
+                          ['recovery', language === 'en' ? 'Recovery' : 'Erholung'],
+                        ] as Array<[PreviewAtlasMode, string]>
+                      ).map(([val, label]) => {
+                        const active = previewAtlasMode === val;
+                        return (
+                          <button
+                            key={val}
+                            type="button"
+                            aria-pressed={active}
+                            onClick={() => onChangePreviewAtlasMode(val)}
+                            className="h-8 rounded-full text-[11.5px] font-semibold transition active:scale-95"
+                            style={{
+                              backgroundColor: active
+                                ? 'var(--app-action)'
+                                : 'rgba(255, 255, 255, 0.06)',
+                              color: active ? '#0b0c0f' : 'rgba(255, 255, 255, 0.78)',
+                            }}
+                          >
+                            {label}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+
+                {onChangePreviewLoadPreset && (
+                  <div className="space-y-1.5">
+                    <span className="block text-[11px] font-semibold uppercase tracking-wider text-ink-tertiary">
+                      {language === 'en' ? 'Load preset' : 'Last-Zustand'}
+                    </span>
+                    <div className="flex flex-wrap gap-1.5">
+                      {(
+                        [
+                          ['auto', 'Auto'],
+                          ['empty', language === 'en' ? 'Empty' : 'Leer'],
+                          ['focus', language === 'en' ? 'Focus' : 'Fokus'],
+                          ['even', language === 'en' ? 'Even' : 'Gleichmäßig'],
+                          ['high', language === 'en' ? 'High' : 'Hoch'],
+                        ] as Array<[PreviewLoadPreset, string]>
+                      ).map(([val, label]) => {
+                        const active = previewLoadPreset === val;
+                        return (
+                          <button
+                            key={val}
+                            type="button"
+                            aria-pressed={active}
+                            onClick={() => onChangePreviewLoadPreset(val)}
+                            className="h-8 px-2.5 rounded-full text-[11.5px] font-semibold transition active:scale-95"
+                            style={{
+                              backgroundColor: active
+                                ? 'var(--app-action)'
+                                : 'rgba(255, 255, 255, 0.06)',
+                              color: active ? '#0b0c0f' : 'rgba(255, 255, 255, 0.78)',
+                            }}
+                          >
+                            {label}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+
+                {onSelectStone && (
+                  <div className="space-y-1.5">
+                    <span className="block text-[11px] font-semibold uppercase tracking-wider text-ink-tertiary">
+                      {language === 'en' ? 'Theme accent' : 'Theme-Akzentfarbe'}
+                    </span>
+                    <div className="grid grid-cols-4 gap-1.5">
+                      {STONE_ORDER.map((id) => {
+                        const active = stone === id;
+                        const label = language === 'en' ? STONE_LABELS_EN[id] : STONE_LABELS[id];
+                        return (
+                          <button
+                            key={id}
+                            type="button"
+                            aria-pressed={active}
+                            onClick={() => onSelectStone(id)}
+                            className="h-8 rounded-full text-[11px] font-semibold transition active:scale-95 truncate px-1"
+                            style={{
+                              backgroundColor: active
+                                ? 'var(--app-action)'
+                                : 'rgba(255, 255, 255, 0.06)',
+                              color: active ? '#0b0c0f' : 'rgba(255, 255, 255, 0.78)',
+                            }}
+                          >
+                            {label}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+
+                <div className="flex flex-col gap-1.5 pt-1">
+                  {onPlayOnboardingReveal && (
+                    <button
+                      type="button"
+                      onClick={onPlayOnboardingReveal}
+                      className="w-full h-9 rounded-full bg-white/[0.08] border border-white/[0.1] text-[12.5px] font-semibold text-white active:scale-[0.985] transition"
+                    >
+                      {language === 'en' ? 'Replay 3D reveal' : 'Reveal-Sequenz abspielen'}
+                    </button>
+                  )}
+                  {onResetPreview && (
+                    <button
+                      type="button"
+                      disabled={!hasAnyPreviewOverride}
+                      onClick={onResetPreview}
+                      className="w-full h-9 rounded-full border text-[12.5px] font-semibold disabled:opacity-35 active:scale-[0.985] transition"
+                      style={{
+                        borderColor: hasAnyPreviewOverride
+                          ? 'rgba(var(--app-action-rgb, 126, 178, 232), 0.45)'
+                          : 'rgba(255, 255, 255, 0.1)',
+                        color: hasAnyPreviewOverride ? 'var(--app-action)' : 'rgba(255,255,255,0.6)',
+                        backgroundColor: 'rgba(255, 255, 255, 0.03)',
+                      }}
+                    >
+                      {language === 'en'
+                        ? 'Restore real state'
+                        : 'Echten Zustand wiederherstellen'}
+                    </button>
+                  )}
+                </div>
+              </div>
+            </MotionDetails>
           </div>
         )}
 

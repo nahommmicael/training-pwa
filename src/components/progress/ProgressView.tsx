@@ -73,6 +73,9 @@ interface ProgressViewProps {
   prestigeWaveTrigger?: number;
   demoMode?: DemoProfileKind;
   onChangeDemoMode?: (mode: DemoProfileKind) => void;
+  forcedBodyModel?: 'male' | 'female';
+  forcedAtlasMode?: 'volume' | 'recovery';
+  overrideLogs?: WorkoutLog[] | null;
 }
 
 type Segment = 'overview' | 'strength' | 'history';
@@ -95,6 +98,9 @@ export const ProgressView: React.FC<ProgressViewProps> = ({
   prestigeWaveTrigger = 0,
   demoMode: controlledDemoMode,
   onChangeDemoMode,
+  forcedBodyModel,
+  forcedAtlasMode,
+  overrideLogs = null,
 }) => {
   const { m, language, locale } = useI18n();
   const isEn = language === 'en';
@@ -146,13 +152,15 @@ export const ProgressView: React.FC<ProgressViewProps> = ({
     () => (demoMode === 'real' ? null : buildDemoProfile(demoMode, exercisesMap)),
     [demoMode, exercisesMap],
   );
-  const activeLogs = demoData ? demoData.logs : logs;
+  const activeLogs = overrideLogs !== null ? overrideLogs : demoData ? demoData.logs : logs;
   const activeMetrics = demoData ? demoData.metrics : bodyMetrics;
   const isFemaleScale = useMemo(() => {
+    if (forcedBodyModel === 'female') return true;
+    if (forcedBodyModel === 'male') return false;
     if (demoMode === 'female') return true;
     if (demoMode === 'male') return false;
     return activeProfile?.bodyForm === 'female';
-  }, [demoMode, activeProfile]);
+  }, [forcedBodyModel, demoMode, activeProfile]);
   const filteredHistoryLogs = useMemo(() => {
     const base = [...activeLogs].sort((a, b) => b.finishedAt - a.finishedAt);
     if (historyPeriod === 'all') return base;
@@ -452,10 +460,21 @@ export const ProgressView: React.FC<ProgressViewProps> = ({
             exercises={exercisesMap}
             templates={sortedTemplates}
             settings={settings}
-            forcedFemale={demoMode === 'female' ? true : demoMode === 'male' ? false : undefined}
+            forcedFemale={
+              forcedBodyModel === 'female'
+                ? true
+                : forcedBodyModel === 'male'
+                  ? false
+                  : demoMode === 'female'
+                    ? true
+                    : demoMode === 'male'
+                      ? false
+                      : undefined
+            }
             female={isFemaleScale}
             forcedPrestigeTier={forcedPrestigeTier}
             prestigeWaveTrigger={prestigeWaveTrigger}
+            forcedAtlasMode={forcedAtlasMode}
             showStrength={(id) => {
               setSelectedExerciseId(id);
               setDayFilter('all');

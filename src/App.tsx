@@ -24,7 +24,17 @@ import { ProgressView } from './components/progress/ProgressView';
 import { PlanAndDataView } from './components/plan/PlanAndDataView';
 import { DesignLabV3View } from './components/lab/DesignLabV3View';
 import { OnboardingFlow, OnboardingRevealOverlay } from './components/onboarding/OnboardingFlow';
-import { buildDemoProfile, type DemoProfileKind } from './components/progress/demoProfiles';
+import {
+  buildAtlasPresetLogs,
+  buildDemoProfile,
+  type DemoProfileKind,
+} from './components/progress/demoProfiles';
+import {
+  PREVIEW_SANDBOX_ENABLED,
+  type PreviewAtlasMode,
+  type PreviewBodyModel,
+  type PreviewLoadPreset,
+} from './config/previewFlags';
 import { shouldShowInitialOnboarding } from './db/onboardingCommit';
 import { I18nProvider } from './i18n';
 import { AuthProvider, useAuth } from './cloud/AuthContext';
@@ -77,6 +87,30 @@ function AppInner() {
   const [devPrestigeWaveKey, setDevPrestigeWaveKey] = useState(0);
   const [devDemoMode, setDevDemoMode] = useState<DemoProfileKind>('real');
   const [devRevealOpen, setDevRevealOpen] = useState(false);
+  const [previewBodyModel, setPreviewBodyModel] = useState<PreviewBodyModel>('auto');
+  const [previewAtlasMode, setPreviewAtlasMode] = useState<PreviewAtlasMode>('auto');
+  const [previewLoadPreset, setPreviewLoadPreset] = useState<PreviewLoadPreset>('auto');
+
+  const hasAnyPreviewOverride =
+    PREVIEW_SANDBOX_ENABLED &&
+    (devDemoMode !== 'real' ||
+      devPrestigeTier !== null ||
+      previewBodyModel !== 'auto' ||
+      previewAtlasMode !== 'auto' ||
+      previewLoadPreset !== 'auto');
+
+  const handleResetPreview = useCallback(() => {
+    setDevDemoMode('real');
+    setDevPrestigeTierState(null);
+    try {
+      sessionStorage.removeItem('dev-prestige-tier');
+    } catch {
+      /* ignore */
+    }
+    setPreviewBodyModel('auto');
+    setPreviewAtlasMode('auto');
+    setPreviewLoadPreset('auto');
+  }, []);
 
   const setDevPrestigeTier = useCallback((tier: number | null) => {
     setDevPrestigeTierState(tier);
@@ -187,8 +221,19 @@ function AppInner() {
   }, [exercises]);
 
   const demoPreview = useMemo(
-    () => (devDemoMode === 'real' ? null : buildDemoProfile(devDemoMode, exercisesMap)),
+    () =>
+      !PREVIEW_SANDBOX_ENABLED || devDemoMode === 'real'
+        ? null
+        : buildDemoProfile(devDemoMode, exercisesMap),
     [devDemoMode, exercisesMap],
+  );
+
+  const presetPreviewLogs = useMemo(
+    () =>
+      !PREVIEW_SANDBOX_ENABLED || previewLoadPreset === 'auto'
+        ? null
+        : buildAtlasPresetLogs(previewLoadPreset, exercisesMap),
+    [previewLoadPreset, exercisesMap],
   );
 
   const userBodyweightKg = useMemo(
@@ -476,10 +521,21 @@ function AppInner() {
                 exercises={exercises}
                 exercisesMap={exercisesMap}
                 templates={templates}
-                forcedPrestigeTier={devPrestigeTier}
-                prestigeWaveTrigger={devPrestigeWaveKey}
-                demoMode={devDemoMode}
-                onChangeDemoMode={setDevDemoMode}
+                forcedPrestigeTier={PREVIEW_SANDBOX_ENABLED ? devPrestigeTier : null}
+                prestigeWaveTrigger={PREVIEW_SANDBOX_ENABLED ? devPrestigeWaveKey : 0}
+                demoMode={PREVIEW_SANDBOX_ENABLED ? devDemoMode : 'real'}
+                onChangeDemoMode={PREVIEW_SANDBOX_ENABLED ? setDevDemoMode : undefined}
+                forcedBodyModel={
+                  PREVIEW_SANDBOX_ENABLED && previewBodyModel !== 'auto'
+                    ? previewBodyModel
+                    : undefined
+                }
+                forcedAtlasMode={
+                  PREVIEW_SANDBOX_ENABLED && previewAtlasMode !== 'auto'
+                    ? previewAtlasMode
+                    : undefined
+                }
+                overrideLogs={presetPreviewLogs}
               />
             )}
 
@@ -490,17 +546,32 @@ function AppInner() {
                 exercisesMap={exercisesMap}
                 settings={settings}
                 stone={stone}
+                onSelectStone={PREVIEW_SANDBOX_ENABLED ? setStone : undefined}
                 bodyForm={bodyForm}
                 onChangeBodyForm={handleChangeBodyForm}
-                devPrestigeTier={devPrestigeTier}
-                onChangeDevPrestigeTier={setDevPrestigeTier}
-                onPlayPrestigeWave={() => {
-                  setActiveTab('progress');
-                  setDevPrestigeWaveKey((k) => k + 1);
-                }}
-                onPlayOnboardingReveal={() => setDevRevealOpen(true)}
-                demoMode={devDemoMode}
-                onChangeDemoMode={setDevDemoMode}
+                devPrestigeTier={PREVIEW_SANDBOX_ENABLED ? devPrestigeTier : null}
+                onChangeDevPrestigeTier={PREVIEW_SANDBOX_ENABLED ? setDevPrestigeTier : undefined}
+                onPlayPrestigeWave={
+                  PREVIEW_SANDBOX_ENABLED
+                    ? () => {
+                        setActiveTab('progress');
+                        setDevPrestigeWaveKey((k) => k + 1);
+                      }
+                    : undefined
+                }
+                onPlayOnboardingReveal={
+                  PREVIEW_SANDBOX_ENABLED ? () => setDevRevealOpen(true) : undefined
+                }
+                demoMode={PREVIEW_SANDBOX_ENABLED ? devDemoMode : 'real'}
+                onChangeDemoMode={PREVIEW_SANDBOX_ENABLED ? setDevDemoMode : undefined}
+                previewBodyModel={previewBodyModel}
+                onChangePreviewBodyModel={PREVIEW_SANDBOX_ENABLED ? setPreviewBodyModel : undefined}
+                previewAtlasMode={previewAtlasMode}
+                onChangePreviewAtlasMode={PREVIEW_SANDBOX_ENABLED ? setPreviewAtlasMode : undefined}
+                previewLoadPreset={previewLoadPreset}
+                onChangePreviewLoadPreset={PREVIEW_SANDBOX_ENABLED ? setPreviewLoadPreset : undefined}
+                hasAnyPreviewOverride={hasAnyPreviewOverride}
+                onResetPreview={PREVIEW_SANDBOX_ENABLED ? handleResetPreview : undefined}
                 onOpenLook={() => setLookOpen(true)}
                 onOpenDesignLab={() => setDesignLabOpen(true)}
                 onOpenOnboarding={() => setOnboardingMode('manual')}
@@ -510,7 +581,7 @@ function AppInner() {
         )}
       </div>
 
-      {!showOnboarding && demoPreview && (
+      {!showOnboarding && hasAnyPreviewOverride && (
         <div className="fixed inset-x-0 top-0 z-40 pt-safe flex justify-center pointer-events-none px-4">
           <div className="pointer-events-auto mt-1.5 inline-flex items-center gap-2 rounded-full bg-[#14161c]/90 backdrop-blur-md border border-white/[0.14] px-3 py-1 shadow-[0_8px_24px_rgba(0,0,0,0.45)]">
             <span
@@ -518,17 +589,15 @@ function AppInner() {
               style={{ backgroundColor: 'var(--app-action)' }}
             />
             <span className="text-[11.5px] font-medium text-white/90">
-              {settings.language === 'en'
-                ? `Preview: ${devDemoMode === 'female' ? 'Female demo' : 'Male demo'}`
-                : `Vorschau: ${devDemoMode === 'female' ? 'Frau (Demo)' : 'Mann (Demo)'}`}
+              {settings.language === 'en' ? 'Preview active' : 'Vorschau aktiv'}
             </span>
             <button
               type="button"
-              onClick={() => setDevDemoMode('real')}
+              onClick={handleResetPreview}
               className="text-[11.5px] font-semibold pl-1 border-l border-white/[0.15] active:opacity-70"
               style={{ color: 'var(--app-action)' }}
             >
-              {settings.language === 'en' ? 'Exit' : 'Beenden'}
+              {settings.language === 'en' ? 'Reset' : 'Zurücksetzen'}
             </button>
           </div>
         </div>
@@ -567,7 +636,17 @@ function AppInner() {
 
       {devRevealOpen && (
         <OnboardingRevealOverlay
-          female={devDemoMode === 'female' ? true : devDemoMode === 'male' ? false : female}
+          female={
+            previewBodyModel === 'female'
+              ? true
+              : previewBodyModel === 'male'
+                ? false
+                : devDemoMode === 'female'
+                  ? true
+                  : devDemoMode === 'male'
+                    ? false
+                    : female
+          }
           isEn={settings.language === 'en'}
           onDone={() => setDevRevealOpen(false)}
         />

@@ -201,3 +201,85 @@ export function buildDemoProfile(
 
   return { logs, metrics };
 }
+
+/** Synthetische Logs für Atlas-Last-Presets in der Vorschau-Sandbox (rein im Speicher). */
+export function buildAtlasPresetLogs(
+  preset: 'empty' | 'focus' | 'even' | 'high',
+  exercisesMap: Map<string, Exercise>,
+): WorkoutLog[] {
+  if (preset === 'empty') return [];
+
+  const now = Date.now();
+  const makeEntry = (id: string, sets: number, kg: number, reps: number) => {
+    const ex = exercisesMap.get(id);
+    if (!ex) return null;
+    return {
+      exerciseId: ex.id,
+      exerciseName: ex.name,
+      primaryMuscle: ex.primaryMuscle,
+      sets: Array.from({ length: sets }, () => ({ weightKg: kg, reps, rir: 'optimal' as const })),
+      bestE1Rm: calculateE1Rm(kg, reps),
+      isPr: false,
+    };
+  };
+
+  const specs: Array<[string, number, number, number, number]> =
+    preset === 'focus'
+      ? [
+          ['incline_chest_press', 5, 65, 10, 1],
+          ['lat_pulldown_wide', 5, 67.5, 10, 1],
+          ['cable_lateral_raise', 5, 10, 14, 2],
+          ['hip_thrust_machine', 5, 95, 10, 2],
+          ['preacher_curl', 3, 27.5, 12, 3],
+        ]
+      : preset === 'even'
+        ? [
+            ['incline_chest_press', 3, 52.5, 10, 2],
+            ['lat_pulldown_wide', 3, 57.5, 10, 2],
+            ['seated_cable_row_close', 3, 52.5, 10, 3],
+            ['cable_lateral_raise', 3, 8.75, 14, 3],
+            ['leg_press_mid', 3, 125, 10, 4],
+            ['seated_leg_curl', 3, 40, 12, 4],
+            ['hip_thrust_machine', 3, 75, 10, 4],
+            ['overhead_cable_triceps', 2, 22.5, 12, 3],
+            ['preacher_curl', 2, 25, 12, 3],
+            ['ab_crunch_machine', 3, 35, 14, 2],
+          ]
+        : [
+            ['incline_chest_press', 6, 80, 10, 0.5],
+            ['horizontal_chest_press', 5, 85, 10, 0.5],
+            ['lat_pulldown_wide', 6, 80, 10, 1],
+            ['seated_cable_row_close', 6, 75, 10, 1],
+            ['cable_lateral_raise', 6, 12.5, 14, 1],
+            ['reverse_pec_deck', 4, 42.5, 14, 1.5],
+            ['leg_press_mid', 6, 180, 10, 2],
+            ['seated_leg_curl', 6, 55, 12, 2],
+            ['hip_thrust_machine', 6, 130, 10, 2],
+            ['leg_press_calf_raise', 5, 130, 14, 2],
+            ['overhead_cable_triceps', 5, 32.5, 12, 1.5],
+            ['preacher_curl', 5, 35, 12, 1.5],
+            ['ab_crunch_machine', 5, 45, 14, 1],
+          ];
+
+  const out: WorkoutLog[] = [];
+  specs.forEach(([id, sets, kg, reps, daysAgo], idx) => {
+    const entry = makeEntry(id, sets, kg, reps);
+    if (!entry) return;
+    const finishedAt = now - daysAgo * 86400000;
+    const totalVolumeKg = entry.sets.reduce((s, x) => s + x.weightKg * x.reps, 0);
+    out.push({
+      id: `preset_${preset}_${idx}`,
+      profileId: 'preview_preset',
+      templateId: `preset_${preset}`,
+      templateTitle: preset.toUpperCase(),
+      startedAt: finishedAt - 35 * 60 * 1000,
+      finishedAt,
+      durationSec: 35 * 60,
+      lowSleepMode: false,
+      totalSets: sets,
+      totalVolumeKg,
+      entries: [entry],
+    });
+  });
+  return out;
+}

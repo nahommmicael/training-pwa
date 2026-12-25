@@ -97,6 +97,7 @@ type Props = {
   female?: boolean;
   forcedPrestigeTier?: number | null;
   prestigeWaveTrigger?: number;
+  forcedAtlasMode?: 'volume' | 'recovery';
 };
 
 const periods = [7, 28, 90, 'all'] as const;
@@ -298,6 +299,7 @@ export default function Dashboard({
   female,
   forcedPrestigeTier = null,
   prestigeWaveTrigger = 0,
+  forcedAtlasMode,
 }: Props) {
   const { m, language, locale } = useI18n();
   const isEn = language === 'en';
@@ -341,7 +343,10 @@ export default function Dashboard({
     };
   }, []);
 
-  const [atlasMode, setAtlasMode] = useState<'volume' | 'recovery'>('volume');
+  const [atlasMode, setAtlasMode] = useState<'volume' | 'recovery'>(forcedAtlasMode ?? 'volume');
+  useEffect(() => {
+    if (forcedAtlasMode) setAtlasMode(forcedAtlasMode);
+  }, [forcedAtlasMode]);
   const isFemale = forcedFemale ?? female ?? options.female ?? false;
   const userBw = useMemo(() => getLatestUserBodyweightKg(metrics), [metrics]);
   const computedPrestigeTier = useMemo(() => {
