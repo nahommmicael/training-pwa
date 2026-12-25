@@ -148,9 +148,12 @@ export const OnboardingRevealOverlay: React.FC<OnboardingRevealOverlayProps> = (
     if (!el) return;
     let aborted = false;
     let handle: { dispose(): void } | undefined;
+    const reduced =
+      typeof window !== 'undefined' &&
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches;
     const fadeTimer = window.setTimeout(() => {
       if (!aborted) setFadingOut(true);
-    }, 2300);
+    }, reduced ? 1400 : 2580);
 
     import('../../../shared/atlas/atlasRenderer')
       .then(({ renderOnboardingReveal }) => {
@@ -176,27 +179,37 @@ export const OnboardingRevealOverlay: React.FC<OnboardingRevealOverlayProps> = (
       type="button"
       onClick={finishImmediately}
       aria-label={isEn ? 'Tap to skip' : 'Tippen zum Überspringen'}
-      className="fixed inset-0 z-50 flex flex-col items-center justify-end pb-12 px-6 select-none cursor-pointer transition-opacity duration-[400ms] ease-out motion-reduce:transition-none"
+      className="fixed inset-0 z-50 flex flex-col items-center justify-between pt-safe pb-[max(env(safe-area-inset-bottom,0px),24px)] px-6 select-none cursor-pointer transition-opacity duration-[420ms] ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none"
       style={{
         opacity: fadingOut ? 0 : 1,
         background:
-          'radial-gradient(120% 75% at 50% 42%, rgba(var(--app-action-rgb, 126, 178, 232), 0.11), rgba(8, 9, 12, 0.94) 72%)',
+          'radial-gradient(110% 72% at 50% 44%, rgba(var(--app-action-rgb, 126, 178, 232), 0.10), rgba(8, 9, 12, 0.96) 74%)',
       }}
     >
       <canvas
         ref={canvasRef}
         className="absolute inset-0 w-full h-full pointer-events-none"
       />
-      <div className="relative z-10 max-w-xs text-center space-y-1.5 pb-safe">
-        <p className="text-[18px] font-semibold tracking-[-0.02em] text-white/95 leading-snug drop-shadow">
+
+      {/* Soft dark-stone vignette behind lower-center copy for crisp contrast */}
+      <div
+        aria-hidden="true"
+        className="pointer-events-none absolute inset-x-0 bottom-0 h-[56%] bg-gradient-to-t from-[#08090c]/80 via-[#08090c]/30 to-transparent"
+      />
+
+      <span className="h-4" aria-hidden="true" />
+
+      <div className="relative z-10 mt-[20vh] w-full max-w-[320px] rounded-[24px] bg-[#08090c]/55 backdrop-blur-md border border-white/[0.08] px-6 py-4 text-center shadow-[0_18px_48px_rgba(0,0,0,0.45)]">
+        <p className="text-[20px] font-semibold tracking-[-0.025em] text-white/95 leading-[1.28]">
           {isEn
             ? 'Your sculpture is waiting for your first workout'
             : 'Deine Skulptur wartet auf dein erstes Training'}
         </p>
-        <p className="text-[12.5px] font-medium text-white/50">
-          {isEn ? 'Tap to skip' : 'Tippen zum Überspringen'}
-        </p>
       </div>
+
+      <p className="relative z-10 text-[12px] font-medium tracking-[0.02em] text-white/45">
+        {isEn ? 'Tap to skip' : 'Tippen zum Überspringen'}
+      </p>
     </button>
   );
 };

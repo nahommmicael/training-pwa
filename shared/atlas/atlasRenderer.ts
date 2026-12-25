@@ -36,244 +36,38 @@ const cachedBuffers: Partial<Record<'male' | 'female', Promise<ArrayBuffer>>> = 
 function loadAtlasBuffer(female: boolean) {
   const key = female ? 'female' : 'male';
   if (!cachedBuffers[key]) {
-    cachedBuffers[key] = fetch(female ? femaleAtlasUrl : maleAtlasUrl).then((res) => {
-      if (!res.ok) throw Error(`Failed to load ${key} 3D mesh`);
-      return res.arrayBuffer();
-    });
+    cachedBuffers[key] = fetch(female ? femaleAtlasUrl : maleAtlasUrl)
+      .then((res) => {
+        if (!res.ok) throw Error(`Failed to load ${key} 3D mesh`);
+        return res.arrayBuffer();
+      })
+      .catch((err) => {
+        delete cachedBuffers[key];
+        throw err;
+      });
   }
   return cachedBuffers[key]!;
 }
 
-/** WebGL2 zuerst, dann WebGL1 — ohne Performance-Caveat-Ablehnung (Android-Mittelklasse-GPUs). */
-export function acquireWebGLContext(
-  canvas: HTMLCanvasElement,
-): WebGL2RenderingContext | WebGLRenderingContext | null {
-  const attrs: WebGLContextAttributes = {
-    alpha: true,
-    antialias: true,
-    powerPreference: 'default',
-    failIfMajorPerformanceCaveat: false,
-  };
-  for (const kind of ['webgl2', 'webgl'] as const) {
-    try {
-      const ctx = canvas.getContext(kind, attrs) as
-        | WebGL2RenderingContext
-        | WebGLRenderingContext
-        | null;
-      if (ctx) return ctx;
-    } catch {
-      /* try next */
-    }
-  }
-  return null;
-}
-
-export function preloadAtlasBuffer(female: boolean): void {
+/** Verifies compiled shader programs so iOS WKWebView never silently renders an empty canvas. */
+function hasShaderCompileFailure(
+  renderer: T.WebGLRenderer,
+  scene: T.Scene,
+  camera: T.Camera,
+): boolean {
   try {
-    void loadAtlasBuffer(female).catch(() => {
-      /* silent preload */
-    });
-  } catch {
-    /* silent preload */
-  }
-}
-
-export function renderOnboardingReveal(
-  canvas: HTMLCanvasElement,
-  female: boolean,
-  onDone: () => void,
-): { dispose(): void } {
-  const reduced =
-    typeof window !== 'undefined' &&
-    window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-  if (reduced) {
-    onDone();
-    return { dispose() {} };
-  }
-
-  let gl: WebGL2RenderingContext | WebGLRenderingContext | null = null;
-  try {
-    gl = acquireWebGLContext(canvas);
-  } catch {
-    gl = null;
-  }
-  if (!gl) {
-    onDone();
-    return { dispose() {} };
-  }
-
-  let renderer: T.WebGLRenderer;
-  try {
-    renderer = new T.WebGLRenderer({ canvas, context: gl, alpha: true });
-  } catch {
-    onDone();
-    return { dispose() {} };
-  }
-
-  const scene = new T.Scene();
-  const camera = new T.PerspectiveCamera(22, 1, 10, 1400);
-  camera.position.set(0, 26, 285);
-  camera.lookAt(0, 14, 0);
-
-  const initialTint = readStoneTint(canvas);
-  const mat = new T.ShaderMaterial({
-    uniforms: {
-      baseTint: { value: new T.Vector3(...initialTint) },
-      waveProgress: { value: 0 },
-      recBlue: { value: readRecBlue(canvas) },
-    },
-    vertexShader: `
- varying vec3 normalV;
- varying vec3 vObjPos;
- void main(){
-  normalV = normalMatrix * normal;
-  vObjPos = position;
-  gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
- }`,
-    fragmentShader: `
- uniform vec3 baseTint;
- uniform float waveProgress;
- uniform float recBlue;
- varying vec3 normalV;
- varying vec3 vObjPos;
- ${HEATMAP_GLSL_HELPERS}
- void main(){
-  vec3 n = normalize(normalV);
-
-  float stoneMacro = vnoise3(vObjPos * 16.0);
-  float stoneMid = vnoise3(vObjPos * 42.0 + vec3(4.1, 1.7, 2.9));
-  float stoneFine = vnoise3(vObjPos * 115.0 + vec3(9.3, 5.2, 7.1));
-  float mineralGrain = stoneMacro * 0.42 + stoneMid * 0.34 + stoneFine * 0.24;
-
-  vec3 grainN = normalize(n + vec3(stoneFine - 0.5, stoneMid - 0.5, 0.0) * 0.09);
-
-  vec3 keyDir = normalize(vec3(-0.46, 0.68, 0.56));
-  vec3 fillDir = normalize(vec3(0.72, 0.16, 0.38));
-  vec3 rimDir = normalize(vec3(0.22, 0.54, -0.81));
-
-  float keyWrap = clamp((dot(grainN, keyDir) + 0.12) / 1.12, 0.0, 1.0);
-  float fillWrap = clamp((dot(grainN, fillDir) + 0.08) / 1.08, 0.0, 1.0);
-  float hemi = 0.5 + 0.5 * grainN.y;
-  float facing = clamp(grainN.z, 0.0, 1.0);
-  float fresnel = pow(1.0 - facing, 2.75);
-
-  float edgeDepth = mix(0.38, 1.0, pow(facing, 0.52));
-  float sculptLight = (0.07 + 0.88 * pow(keyWrap, 1.28) + 0.11 * fillWrap + 0.06 * hemi) * edgeDepth;
-
-  float grainShade = mix(0.84, 1.14, mineralGrain);
-  vec3 basaltAlbedo = baseTint * 0.86 * grainShade;
-  vec3 surface = basaltAlbedo * sculptLight;
-
-  vec3 halfVec = normalize(keyDir + vec3(0.0, 0.0, 1.0));
-  float roughSpec = pow(max(0.0, dot(grainN, halfVec)), 46.0);
-  float micaFlecks = pow(stoneFine, 6.0) * keyWrap * 0.04;
-  surface += mix(vec3(0.58, 0.62, 0.68), baseTint * 2.1, 0.4) * (roughSpec * 0.035 + micaFlecks);
-
-  float backRim = pow(max(0.0, dot(grainN, rimDir)), 2.2);
-  surface += mix(vec3(0.46, 0.50, 0.56), baseTint * 1.9, 0.48) * (fresnel * 0.22 + backRim * 0.11);
-
-  // Soft sculptural light wave gliding top-to-bottom across vObjPos.y
-  float waveY = mix(1.05, -1.05, smoothstep(0.05, 0.88, waveProgress));
-  float band = exp(-pow((vObjPos.y - waveY) / 0.19, 2.0));
-  float env = smoothstep(0.04, 0.18, waveProgress) * (1.0 - smoothstep(0.76, 0.98, waveProgress));
-  vec3 waveTint = mix(vec3(0.96, 0.89, 0.78), baseTint * 3.1 + vec3(0.30, 0.26, 0.22), 0.46);
-  float contourGlow = band * env * (0.16 * keyWrap + 0.42 * fresnel + 0.12 * backRim);
-  surface += waveTint * contourGlow;
-
-  surface = surface / (1.0 + surface * 0.24);
-  gl_FragColor = vec4(surface, 1.0);
-  #include <colorspace_fragment>
- }`,
-  });
-
-  const DURATION_MS = 2700;
-  let model: T.Mesh | null = null;
-  let disposed = false;
-  let finished = false;
-  let frame = 0;
-  let startTs = 0;
-
-  const finishOnce = () => {
-    if (finished || disposed) return;
-    finished = true;
-    onDone();
-  };
-
-  const resize = () => {
-    const w = canvas.clientWidth;
-    const h = canvas.clientHeight;
-    if (!w || !h) return;
-    renderer.setPixelRatio(Math.min(2, window.devicePixelRatio || 1));
-    renderer.setSize(w, h, false);
-    camera.aspect = w / h;
-    camera.updateProjectionMatrix();
-  };
-
-  const observer = new ResizeObserver(resize);
-  observer.observe(canvas);
-  resize();
-
-  const onContextLost = (e: Event) => {
-    e.preventDefault();
-    finishOnce();
-  };
-  canvas.addEventListener('webglcontextlost', onContextLost);
-
-  const draw = (now: number) => {
-    if (disposed) return;
-    if (!startTs) startTs = now;
-    const elapsed = now - startTs;
-    const t = Math.min(1, Math.max(0, elapsed / DURATION_MS));
-    const easeOut = 1 - Math.pow(1 - t, 3);
-
-    camera.position.set(0, 26 + (3 - 26) * easeOut, 285 + (535 - 285) * easeOut);
-    camera.lookAt(0, 14 * (1 - easeOut), 0);
-
-    if (model) {
-      model.rotation.y = -0.36 + (0.22 - -0.36) * easeOut;
+    renderer.compile(scene, camera);
+    const programs = renderer.info.programs;
+    if (Array.isArray(programs)) {
+      for (const prog of programs) {
+        const diag = (prog as { diagnostics?: { runnable?: boolean } }).diagnostics;
+        if (diag && diag.runnable === false) return true;
+      }
     }
-    mat.uniforms.waveProgress.value = t;
-    try {
-      renderer.render(scene, camera);
-    } catch {
-      finishOnce();
-      return;
-    }
-
-    if (t >= 1) {
-      finishOnce();
-      return;
-    }
-    frame = requestAnimationFrame(draw);
-  };
-
-  loadAtlasBuffer(female)
-    .then((buf) => {
-      if (disposed) return;
-      const geo = decodeAtlasMesh(buf, female);
-      const mesh = new T.Mesh(geo, mat);
-      mesh.scale.setScalar(ATLAS_SCALE);
-      mesh.rotation.y = -0.36;
-      model = mesh;
-      scene.add(mesh);
-      startTs = performance.now();
-      frame = requestAnimationFrame(draw);
-    })
-    .catch(() => {
-      finishOnce();
-    });
-
-  return {
-    dispose() {
-      disposed = true;
-      observer.disconnect();
-      canvas.removeEventListener('webglcontextlost', onContextLost);
-      cancelAnimationFrame(frame);
-      model?.geometry.dispose();
-      mat.dispose();
-      renderer.dispose();
-    },
-  };
+    return false;
+  } catch {
+    return true;
+  }
 }
 
 const HEATMAP_GLSL_HELPERS = `
@@ -333,6 +127,282 @@ vec3 recoveryColor(float h) {
 }
 `;
 
+/** WebGL2 zuerst, dann WebGL1 — ohne Performance-Caveat-Ablehnung (Android-Mittelklasse-GPUs). */
+export function acquireWebGLContext(
+  canvas: HTMLCanvasElement,
+): WebGL2RenderingContext | WebGLRenderingContext | null {
+  const attrs: WebGLContextAttributes = {
+    alpha: true,
+    antialias: true,
+    powerPreference: 'default',
+    failIfMajorPerformanceCaveat: false,
+  };
+  for (const kind of ['webgl2', 'webgl'] as const) {
+    try {
+      const ctx = canvas.getContext(kind, attrs) as
+        | WebGL2RenderingContext
+        | WebGLRenderingContext
+        | null;
+      if (ctx) return ctx;
+    } catch {
+      /* try next */
+    }
+  }
+  return null;
+}
+
+export function preloadAtlasBuffer(female: boolean): void {
+  try {
+    void loadAtlasBuffer(female).catch(() => {
+      /* silent preload */
+    });
+  } catch {
+    /* silent preload */
+  }
+}
+
+export function renderOnboardingReveal(
+  canvas: HTMLCanvasElement,
+  female: boolean,
+  onDone: () => void,
+): { dispose(): void } {
+  const reduced =
+    typeof window !== 'undefined' &&
+    window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+  let gl: WebGL2RenderingContext | WebGLRenderingContext | null = null;
+  try {
+    gl = acquireWebGLContext(canvas);
+  } catch {
+    gl = null;
+  }
+  if (!gl) {
+    onDone();
+    return { dispose() {} };
+  }
+
+  let renderer: T.WebGLRenderer;
+  try {
+    renderer = new T.WebGLRenderer({ canvas, context: gl, alpha: true });
+  } catch {
+    onDone();
+    return { dispose() {} };
+  }
+
+  const scene = new T.Scene();
+  const camera = new T.PerspectiveCamera(22, 1, 10, 1600);
+  // Generous full-body framing (head & feet clear with breathing room, sharp texture density)
+  camera.position.set(0, 4, 640);
+  camera.lookAt(0, -4, 0);
+
+  const initialTint = readStoneTint(canvas);
+  const mat = new T.ShaderMaterial({
+    uniforms: {
+      baseTint: { value: new T.Vector3(...initialTint) },
+      waveProgress: { value: reduced ? 0.62 : 0 },
+      staticMode: { value: reduced ? 1 : 0 },
+      recBlue: { value: readRecBlue(canvas) },
+    },
+    vertexShader: `
+ varying vec3 normalV;
+ varying vec3 vObjPos;
+ void main(){
+  normalV = normalMatrix * normal;
+  vObjPos = position;
+  gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+ }`,
+    fragmentShader: `
+ uniform vec3 baseTint;
+ uniform float waveProgress;
+ uniform float staticMode;
+ uniform float recBlue;
+ varying vec3 normalV;
+ varying vec3 vObjPos;
+ ${HEATMAP_GLSL_HELPERS}
+ void main(){
+  vec3 n = normalize(normalV);
+
+  float stoneMacro = vnoise3(vObjPos * 16.0);
+  float stoneMid = vnoise3(vObjPos * 42.0 + vec3(4.1, 1.7, 2.9));
+  float stoneFine = vnoise3(vObjPos * 115.0 + vec3(9.3, 5.2, 7.1));
+  float mineralGrain = stoneMacro * 0.42 + stoneMid * 0.34 + stoneFine * 0.24;
+
+  vec3 grainN = normalize(n + vec3(stoneFine - 0.5, stoneMid - 0.5, 0.0) * 0.09);
+
+  // Crisp gallery key + architectural rim separation against dark obsidian
+  vec3 keyDir = normalize(vec3(-0.46, 0.68, 0.56));
+  vec3 fillDir = normalize(vec3(0.72, 0.16, 0.38));
+  vec3 rimDir = normalize(vec3(0.22, 0.54, -0.81));
+
+  float keyWrap = clamp((dot(grainN, keyDir) + 0.12) / 1.12, 0.0, 1.0);
+  float fillWrap = clamp((dot(grainN, fillDir) + 0.08) / 1.08, 0.0, 1.0);
+  float hemi = 0.5 + 0.5 * grainN.y;
+  float facing = clamp(grainN.z, 0.0, 1.0);
+  float fresnel = pow(max(0.0, 1.0 - facing), 2.65);
+
+  float edgeDepth = mix(0.38, 1.0, pow(max(0.0, facing), 0.52));
+  float sculptLight = (0.08 + 0.90 * pow(keyWrap, 1.24) + 0.12 * fillWrap + 0.06 * hemi) * edgeDepth;
+
+  float grainShade = mix(0.84, 1.14, mineralGrain);
+  vec3 basaltAlbedo = baseTint * 0.88 * grainShade;
+  vec3 surface = basaltAlbedo * sculptLight;
+
+  vec3 halfVec = normalize(keyDir + vec3(0.0, 0.0, 1.0));
+  float roughSpec = pow(max(0.0, dot(grainN, halfVec)), 46.0);
+  float micaFlecks = pow(max(0.0, stoneFine), 6.0) * keyWrap * 0.04;
+  surface += mix(vec3(0.58, 0.62, 0.68), baseTint * 2.1, 0.4) * (roughSpec * 0.04 + micaFlecks);
+
+  float backRim = pow(max(0.0, dot(grainN, rimDir)), 2.1);
+  surface += mix(vec3(0.54, 0.58, 0.64), baseTint * 2.0, 0.45) * (fresnel * 0.28 + backRim * 0.16);
+
+  // Bottom-to-top thermal scan using thermalColor() (no pow(negative) for iOS Metal safety)
+  float yNorm = clamp((vObjPos.y + 0.95) / 1.90, 0.0, 1.0);
+  float thermalH = mix(0.26, 0.90, smoothstep(0.06, 0.90, yNorm));
+  vec3 sweepCol = thermalColor(thermalH);
+
+  if (staticMode > 0.5) {
+    // Calm static thermal state for prefers-reduced-motion
+    float staticBody = smoothstep(0.08, 0.85, yNorm) * (1.0 - smoothstep(0.86, 1.0, yNorm));
+    float staticGlow = staticBody * (0.14 * keyWrap + 0.34 * fresnel + 0.10 * backRim);
+    surface += sweepCol * staticGlow;
+  } else {
+    float scanT = smoothstep(0.05, 0.88, waveProgress);
+    float waveY = mix(-1.05, 1.08, scanT);
+    float dyFront = (vObjPos.y - waveY) / 0.17;
+    float frontBand = exp(-(dyFront * dyFront));
+    float wake = smoothstep(waveY + 0.06, waveY - 0.14, vObjPos.y)
+               * (1.0 - smoothstep(waveY - 0.14, waveY - 0.58, vObjPos.y));
+    float env = smoothstep(0.04, 0.16, waveProgress) * (1.0 - smoothstep(0.76, 0.98, waveProgress));
+    float scanMask = clamp(frontBand + wake * 0.55, 0.0, 1.0) * env;
+    float contourLift = 0.24 * keyWrap + 0.58 * fresnel + 0.18 * backRim + 0.12 * facing;
+    surface = mix(surface, surface * 0.72 + sweepCol * (0.20 + 0.22 * thermalH) * (0.65 + 0.35 * keyWrap), scanMask * 0.62);
+    surface += sweepCol * scanMask * contourLift * 0.72;
+  }
+
+  surface = surface / (1.0 + max(surface - 0.88, 0.0) * 0.42);
+  gl_FragColor = vec4(surface, 1.0);
+  #include <colorspace_fragment>
+ }`,
+  });
+
+  const DURATION_MS = 3000;
+  let model: T.Mesh | null = null;
+  let disposed = false;
+  let finished = false;
+  let frame = 0;
+  let startTs = 0;
+  let reducedTimer = 0;
+
+  const finishOnce = () => {
+    if (finished || disposed) return;
+    finished = true;
+    onDone();
+  };
+
+  const resize = () => {
+    const w = canvas.clientWidth;
+    const h = canvas.clientHeight;
+    if (!w || !h) return;
+    renderer.setPixelRatio(Math.min(2, window.devicePixelRatio || 1));
+    renderer.setSize(w, h, false);
+    camera.aspect = w / h;
+    camera.updateProjectionMatrix();
+    if (reduced && model) {
+      try {
+        renderer.render(scene, camera);
+      } catch {
+        finishOnce();
+      }
+    }
+  };
+
+  const observer = new ResizeObserver(resize);
+  observer.observe(canvas);
+  resize();
+
+  const onContextLost = (e: Event) => {
+    e.preventDefault();
+    finishOnce();
+  };
+  canvas.addEventListener('webglcontextlost', onContextLost);
+
+  const draw = (now: number) => {
+    if (disposed) return;
+    if (!startTs) startTs = now;
+    const elapsed = now - startTs;
+    const t = Math.min(1, Math.max(0, elapsed / DURATION_MS));
+    const easeOut = 1 - Math.pow(1 - t, 3);
+
+    camera.position.set(0, 4 * (1 - easeOut), 640 + (685 - 640) * easeOut);
+    camera.lookAt(0, -4, 0);
+
+    if (model) {
+      model.rotation.y = -0.3 + (0.16 - -0.3) * easeOut;
+    }
+    mat.uniforms.waveProgress.value = t;
+    try {
+      renderer.render(scene, camera);
+    } catch {
+      finishOnce();
+      return;
+    }
+
+    if (t >= 1) {
+      finishOnce();
+      return;
+    }
+    frame = requestAnimationFrame(draw);
+  };
+
+  loadAtlasBuffer(female)
+    .then((buf) => {
+      if (disposed) return;
+      const geo = decodeAtlasMesh(buf, female);
+      const mesh = new T.Mesh(geo, mat);
+      mesh.scale.setScalar(ATLAS_SCALE);
+      mesh.rotation.y = reduced ? 0.08 : -0.3;
+      model = mesh;
+      scene.add(mesh);
+
+      if (hasShaderCompileFailure(renderer, scene, camera)) {
+        finishOnce();
+        return;
+      }
+
+      if (reduced) {
+        camera.position.set(0, 0, 685);
+        camera.lookAt(0, -4, 0);
+        try {
+          renderer.render(scene, camera);
+        } catch {
+          finishOnce();
+          return;
+        }
+        reducedTimer = window.setTimeout(finishOnce, 1800);
+        return;
+      }
+
+      startTs = performance.now();
+      frame = requestAnimationFrame(draw);
+    })
+    .catch(() => {
+      finishOnce();
+    });
+
+  return {
+    dispose() {
+      disposed = true;
+      observer.disconnect();
+      canvas.removeEventListener('webglcontextlost', onContextLost);
+      window.clearTimeout(reducedTimer);
+      cancelAnimationFrame(frame);
+      model?.geometry.dispose();
+      mat.dispose();
+      renderer.dispose();
+    },
+  };
+}
+
 export function renderAtlas(canvas: HTMLCanvasElement, female: boolean, fallback: () => void) {
   const gl = acquireWebGLContext(canvas);
   if (!gl) throw Error('WebGL unavailable');
@@ -374,13 +444,15 @@ export function renderAtlas(canvas: HTMLCanvasElement, female: boolean, fallback
  varying float vRecHeat;
  varying float vRecCoverage;
  vec2 zoneVol(float idx, float weight) {
-  float heat = volHeats[int(idx + 0.5)];
+  int i = int(clamp(floor(idx + 0.5), 0.0, ${zoneCount - 1}.0));
+  float heat = volHeats[i];
   float reveal = smoothstep(0.10, 0.72, time - idx * 0.024);
   float mask = weight * reveal * step(0.01, heat);
   return vec2(heat * mask, mask);
  }
  vec2 zoneRec(float idx, float weight) {
-  float heat = recHeats[int(idx + 0.5)];
+  int i = int(clamp(floor(idx + 0.5), 0.0, ${zoneCount - 1}.0));
+  float heat = recHeats[i];
   float reveal = smoothstep(0.10, 0.72, time - idx * 0.024);
   float mask = weight * reveal * step(0.01, heat);
   return vec2(heat * mask, mask);
@@ -467,10 +539,10 @@ export function renderAtlas(canvas: HTMLCanvasElement, female: boolean, fallback
   float fillWrap = clamp((dot(grainN, fillDir) + 0.08) / 1.08, 0.0, 1.0);
   float hemi = 0.5 + 0.5 * grainN.y;
   float facing = clamp(grainN.z, 0.0, 1.0);
-  float fresnel = pow(1.0 - facing, 2.75);
+  float fresnel = pow(max(0.0, 1.0 - facing), 2.75);
 
   // Deep sculptural contrast with velvety basalt shadow falloff
-  float edgeDepth = mix(0.38, 1.0, pow(facing, 0.52));
+  float edgeDepth = mix(0.38, 1.0, pow(max(0.0, facing), 0.52));
   float sculptLight = (0.07 + 0.88 * pow(keyWrap, 1.28) + 0.11 * fillWrap + 0.06 * hemi) * edgeDepth;
 
   // Honed dark basalt stone albedo modulated by mineral grain & active theme undertone
@@ -481,7 +553,7 @@ export function renderAtlas(canvas: HTMLCanvasElement, female: boolean, fallback
   // Rough matte mineral grazing sheen (no wide plastic highlight!) + delicate quartz flecks
   vec3 halfVec = normalize(keyDir + vec3(0.0, 0.0, 1.0));
   float roughSpec = pow(max(0.0, dot(grainN, halfVec)), 46.0);
-  float micaFlecks = pow(stoneFine, 6.0) * keyWrap * 0.04;
+  float micaFlecks = pow(max(0.0, stoneFine), 6.0) * keyWrap * 0.04;
   surface += mix(vec3(0.58, 0.62, 0.68), baseTint * 2.1, 0.4) * (roughSpec * 0.035 + micaFlecks);
 
   // Crisp architectural rim light to separate dark stone cleanly from the glass card
@@ -498,7 +570,7 @@ export function renderAtlas(canvas: HTMLCanvasElement, female: boolean, fallback
   if (activeTier > 0.5) {
     // Stufe 1+: feiner kühler Quarz-Mikroschimmer auf Lichtkanten
     float qMask = smoothstep(0.5, 1.0, activeTier) * heatDamp;
-    float qFlecks = pow(stoneFine, 5.2) * (0.45 + 0.55 * keyWrap);
+    float qFlecks = pow(max(0.0, stoneFine), 5.2) * (0.45 + 0.55 * keyWrap);
     surface += vec3(0.76, 0.82, 0.90) * (qFlecks * 0.075 + fresnel * roughSpec * 0.09) * qMask;
   }
 
@@ -543,9 +615,10 @@ export function renderAtlas(canvas: HTMLCanvasElement, female: boolean, fallback
   }
   surface = mix(thermalSurf, recoverySurf, mode);
 
-  // Einmalige metallische Aufstiegs-Welle von unten nach oben
+  // Einmalige metallische Aufstiegs-Welle von unten nach oben (d*d statt pow(neg, 2.0) für iOS Metal)
   if (prestigeWave >= 0.0 && prestigeWave <= 1.0) {
-    float waveBand = exp(-pow((vObjPos.y - waveY) / 0.09, 2.0));
+    float dyWave = (vObjPos.y - waveY) / 0.09;
+    float waveBand = exp(-(dyWave * dyWave));
     float waveEnv = smoothstep(0.0, 0.12, prestigeWave) * (1.0 - smoothstep(0.84, 1.0, prestigeWave));
     vec3 wCol = prestigeWaveTint(prestige);
     surface += wCol * waveBand * waveEnv * (0.34 + 0.52 * fresnel + 0.25 * keyWrap);
@@ -568,6 +641,10 @@ export function renderAtlas(canvas: HTMLCanvasElement, female: boolean, fallback
       mesh.rotation.y = angle;
       model = mesh;
       scene.add(mesh);
+      if (hasShaderCompileFailure(renderer, scene, camera)) {
+        fallback();
+        return;
+      }
       request();
     })
     .catch(() => {
@@ -579,7 +656,8 @@ export function renderAtlas(canvas: HTMLCanvasElement, female: boolean, fallback
     angle = 0,
     target = angle,
     targetMode = 0,
-    hasPaintedOnce = false,
+    hasPaintedVol = false,
+    hasPaintedRec = false,
     prestigeWaveStart = -1,
     ctxPaused = false,
     lostTimer = 0,
@@ -733,7 +811,6 @@ export function renderAtlas(canvas: HTMLCanvasElement, female: boolean, fallback
     resize();
     request();
   };
-  resize();
   canvas.addEventListener('webglcontextlost', onContextLost);
   canvas.addEventListener('webglcontextrestored', onContextRestored);
   document.addEventListener('visibilitychange', onVisibility);
@@ -761,13 +838,17 @@ export function renderAtlas(canvas: HTMLCanvasElement, female: boolean, fallback
           targetVolHeats[idx] = 0;
         }
       });
-      if (!hasPaintedOnce || motion.matches) {
-        hasPaintedOnce = true;
-        mat.uniforms.mode.value = targetMode;
-        if (isRecovery) {
+      if (isRecovery) {
+        if (!hasPaintedRec || motion.matches) {
+          hasPaintedRec = true;
           for (let i = 0; i < zoneCount; i++) recHeats[i] = targetRecHeats[i];
-        } else {
+          if (!hasPaintedVol || motion.matches) mat.uniforms.mode.value = targetMode;
+        }
+      } else {
+        if (!hasPaintedVol || motion.matches) {
+          hasPaintedVol = true;
           for (let i = 0; i < zoneCount; i++) volHeats[i] = targetVolHeats[i];
+          if (!hasPaintedRec || motion.matches) mat.uniforms.mode.value = targetMode;
         }
       }
       start = phase === 'waiting' ? Infinity : phase === 'playing' ? performance.now() : -3000;
