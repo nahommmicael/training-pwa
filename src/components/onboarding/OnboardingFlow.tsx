@@ -319,6 +319,7 @@ export const OnboardingFlow: React.FC<OnboardingFlowProps> = ({
           .join(', ');
 
   if (handoff) {
+    const isPreparing = handoff.beat === 'preparing';
     return (
       <button
         type="button"
@@ -331,36 +332,52 @@ export const OnboardingFlow: React.FC<OnboardingFlowProps> = ({
             'radial-gradient(120% 70% at 50% 42%, rgba(var(--app-action-rgb, 126, 178, 232), 0.16), rgba(6, 7, 10, 0.5) 72%)',
         }}
       >
-        {handoff.beat === 'preparing' ? (
-          <div className="animate-apple-resolve space-y-3 max-w-xs">
-            <p className="text-[12px] font-semibold uppercase tracking-[0.18em] animate-accent-pulse" style={{ color: 'var(--app-action)' }}>
-              {isEn ? 'Preparing your plan …' : 'Plan wird vorbereitet …'}
-            </p>
-            <p className="text-[11px] text-white/45">{isEn ? 'Tap to skip' : 'Tippen zum Überspringen'}</p>
-          </div>
-        ) : (
-          <div className="animate-apple-resolve space-y-3 max-w-xs">
-            <p className="text-[12px] font-semibold uppercase tracking-[0.18em]" style={{ color: 'var(--app-action)' }}>
-              {isEn ? 'Ready to train' : 'Bereit zum Start'}
-            </p>
-            <h1 className="text-[31px] leading-[1.12] font-semibold tracking-[-0.025em] text-white">
-              {handoff.planName}
-            </h1>
-            <p className="text-[14px] text-white/75 tabular-nums">{handoff.meta}</p>
-            <p className="text-[11px] text-white/45">{isEn ? 'Tap to continue' : 'Tippen zum Fortfahren'}</p>
-          </div>
-        )}
+        <div
+          key={handoff.beat}
+          className="relative flex flex-col items-center justify-center gap-2.5 max-w-xs min-h-[120px] transition-[opacity,transform] duration-[360ms] ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none animate-step-in"
+        >
+          <p
+            className="text-[12px] font-semibold uppercase tracking-[0.18em]"
+            style={{ color: 'var(--app-action)' }}
+          >
+            {isPreparing
+              ? isEn
+                ? 'Setting up'
+                : 'Einrichtung'
+              : isEn
+                ? 'Ready to train'
+                : 'Bereit zum Start'}
+          </p>
+          <h1 className="text-[26px] font-bold tracking-[-0.03em] text-white leading-tight">
+            {isPreparing
+              ? isEn
+                ? 'Preparing your plan …'
+                : 'Plan wird vorbereitet …'
+              : handoff.planName}
+          </h1>
+          <p className="text-[14px] text-white/60 tabular-nums">
+            {isPreparing
+              ? isEn
+                ? 'Tailoring workouts to your setup.'
+                : 'Einheiten werden auf dich abgestimmt.'
+              : handoff.meta}
+          </p>
+        </div>
       </button>
     );
   }
 
   return (
     <div className="min-h-[100dvh] px-4 pt-safe pb-12 max-w-md mx-auto flex flex-col">
-      {/* Fixierter Safe-Area-Schutz: kein Titel rutscht unter die transparente iOS-Status-Bar */}
+      {/* Fixierter Safe-Area-Schutz: sanfter Verlauf ohne harte Blur-Kante */}
       <div
         aria-hidden="true"
-        className="pointer-events-none fixed inset-x-0 top-0 z-30 bg-gradient-to-b from-[#08090c]/95 via-[#08090c]/80 to-transparent backdrop-blur-md"
-        style={{ height: 'calc(var(--safe-top) + 52px)' }}
+        className="pointer-events-none fixed inset-x-0 top-0 z-30"
+        style={{
+          height: 'calc(env(safe-area-inset-top, 0px) + 28px)',
+          background:
+            'linear-gradient(to bottom, rgba(8, 9, 12, 0.88) 0%, rgba(8, 9, 12, 0.45) 60%, transparent 100%)',
+        }}
       />
 
       {/* Hidden JSON restore input for Welcome screen */}
@@ -717,8 +734,7 @@ export const OnboardingFlow: React.FC<OnboardingFlowProps> = ({
             correction={isCorrection}
             onOpenDevice={(id) => setSheet({ type: 'device', id })}
             onNext={() => {
-              const hasRealConflict = evaluated.conflicts.some((c) => !c.unknown);
-              if (hasRealConflict) go('replacement');
+              if (evaluated.conflicts.length > 0) go('replacement');
               else if (isCorrection) back();
               else go('summary');
             }}
@@ -1550,13 +1566,15 @@ function ReplacementStep({
   return (
     <div className="space-y-4 pb-6">
       <div>
-        <h1 className="text-[28px] font-bold tracking-tight text-white">Ersatz wählen</h1>
+        <h1 className="text-[28px] font-bold tracking-tight text-white">
+          Kurz Ersatz wählen
+        </h1>
         <p className="text-[14px] text-ink-secondary mt-1" role="status">
           {!conflicts.length
             ? 'Alle betroffenen Übungen sind geklärt.'
-            : known.some((c) => c.options.length)
-              ? 'Bestätige die passende Ausführung. Die Satzanzahl bleibt gleich.'
-              : 'Für diesen Plan fehlt noch eine passende Übung.'}
+            : `Für ${conflicts.length} ${
+                conflicts.length === 1 ? 'fehlendes Gerät' : 'fehlende Geräte'
+              } brauchst du eine Alternative — danach geht es direkt weiter.`}
         </p>
       </div>
 

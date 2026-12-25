@@ -704,42 +704,64 @@ export const ProgressView: React.FC<ProgressViewProps> = ({
           {/* Kompakte Kraft-Übersicht */}
           {muscleRankings.ratedGroupsCount > 0 && (
             <section className="apple-surface rounded-[24px] p-4 space-y-3">
-              <div className="flex items-center justify-between gap-2">
-                <div>
-                  <p className="text-[12px] font-medium text-app-action">
+              <div className="flex items-center justify-between gap-3">
+                <div className="min-w-0">
+                  <p className="text-[12px] font-medium" style={{ color: 'var(--app-action)' }}>
                     {isEn ? 'Overall strength' : 'Gesamt-Kraftlevel'}
                   </p>
                   <p className="mt-1 text-[20px] font-bold text-white">
                     {muscleRankings.overallTier.label} ·{' '}
-                    <span className="text-accent-green tabular-nums">
+                    <span
+                      className="tabular-nums"
+                      style={{
+                        color: 'color-mix(in srgb, var(--app-action) 65%, white)',
+                        textShadow: '0 0 18px rgba(var(--app-action-rgb), 0.32)',
+                      }}
+                    >
                       Score {Math.round(muscleRankings.overallPct)}/100
                     </span>
                   </p>
                 </div>
-                <Trophy
-                  className="h-6 w-6 shrink-0"
-                  style={{ color: muscleRankings.overallTier.color }}
-                />
+                <div
+                  className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full"
+                  style={{ backgroundColor: 'rgba(var(--app-action-rgb), 0.12)' }}
+                >
+                  <Trophy
+                    className="h-5 w-5"
+                    style={{ color: 'var(--app-action)' }}
+                  />
+                </div>
               </div>
-              <div className="grid grid-cols-3 gap-2">
-                {muscleRankings.groups.slice(0, 6).map((g) => (
-                  <div key={g.id} className="space-y-1">
-                    <span className="block truncate text-[11px] text-ink-secondary">
-                      {g.label}
-                    </span>
-                    <div className="h-1.5 w-full rounded-full bg-black/50 overflow-hidden">
-                      {g.hasData && (
-                        <div
-                          className="h-full rounded-full"
-                          style={{
-                            width: `${Math.max(6, g.progressPct)}%`,
-                            background: g.tier.color,
-                          }}
-                        />
-                      )}
+              <div className="grid grid-cols-3 gap-x-2.5 gap-y-2.5">
+                {muscleRankings.groups.slice(0, 6).map((g) => {
+                  const enLabels: Record<string, string> = {
+                    chest: 'Chest',
+                    back: 'Back',
+                    shoulders: 'Shoulders',
+                    arms: 'Arms',
+                    legs_glutes: 'Legs & Glutes',
+                    core_calves: 'Core & Calves',
+                  };
+                  return (
+                    <div key={g.id} className="space-y-1">
+                      <span className="block truncate text-[11px] text-ink-secondary">
+                        {isEn ? (enLabels[g.id] ?? g.label) : g.label}
+                      </span>
+                      <div className="h-1.5 w-full rounded-full bg-black/50 overflow-hidden">
+                        {g.hasData && (
+                          <div
+                            className="h-full rounded-full transition-[width] duration-500 ease-[cubic-bezier(0.22,1,0.36,1)]"
+                            style={{
+                              width: `${Math.max(6, g.progressPct)}%`,
+                              background:
+                                'linear-gradient(90deg, var(--app-action), color-mix(in srgb, var(--app-action) 65%, white))',
+                            }}
+                          />
+                        )}
+                      </div>
                     </div>
-                  </div>
-                ))}
+                  );
+                })}
               </div>
             </section>
           )}

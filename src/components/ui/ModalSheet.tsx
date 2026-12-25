@@ -11,6 +11,54 @@ interface ModalSheetProps {
   children: React.ReactNode;
 }
 
+let openSheetLockCount = 0;
+let lockedScrollY = 0;
+let prevBodyStyles: {
+  position: string;
+  top: string;
+  left: string;
+  right: string;
+  overflow: string;
+} | null = null;
+
+function lockBodyScroll() {
+  if (typeof window === 'undefined' || typeof document === 'undefined') return;
+  if (openSheetLockCount === 0) {
+    const body = document.body;
+    lockedScrollY = window.scrollY;
+    prevBodyStyles = {
+      position: body.style.position,
+      top: body.style.top,
+      left: body.style.left,
+      right: body.style.right,
+      overflow: body.style.overflow,
+    };
+    body.style.position = 'fixed';
+    body.style.top = `-${lockedScrollY}px`;
+    body.style.left = '0';
+    body.style.right = '0';
+    body.style.overflow = 'hidden';
+  }
+  openSheetLockCount += 1;
+}
+
+function unlockBodyScroll() {
+  if (typeof window === 'undefined' || typeof document === 'undefined') return;
+  if (openSheetLockCount <= 0) return;
+  openSheetLockCount -= 1;
+  if (openSheetLockCount === 0 && prevBodyStyles) {
+    const body = document.body;
+    body.style.position = prevBodyStyles.position;
+    body.style.top = prevBodyStyles.top;
+    body.style.left = prevBodyStyles.left;
+    body.style.right = prevBodyStyles.right;
+    body.style.overflow = prevBodyStyles.overflow;
+    const y = lockedScrollY;
+    prevBodyStyles = null;
+    window.scrollTo({ top: y, left: 0, behavior: 'auto' });
+  }
+}
+
 export const ModalSheet: React.FC<ModalSheetProps> = ({
   open,
   onClose,
@@ -20,11 +68,15 @@ export const ModalSheet: React.FC<ModalSheetProps> = ({
 }) => {
   useEffect(() => {
     if (!open) return;
+    lockBodyScroll();
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') onClose();
     };
     window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
+    return () => {
+      window.removeEventListener('keydown', onKey);
+      unlockBodyScroll();
+    };
   }, [open, onClose]);
 
   const gesture = useSheetGesture(open, onClose);

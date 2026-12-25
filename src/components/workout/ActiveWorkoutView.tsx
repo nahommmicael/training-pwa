@@ -244,6 +244,10 @@ export const ActiveWorkoutView: React.FC<ActiveWorkoutViewProps> = ({
     if (index !== currentIdx) hapticSelection();
     setShowCues(false);
     setJustCompletedSetId(null);
+    const prefersReduced =
+      typeof window !== 'undefined' &&
+      window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+    window.scrollTo({ top: 0, left: 0, behavior: prefersReduced ? 'auto' : 'smooth' });
     await updateActive((prev) => ({
       ...prev,
       currentExerciseIndex: index,
@@ -335,6 +339,23 @@ export const ActiveWorkoutView: React.FC<ActiveWorkoutViewProps> = ({
             : undefined,
       },
     );
+
+    if (nextCompleted) {
+      const nextOpenIdx = currentItem.sets.findIndex(
+        (s, i) => i > setIndex && !s.completed,
+      );
+      const prefersReduced =
+        typeof window !== 'undefined' &&
+        window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+      if (nextOpenIdx >= 0 && !prefersReduced) {
+        window.setTimeout(() => {
+          const nextSetEl = document.querySelector<HTMLElement>(
+            `[data-set-index="${nextOpenIdx}"]`,
+          );
+          nextSetEl?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        }, 120);
+      }
+    }
   };
 
   const markTooEasyAndBumpNext = async (completedSetId: string) => {
@@ -1119,7 +1140,7 @@ export const ActiveWorkoutView: React.FC<ActiveWorkoutViewProps> = ({
           const justCheckedThis = set.completed && justCompletedSetId === set.id;
 
           return (
-            <div key={set.id} className="space-y-1.5">
+            <div key={set.id} data-set-index={idx} className="space-y-1.5">
               <div
                 className={`relative overflow-hidden rounded-[22px] p-3.5 border transition-all duration-200 ${
                   set.completed
@@ -1338,31 +1359,36 @@ export const ActiveWorkoutView: React.FC<ActiveWorkoutViewProps> = ({
               )}
 
               {showLiveFeedbackBar && (
-                <div className="grid grid-cols-2 gap-1.5">
+                <div className="grid grid-cols-2 gap-1.5 items-stretch">
                   <button
                     type="button"
                     onClick={() => markTooEasyAndBumpNext(set.id)}
-                    className="rounded-2xl bg-white/[0.06] border border-white/[0.09] px-3 py-2 text-[12px] font-medium text-[var(--app-action,#7eb2e8)] flex items-center justify-center gap-1 active:bg-white/[0.12]"
+                    className="rounded-2xl bg-white/[0.06] border border-white/[0.09] px-3 py-2 min-h-[48px] text-[var(--app-action,#7eb2e8)] flex flex-col items-center justify-center leading-tight active:bg-white/[0.12]"
                   >
-                    <span>{m.workout.tooEasy}</span>
-                    <span className="font-semibold">
+                    <span className="text-[13px] font-semibold">
+                      {m.workout.tooEasy}
+                    </span>
+                    <span className="text-[11px] opacity-75 whitespace-nowrap tabular-nums">
                       {hasFollowingOpenSet
-                        ? `(${isAssisted
+                        ? `${isAssisted
                             ? `-${formatWeight(currentExercise.stepKg)}`
-                            : `+${formatWeight(currentExercise.stepKg)}`}{' '}
-                        kg)`
+                            : `+${formatWeight(currentExercise.stepKg)}`} kg`
                         : language === 'en'
-                          ? `(next time ${isAssisted ? '-' : '+'}${formatWeight(currentExercise.stepKg)} kg)`
-                          : `(nächstes Mal ${isAssisted ? '-' : '+'}${formatWeight(currentExercise.stepKg)} kg)`}
+                          ? `next time ${isAssisted ? '-' : '+'}${formatWeight(currentExercise.stepKg)} kg`
+                          : `nächstes Mal ${isAssisted ? '-' : '+'}${formatWeight(currentExercise.stepKg)} kg`}
                     </span>
                   </button>
                   <button
                     type="button"
                     onClick={() => markLimitAndBoostRest(set.id, false)}
-                    className="rounded-2xl bg-white/[0.06] border border-white/[0.09] px-3 py-2 text-[12px] font-medium text-status-warn flex items-center justify-center gap-1 active:bg-white/[0.12]"
+                    className="rounded-2xl bg-white/[0.06] border border-white/[0.09] px-3 py-2 min-h-[48px] text-status-warn flex flex-col items-center justify-center leading-tight active:bg-white/[0.12]"
                   >
-                    <span>{m.workout.rirLimit}</span>
-                    <span className="font-semibold">({m.workout.plus30sRest})</span>
+                    <span className="text-[13px] font-semibold">
+                      {m.workout.rirLimit}
+                    </span>
+                    <span className="text-[11px] opacity-80 whitespace-nowrap tabular-nums">
+                      {m.workout.plus30sRest}
+                    </span>
                   </button>
                 </div>
               )}

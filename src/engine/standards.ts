@@ -413,12 +413,12 @@ const MUSCLE_RANK_BUCKETS: Array<{
   label: string;
   muscles: MuscleGroup[];
 }> = [
-  { id: 'chest', label: 'Brust (Fokus Obere)', muscles: ['chest_upper', 'chest'] },
-  { id: 'back', label: 'Rücken & V-Form', muscles: ['lats', 'upper_back'] },
-  { id: 'shoulders', label: '3D-Schultern', muscles: ['side_delts', 'rear_delts', 'front_delts'] },
-  { id: 'arms', label: 'Arme (Bizeps & Trizeps)', muscles: ['biceps', 'triceps'] },
+  { id: 'chest', label: 'Brust', muscles: ['chest_upper', 'chest'] },
+  { id: 'back', label: 'Rücken', muscles: ['lats', 'upper_back'] },
+  { id: 'shoulders', label: 'Schultern', muscles: ['side_delts', 'rear_delts', 'front_delts'] },
+  { id: 'arms', label: 'Arme', muscles: ['biceps', 'triceps'] },
   { id: 'legs_glutes', label: 'Beine & Gesäß', muscles: ['quads', 'glutes', 'hamstrings', 'adductors'] },
-  { id: 'core_calves', label: 'Waden & Bauch', muscles: ['calves', 'abs'] },
+  { id: 'core_calves', label: 'Core & Waden', muscles: ['calves', 'abs'] },
 ];
 
 export function calculateMuscleGroupLevels(

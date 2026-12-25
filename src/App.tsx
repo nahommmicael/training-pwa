@@ -1,5 +1,4 @@
-import { reducedMotion } from './components/ui/motionPhysics';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { DEFAULT_SETTINGS, db, ensureSeeded } from './db/database';
 import {
@@ -54,7 +53,6 @@ function AppInner() {
   const { syncNow } = useAuth();
   const [seeded, setSeeded] = useState(false);
   const [activeTab, setActiveTab] = useState<AppTab>('training');
-  const previousTab = useRef<AppTab>(activeTab);
   const [summary, setSummary] = useState<WorkoutSummaryData | null>(null);
   const [stone, setStone] = useState<StoneTheme>(() => loadStoneTheme());
   const [lookOpen, setLookOpen] = useState(false);
@@ -156,21 +154,6 @@ function AppInner() {
   useEffect(() => {
     window.scrollTo({ top: 0, left: 0, behavior: 'auto' });
   }, [activeTab, hasActiveWorkout, workoutMinimized]);
-
-  useEffect(() => {
-    const previous = previousTab.current;
-    previousTab.current = activeTab;
-    if (previous === activeTab || showOnboarding || isActiveWorkoutScreen || reducedMotion()) return;
-    const order: AppTab[] = ['training', 'progress', 'plan'];
-    const direction = Math.sign(order.indexOf(activeTab) - order.indexOf(previous));
-    const header = document.querySelector<HTMLElement>('[data-motion-header]');
-    if (!header) return;
-    const animation = header.animate(
-      [{ opacity: 0.65, transform: `translateX(${direction * 12}px)` }, { opacity: 1, transform: 'none' }],
-      { duration: 210, easing: 'cubic-bezier(.22,1,.36,1)' },
-    );
-    return () => animation.cancel();
-  }, [activeTab, showOnboarding, isActiveWorkoutScreen]);
 
   const exercisesMap = useMemo(() => {
     const map = new Map<string, Exercise>();
