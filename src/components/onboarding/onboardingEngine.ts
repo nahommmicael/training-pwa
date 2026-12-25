@@ -58,7 +58,7 @@ export const templates = {
   three: ['Ganzkörper A/B/C', 'Für regelmäßig Trainierende mit drei kürzeren, ausgewogenen Einheiten pro Woche.'],
   glute_three: ['Unterkörper & Glutes (3×)', 'Zwei starke Bein-/Gesäß-Tage plus ein kompakter Oberkörper-Tag.'],
   glute_four: ['Lower / Upper (Glute & Beine)', 'Vier Einheiten mit Fokus auf Gesäß, Beinform und Core plus ausgewogenem Oberkörper.'],
-  home_glute_core: ['Zuhause Glutes & Core', 'Drei Matte- & Kurzhantel-Einheiten mit Fokus auf Gesäß, Beinform und Rumpfstabilität — ganz ohne Studio-Geräte.'],
+  home_glute_core: ['Zuhause Glutes & Core', 'Drei Matte- und Kurzhantel-Einheiten mit Fokus auf Gesäß, Beinform und Rumpfstabilität, ganz ohne Studio-Geräte.'],
   home_full_body: ['Zuhause Ganzkörper', 'Drei kompakte Einheiten für den ganzen Körper mit Matte, Körpergewicht oder Kurzhanteln.'],
   upper_lower: ['Upper / Lower (Ausgewogen)', 'Der 4-Tage-Klassiker für gleichmäßigen Muskelaufbau mit je 2× Frequenz.'],
   split: ['Aesthetic Torso/Limbs', 'Vier Einheiten mit Schwerpunkt auf oberer Brust, V-Form und Schulterbreite.'],
@@ -696,7 +696,7 @@ export function weekProblem(d: OnboardingDraft): string {
   if (d.place === places[2] && d.studio !== 'Ja' && d.studio !== 'Nein') return 'Bestätige bitte die Termine im Studio.';
   if (!d.frequency) return 'Wie oft möchtest du trainieren?';
   if (isHome) {
-    if (d.frequency !== 3) return 'Für Zuhause-Vorlagen empfehlen wir aktuell 3 Tage — oder erstelle einen eigenen Plan.';
+    if (d.frequency !== 3) return 'Für Zuhause-Vorlagen empfehlen wir aktuell 3 Tage. Alternativ kannst du einen eigenen Plan erstellen.';
   } else if (![2, 3, 4, 5, 6].includes(d.frequency)) {
     return 'Wir können derzeit zwei bis sechs Studiotage empfehlen.';
   }

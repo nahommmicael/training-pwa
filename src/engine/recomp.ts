@@ -161,46 +161,78 @@ export function evaluateRecompStatus(params: {
   weightDeltaKg: number | null;
   waistDeltaCm: number | null;
   strengthTrendPct: number | null;
+  lang?: 'de' | 'en';
 }): { title: string; detail: string } {
-  const { weightDeltaKg, waistDeltaCm, strengthTrendPct } = params;
+  const { weightDeltaKg, waistDeltaCm, strengthTrendPct, lang = 'de' } = params;
+  const isEn = lang === 'en';
 
   if (waistDeltaCm !== null && waistDeltaCm <= -0.5 && (strengthTrendPct ?? 0) > 0) {
-    return {
-      title: 'Body Recomposition auf Kurs',
-      detail:
-        'Bauchumfang sinkt bei steigender Trainingskraft – das klarste Zeichen für Fettabbau bei gleichzeitigem Muskelaufbau.',
-    };
+    return isEn
+      ? {
+          title: 'Recomposition on track',
+          detail:
+            'Waist circumference is dropping while your strength climbs. Clear sign of losing fat and building muscle together.',
+        }
+      : {
+          title: 'Body Recomposition auf Kurs',
+          detail:
+            'Dein Bauchumfang sinkt bei steigender Trainingskraft. Klares Zeichen für Fettabbau bei gleichzeitigem Muskelaufbau.',
+        };
   }
 
   if (weightDeltaKg !== null && Math.abs(weightDeltaKg) <= 0.35 && (strengthTrendPct ?? 0) > 0) {
-    return {
-      title: 'Stabiles Gewicht, steigende Kraft',
-      detail:
-        'Der 7-Tage-Schnitt bleibt ruhig während deine Kraftwerte klettern. Weiter sauber steigern.',
-    };
+    return isEn
+      ? {
+          title: 'Steady weight, rising strength',
+          detail:
+            'Your 7-day weight average stays calm while working weights move up. Keep progressing cleanly.',
+        }
+      : {
+          title: 'Stabiles Gewicht, steigende Kraft',
+          detail:
+            'Dein 7-Tage-Schnitt bleibt ruhig, während deine Kraftwerte steigen. Genau so sauber weitermachen.',
+        };
   }
 
   if (weightDeltaKg !== null && weightDeltaKg > 0.6) {
-    return {
-      title: 'Gewichtsschnitt leicht steigend',
-      detail:
-        'In den ersten 2–4 Wochen unter Kreatin ist +1 bis 2 kg Wasser normal. Prüfe alle 2 Wochen den Bauchumfang.',
-    };
+    return isEn
+      ? {
+          title: 'Weight trend slightly up',
+          detail:
+            'During the first 2–4 weeks on creatine, +1 to 2 kg of water is normal. Check your waist every two weeks for context.',
+        }
+      : {
+          title: 'Gewichtsschnitt leicht steigend',
+          detail:
+            'In den ersten 2–4 Wochen mit Kreatin sind +1 bis 2 kg Wasser völlig normal. Prüfe alle zwei Wochen den Bauchumfang.',
+        };
   }
 
   if ((strengthTrendPct ?? 0) > 0) {
-    return {
-      title: 'Krafttrend positiv',
-      detail:
-        'Deine Arbeitsgewichte steigen. Ergänze morgens Gewicht & alle 14 Tage den Bauchumfang für das Gesamtbild.',
-    };
+    return isEn
+      ? {
+          title: 'Positive strength trend',
+          detail:
+            'Your working weights are moving up. Add morning weight and bi-weekly waist checks for the full picture.',
+        }
+      : {
+          title: 'Krafttrend steigt',
+          detail:
+            'Deine Arbeitsgewichte entwickeln sich nach oben. Ergänze Morgengewicht und alle 14 Tage den Bauchumfang für das Gesamtbild.',
+        };
   }
 
-  return {
-    title: 'Baseline wird aufgebaut',
-    detail:
-      'Trage 3–4× pro Woche das Morgengewicht und alle 14 Tage den Bauchumfang ein – ab Woche 2 siehst du den echten Trend.',
-  };
+  return isEn
+    ? {
+        title: 'Building your baseline',
+        detail:
+          'Log morning weight 3–4× a week and waist every 14 days. From week 2 onward you’ll see a clean trend.',
+      }
+    : {
+        title: 'Ausgangswert wird aufgebaut',
+        detail:
+          'Trage 3–4× pro Woche dein Morgengewicht und alle 14 Tage den Bauchumfang ein. Ab Woche 2 zeigt sich der echte Trend.',
+      };
 }
 
 export function calculateWeeklyMuscleVolume(

@@ -8,6 +8,7 @@ import type {
 import type { WeeklyScheduleResult } from './schedule';
 import { computeTemplateMuscleOverlap, toLocalDateKey } from './schedule';
 import { calculateE1Rm } from './progression';
+import { localizeExerciseName } from '../i18n/catalog';
 
 export type CoachInsightKind =
   | 'recovery_guard'
@@ -174,14 +175,14 @@ export function evaluateCoachInsight(params: {
     const bodyText =
       consecutive >= 4
         ? isEn
-          ? `${consecutive} training days in a row. Muscles grow during rest, a swap or shift gives you more recovery.`
-          : `${consecutive} Trainingstage am Stück. Muskeln wachsen in der Pause, ein Tausch oder Verschieben bringt Erholung.`
+          ? `${consecutive} training days in a row. Muscles rebuild during rest. Swapping or taking a rest day pays off today.`
+          : `${consecutive} Trainingstage am Stück. Muskeln bauen in der Pause auf. Ein Ruhetag oder Tausch zahlt sich heute aus.`
         : isEn
-          ? 'Last session was under 42h ago with overlapping muscles. A rest day or shift gives you more recovery.'
-          : 'Letzte Einheit vor unter 42 Std. mit gleichen Muskeln. Ein Ruhetag oder Verschieben bringt mehr Erholung.';
+          ? 'Overlapping muscles were trained under 42h ago. Resting or shifting today gives you noticeably better strength.'
+          : 'Gleiche Muskelgruppen vor unter 42 Std. trainiert. Ein Ruhetag oder Verschieben gibt dir spürbar mehr Kraft.';
     const insight: CoachInsight = {
       kind: 'recovery_guard',
-      headline: isEn ? 'Recovery guard' : 'Regenerations-Wächter',
+      headline: isEn ? 'Time to recover' : 'Pause einplanen',
       body: bodyText,
       action: swapTpl ? 'swap' : 'open_plan',
       actionLabel: isEn ? (swapTpl ? 'Swap' : 'Plan') : swapTpl ? 'Tauschen' : 'Plan',
@@ -239,10 +240,10 @@ export function evaluateCoachInsight(params: {
   if (limitRatio >= 0.4 || regressions.length >= 2) {
     const insight: CoachInsight = {
       kind: 'deload',
-      headline: isEn ? 'Recovery flag' : 'Ermüdung erkannt',
+      headline: isEn ? 'High fatigue' : 'Hohe Ermüdung',
       body: isEn
-        ? 'Recent sets are often at the limit (or a few lifts dipped). A lighter deload week (−40–50% volume, same weight) restores progress.'
-        : 'Viele Sätze am Limit (oder ein paar Lifts sackten). Eine leichte Deload-Woche (−40–50 % Volumen, gleiches Gewicht) bringt dich wieder voran.',
+        ? 'Many recent sets hit the limit or dipped slightly. A lighter session with reduced volume will restore momentum.'
+        : 'Zuletzt waren viele Sätze am Limit oder leicht rückläufig. Eine ruhigere Einheit mit weniger Sätzen bringt die Kraft zurück.',
       action: 'low_sleep',
       actionLabel: isEn ? 'Low sleep' : 'Wenig Schlaf',
     };
@@ -267,12 +268,15 @@ export function evaluateCoachInsight(params: {
     }
   }
   if (plateauCandidates.length > 0) {
+    const exId = plateauCandidates[0];
+    const rawName = exercisesMap.get(exId)?.name ?? (isEn ? 'An exercise' : 'Eine Übung');
+    const exName = localizeExerciseName(exId, rawName, lang);
     const insight: CoachInsight = {
       kind: 'plateau',
-      headline: isEn ? 'Plateau detector' : 'Plateau-Coach',
+      headline: isEn ? 'Break the plateau' : 'Plateau lösen',
       body: isEn
-        ? `${exercisesMap.get(plateauCandidates[0])?.name ?? 'An exercise'} has stalled for 3+ sessions. Next step: add +1 rep or technical variation.`
-        : `${exercisesMap.get(plateauCandidates[0])?.name ?? 'Eine Übung'} stagniert seit 3+ Einheiten. Nächster Schritt: +1 Wdh. oder technische Variation.`,
+        ? `${exName} has held steady for 3 sessions. Aim for one extra rep next time or check your rest and setup.`
+        : `${exName} bewegt sich seit 3 Einheiten kaum. Peile beim nächsten Mal eine einzelne Wiederholung mehr an oder prüfe Pause und Technik.`,
     };
     if (!dismissedMap[insight.kind]) return insight;
   }
@@ -303,10 +307,10 @@ export function evaluateCoachInsight(params: {
   if ((push28 >= 6 && pull28 >= 6) && (ratio28 > 1.8 || ratio28 < 0.55)) {
     const insight: CoachInsight = {
       kind: 'symmetry',
-      headline: isEn ? 'Balance radar' : 'Symmetrie-Radar',
+      headline: isEn ? 'Push & pull balance' : 'Druck & Zug ausgleichen',
       body: isEn
-        ? `Push:Pull ratio ${ratio28.toFixed(1)} over 28 days. A small nudge toward ${ratio28 > 1 ? 'pull' : 'push'} keeps posture balanced.`
-        : `Push:Pull-Verhältnis ${ratio28.toFixed(1)} über 28 Tage. Ein kleiner Anstoß Richtung ${ratio28 > 1 ? 'Ziehen' : 'Drücken'} hält die Haltung im Lot.`,
+        ? `Your 28-day push-to-pull ratio sits at ${ratio28.toFixed(1)}:1. A bit more ${ratio28 > 1 ? 'pulling' : 'pushing'} work keeps shoulders and posture balanced.`
+        : `Dein Verhältnis von Drücken zu Ziehen liegt über 28 Tage bei ${ratio28.toFixed(1)}:1. Etwas mehr ${ratio28 > 1 ? 'Ziehen' : 'Drücken'} hält Schultern und Haltung im Gleichgewicht.`,
       action: 'open_plan',
       actionLabel: isEn ? 'Plan' : 'Plan',
     };
@@ -326,12 +330,15 @@ export function evaluateCoachInsight(params: {
     if (beforeBest > 0 && recentBest >= beforeBest * 1.05) winners.push(id);
   }
   if (winners.length > 0) {
+    const winId = winners[0];
+    const rawName = exercisesMap.get(winId)?.name ?? (isEn ? 'A lift' : 'Eine Übung');
+    const exName = localizeExerciseName(winId, rawName, lang);
     const insight: CoachInsight = {
       kind: 'strength_win',
-      headline: isEn ? 'Real progress' : 'Echtes Plus',
+      headline: isEn ? 'Steady strength gain' : 'Spürbarer Kraftzuwachs',
       body: isEn
-        ? `${exercisesMap.get(winners[0])?.name ?? 'A lift'} climbed steadily over 4–6 weeks. That’s measurable strength progress.`
-        : `${exercisesMap.get(winners[0])?.name ?? 'Ein Lift'} steigt seit 4–6 Wochen stetig. Das ist messbarer Kraftzuwachs.`,
+        ? `${exName} has climbed steadily over the past few weeks. Clean, measurable progress.`
+        : `${exName} legt seit mehreren Wochen konstant zu. Saubere, messbare Entwicklung.`,
     };
     if (!dismissedMap[insight.kind]) return insight;
   }

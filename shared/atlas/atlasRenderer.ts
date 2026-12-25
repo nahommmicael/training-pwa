@@ -322,7 +322,7 @@ export function acquireWebGLContext(
         | WebGL2RenderingContext
         | WebGLRenderingContext
         | null;
-      if (ctx) return ctx;
+      if (ctx && !ctx.isContextLost()) return ctx;
     } catch {
       /* try next */
     }
@@ -857,7 +857,12 @@ export function renderTierUpgradeReveal(
   };
 }
 
-export function renderAtlas(canvas: HTMLCanvasElement, female: boolean, fallback: () => void) {
+export function renderAtlas(
+  canvas: HTMLCanvasElement,
+  female: boolean,
+  fallback: () => void,
+  onNeedRecreate?: () => void,
+) {
   const gl = acquireWebGLContext(canvas);
   if (!gl) throw Error('WebGL unavailable');
   const renderer = new T.WebGLRenderer({ canvas, context: gl, alpha: true });
@@ -943,12 +948,12 @@ export function renderAtlas(canvas: HTMLCanvasElement, female: boolean, fallback
   vec3 heatCol = thermalColor(h);
   float glowStrength = smoothstep(0.04, 1.0, h);
   float haloMask = smoothstep(0.015, 0.90, cov) * mix(0.55, 1.0, smoothstep(0.12, 0.34, h));
-  float coreMask = pow(smoothstep(0.08, 1.0, cov), 1.35);
-  float hotCore = coreMask * pow(glowStrength, 1.35);
+  float coreMask = pow(max(0.0, smoothstep(0.08, 1.0, cov)), 1.35);
+  float hotCore = coreMask * pow(max(0.0, glowStrength), 1.35);
   vec3 radiantCol = mix(heatCol, vec3(1.0, 0.95, 0.80), hotCore * 0.38);
   float sculptLift = 0.68 + 0.32 * keyWrap;
   vec3 subsurfaceTint = heatCol * (0.16 + 0.24 * glowStrength) * haloMask * sculptLift;
-  vec3 innerEmissive = radiantCol * (0.28 + 0.72 * pow(glowStrength, 1.05)) * coreMask * (0.76 + 0.24 * facing);
+  vec3 innerEmissive = radiantCol * (0.28 + 0.72 * pow(max(0.0, glowStrength), 1.05)) * coreMask * (0.76 + 0.24 * facing);
   vec3 thermalRim = heatCol * fresnel * (0.24 + 0.56 * glowStrength) * haloMask;
   vec3 outCol = mix(baseSurface, baseSurface * 0.62 + subsurfaceTint, haloMask * 0.72) + innerEmissive + thermalRim;
   return outCol / (1.0 + max(outCol - 0.88, 0.0) * 0.45);
@@ -958,10 +963,10 @@ export function renderAtlas(canvas: HTMLCanvasElement, female: boolean, fallback
   vec3 heatCol = recoveryColor(h);
   float glowStrength = smoothstep(0.04, 1.0, h);
   float haloMask = smoothstep(0.015, 0.90, cov);
-  float coreMask = pow(smoothstep(0.08, 1.0, cov), 1.35);
+  float coreMask = pow(max(0.0, smoothstep(0.08, 1.0, cov)), 1.35);
   float sculptLift = 0.68 + 0.32 * keyWrap;
   vec3 subsurfaceTint = heatCol * (0.18 + 0.18 * glowStrength) * haloMask * sculptLift;
-  vec3 innerEmissive = heatCol * (0.18 + 0.36 * pow(glowStrength, 1.05)) * coreMask * (0.76 + 0.24 * facing);
+  vec3 innerEmissive = heatCol * (0.18 + 0.36 * pow(max(0.0, glowStrength), 1.05)) * coreMask * (0.76 + 0.24 * facing);
   vec3 thermalRim = heatCol * fresnel * (0.14 + 0.28 * glowStrength) * haloMask;
   vec3 outCol = mix(baseSurface, baseSurface * 0.82 + subsurfaceTint, haloMask * 0.62) + innerEmissive + thermalRim;
   return outCol / (1.0 + max(outCol - 0.90, 0.0) * 0.4);
@@ -1156,9 +1161,21 @@ export function renderAtlas(canvas: HTMLCanvasElement, female: boolean, fallback
     }
 
     mat.uniforms.time.value = motion.matches ? 3 : Math.max(0, (now - start) / 1000);
+    if (gl.isContextLost()) {
+      ctxPaused = true;
+      frame = 0;
+      timeLast = 0;
+      return;
+    }
     try {
       renderer.render(scene, camera);
     } catch {
+      if (gl.isContextLost()) {
+        ctxPaused = true;
+        frame = 0;
+        timeLast = 0;
+        return;
+      }
       fallback();
       return;
     }
@@ -1169,16 +1186,15 @@ export function renderAtlas(canvas: HTMLCanvasElement, female: boolean, fallback
       waveActive ||
       mat.uniforms.time.value < revealDuration;
     if (moving && !motion.matches && Number.isFinite(start)) {
-      if (timeLast && now - timeLast > 90 && !document.hidden) slow++;
-      else slow = 0;
-      if (slow >= 4 && pixelLimit > 1 && window.devicePixelRatio > 1) {
-        pixelLimit = 1;
+      // Ignore >450ms pauses caused by iOS Control Center / Notification shade / scroll gestures,
+      // and adapt DPR gently instead of killing the 3D view.
+      const dt = timeLast ? now - timeLast : 0;
+      if (dt > 130 && dt < 450 && !document.hidden) slow++;
+      else if (dt > 0 && dt <= 60) slow = 0;
+      if (slow >= 8 && pixelLimit > 1.25 && window.devicePixelRatio > 1) {
+        pixelLimit = 1.25;
         slow = 0;
         resize();
-      }
-      if (slow >= 6) {
-        fallback();
-        return;
       }
     }
     timeLast = moving && Number.isFinite(start) ? now : 0;
@@ -1216,16 +1232,26 @@ export function renderAtlas(canvas: HTMLCanvasElement, female: boolean, fallback
     stoneObserver.observe(stoneHost, { attributes: true, attributeFilter: ['data-stone'] });
   }
   resize();
+  const scheduleRecreateIfStillLost = (delayMs: number) => {
+    window.clearTimeout(lostTimer);
+    lostTimer = window.setTimeout(() => {
+      if (disposed || document.hidden) return;
+      if (gl.isContextLost() || ctxPaused) {
+        if (onNeedRecreate) onNeedRecreate();
+        else fallback();
+      }
+    }, delayMs);
+  };
   const onContextLost = (e: Event) => {
     e.preventDefault();
     ctxPaused = true;
     cancelAnimationFrame(frame);
     frame = 0;
     timeLast = 0;
-    window.clearTimeout(lostTimer);
-    lostTimer = window.setTimeout(() => {
-      if (!disposed) fallback();
-    }, 2500);
+    // Do not kill the canvas while backgrounded on iOS WKWebView; wait for foreground/restore.
+    if (!document.hidden) {
+      scheduleRecreateIfStillLost(1400);
+    }
   };
   const onContextRestored = () => {
     window.clearTimeout(lostTimer);
@@ -1235,7 +1261,15 @@ export function renderAtlas(canvas: HTMLCanvasElement, female: boolean, fallback
     request();
   };
   const onVisibility = () => {
-    if (document.hidden) return;
+    if (document.hidden) {
+      window.clearTimeout(lostTimer);
+      timeLast = 0;
+      return;
+    }
+    if (gl.isContextLost() || ctxPaused) {
+      scheduleRecreateIfStillLost(500);
+      return;
+    }
     resize();
     request();
   };

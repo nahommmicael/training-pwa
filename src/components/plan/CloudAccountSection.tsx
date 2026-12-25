@@ -52,8 +52,8 @@ export const CloudAccountSection: React.FC<{
           setFeedback({
             kind: 'ok',
             text: isEn
-              ? 'Check your inbox — tap the link to sign in.'
-              : 'Schau in dein Postfach — tippe den Link an, um dich anzumelden.',
+              ? 'Check your inbox and tap the link to sign in.'
+              : 'Schau in dein Postfach und tippe auf den Link, um dich anzumelden.',
           });
         }
       } else if (authMode === 'signin') {
@@ -65,8 +65,8 @@ export const CloudAccountSection: React.FC<{
           setPassword('');
           onStatus?.(
             isEn
-              ? 'Signed in — syncing your data.'
-              : 'Angemeldet — Daten werden synchronisiert.',
+              ? 'Signed in. Syncing your data.'
+              : 'Angemeldet. Daten werden synchronisiert.',
           );
         }
       } else {
@@ -119,8 +119,8 @@ export const CloudAccountSection: React.FC<{
     } else if (res.error === 'offline') {
       onStatus?.(
         isEn
-          ? 'Offline — changes stay saved locally.'
-          : 'Offline — alles bleibt sicher lokal gespeichert.',
+          ? 'Offline. Changes stay saved locally.'
+          : 'Offline. Alles bleibt sicher lokal gespeichert.',
       );
     }
   };
@@ -251,8 +251,8 @@ export const CloudAccountSection: React.FC<{
         title={isEn ? 'Account & Cloud Sync' : 'Account & Cloud-Sync'}
         subtitle={
           isEn
-            ? 'Your local workouts merge automatically — nothing is lost.'
-            : 'Deine lokalen Trainings werden beim Anmelden automatisch zusammengeführt — nichts geht verloren.'
+            ? 'Your local workouts merge automatically. Nothing is lost.'
+            : 'Deine lokalen Trainings werden beim Anmelden automatisch zusammengeführt. Nichts geht verloren.'
         }
       >
         <div className="space-y-3.5 pb-2">

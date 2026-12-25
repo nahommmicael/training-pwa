@@ -700,9 +700,12 @@ export const ActiveWorkoutView: React.FC<ActiveWorkoutViewProps> = ({
   }, [currentSlot, currentExercise, exercisesMap, allExercises]);
 
   const setupEntries = [
-    currentExercise.setup.seat && `Sitz ${currentExercise.setup.seat}`,
-    currentExercise.setup.pad && `Polster ${currentExercise.setup.pad}`,
-    currentExercise.setup.cable && `Rolle ${currentExercise.setup.cable}`,
+    currentExercise.setup.seat &&
+      `${language === 'en' ? 'Seat' : 'Sitz'} ${currentExercise.setup.seat}`,
+    currentExercise.setup.pad &&
+      `${language === 'en' ? 'Pad' : 'Polster'} ${currentExercise.setup.pad}`,
+    currentExercise.setup.cable &&
+      `${language === 'en' ? 'Pulley' : 'Rolle'} ${currentExercise.setup.cable}`,
     currentExercise.setup.handle && `${currentExercise.setup.handle}`,
   ].filter(Boolean) as string[];
 
@@ -1099,7 +1102,15 @@ export const ActiveWorkoutView: React.FC<ActiveWorkoutViewProps> = ({
               const key = `${currentItem.slotId}_w_${idx}`;
               const checked = Boolean(warmupsChecked[key]);
               const wuUnit =
-                currentExercise.weightUnit === 'per_hand' ? 'kg/Hand' : 'kg';
+                currentExercise.weightUnit === 'per_hand'
+                  ? language === 'en'
+                    ? 'kg/hand'
+                    : 'kg/Hand'
+                  : 'kg';
+              const wuLabel =
+                language === 'en' && w.label.startsWith('Satz ')
+                  ? `Set ${w.label.slice(5)}`
+                  : w.label;
               return (
                 <button
                   key={w.label}
@@ -1116,7 +1127,7 @@ export const ActiveWorkoutView: React.FC<ActiveWorkoutViewProps> = ({
                   <span className="text-[13px] font-medium tabular-nums">
                     {formatWeight(w.weightKg)} {wuUnit} × {w.reps}
                   </span>
-                  <span className="text-[11px] opacity-75">{w.label}</span>
+                  <span className="text-[11px] opacity-75">{wuLabel}</span>
                 </button>
               );
             })}
@@ -1165,7 +1176,7 @@ export const ActiveWorkoutView: React.FC<ActiveWorkoutViewProps> = ({
             const repDiff = set.reps - prevSet.reps;
             if (loadDiff > 0) {
               ghostDeltaBadge = isAssisted
-                ? `-${formatWeight(loadDiff)} kg Hilfe`
+                ? `-${formatWeight(loadDiff)} ${m.workout.kgAssist}`
                 : `+${formatWeight(loadDiff)} kg`;
             } else if (loadDiff === 0 && repDiff > 0) {
               ghostDeltaBadge = `+${repDiff} ${repUnitShort}`;
@@ -1247,7 +1258,7 @@ export const ActiveWorkoutView: React.FC<ActiveWorkoutViewProps> = ({
                           className="text-[11px] font-semibold tracking-wide"
                           style={{ color: 'var(--app-action)' }}
                         >
-                          · Jetzt
+                          · {language === 'en' ? 'Now' : 'Jetzt'}
                         </span>
                       )}
                     </span>
@@ -1263,12 +1274,20 @@ export const ActiveWorkoutView: React.FC<ActiveWorkoutViewProps> = ({
                         }`}
                       >
                         {progression.status === 'increase_weight'
-                          ? `↑ ${progression.badgeText ?? 'Erhöhen'} · Wdh.-Ziel erreicht`
+                          ? language === 'en'
+                            ? `↑ ${progression.badgeText ?? 'Increase'} · Target hit`
+                            : `↑ ${progression.badgeText ?? 'Steigern'} · Ziel erreicht`
                           : progression.isPlateau
-                            ? 'Halten · Technik / Erholung'
+                            ? language === 'en'
+                              ? 'Hold · Form & rest'
+                              : 'Halten · Technik & Pause'
                             : progression.status === 'consolidate'
-                              ? 'Halten · sauber festigen'
-                              : 'Halten · +1 Wdh.'}
+                              ? language === 'en'
+                                ? 'Hold · Clean reps'
+                                : 'Halten · sauber bestätigen'
+                              : language === 'en'
+                                ? 'Hold · +1 rep'
+                                : 'Halten · +1 Wdh.'}
                       </span>
                     )}
 
@@ -1332,7 +1351,7 @@ export const ActiveWorkoutView: React.FC<ActiveWorkoutViewProps> = ({
                     <button
                       type="button"
                       onClick={() => stepSet(set.id, 'weightKg', -currentExercise.stepKg)}
-                      aria-label="Gewicht verringern"
+                      aria-label={language === 'en' ? 'Decrease weight' : 'Gewicht verringern'}
                       className="h-11 w-10 flex items-center justify-center rounded-xl text-white active:bg-white/[0.1]"
                     >
                       <Minus className="h-4 w-4" />
@@ -1344,7 +1363,7 @@ export const ActiveWorkoutView: React.FC<ActiveWorkoutViewProps> = ({
                           setId: set.id,
                           field: 'weight',
                           value: set.weightKg,
-                          label: `${currentExercise.name} · Satz ${idx + 1}`,
+                          label: `${localizeExerciseName(currentExercise.id, currentExercise.name, language)} · ${m.workout.setLabel} ${idx + 1}`,
                         })
                       }
                       className="flex-1 h-11 flex flex-col items-center justify-center"
@@ -1361,7 +1380,7 @@ export const ActiveWorkoutView: React.FC<ActiveWorkoutViewProps> = ({
                     <button
                       type="button"
                       onClick={() => stepSet(set.id, 'weightKg', currentExercise.stepKg)}
-                      aria-label="Gewicht erhöhen"
+                      aria-label={language === 'en' ? 'Increase weight' : 'Gewicht erhöhen'}
                       className="h-11 w-10 flex items-center justify-center rounded-xl text-white active:bg-white/[0.1]"
                     >
                       <Plus className="h-4 w-4" />
@@ -1436,7 +1455,15 @@ export const ActiveWorkoutView: React.FC<ActiveWorkoutViewProps> = ({
                     <button
                       type="button"
                       onClick={() => toggleSetCompleted(set, idx)}
-                      aria-label={set.completed ? 'Satz öffnen' : 'Satz abhaken'}
+                      aria-label={
+                        set.completed
+                          ? language === 'en'
+                            ? 'Reopen set'
+                            : 'Satz öffnen'
+                          : language === 'en'
+                            ? 'Complete set'
+                            : 'Satz abhaken'
+                      }
                       className={`relative h-[52px] w-[52px] rounded-2xl flex items-center justify-center transition-all active:scale-95 ${
                         set.completed
                           ? 'bg-accent-green text-black animate-check-pop'
@@ -1765,7 +1792,7 @@ export const ActiveWorkoutView: React.FC<ActiveWorkoutViewProps> = ({
         open={setupOpen}
         onClose={() => setSetupOpen(false)}
         title={m.workout.setupTitle}
-        subtitle={currentExercise.name}
+        subtitle={localizeExerciseName(currentExercise.id, currentExercise.name, language)}
       >
         <div className="space-y-3 pb-2">
           <div className="grid grid-cols-2 gap-2.5">
@@ -1779,7 +1806,7 @@ export const ActiveWorkoutView: React.FC<ActiveWorkoutViewProps> = ({
                 onChange={(e) =>
                   setSetupDraft((s) => ({ ...s, seat: e.target.value }))
                 }
-                placeholder="z. B. 4 / 30°"
+                placeholder={language === 'en' ? 'e.g. 4 / 30°' : 'z. B. 4 / 30°'}
                 className="w-full rounded-xl bg-surface-2 px-3 py-2.5 text-[16px] text-white placeholder:text-ink-tertiary focus:outline-none focus:ring-2 focus:ring-[rgba(var(--app-action-rgb,126,178,232),0.6)]"
               />
             </div>
@@ -1864,8 +1891,8 @@ export const ActiveWorkoutView: React.FC<ActiveWorkoutViewProps> = ({
                 ? `Partial session: ${totalCompletedSetsInWorkout} of ${totalPlannedSetsInWorkout} sets completed. Open sets are ignored cleanly.`
                 : `Teilweise abgeschlossen: ${totalCompletedSetsInWorkout} von ${totalPlannedSetsInWorkout} Sätzen erledigt. Offene Sätze werden sauber ignoriert.`
               : language === 'en'
-                ? `All ${totalCompletedSetsInWorkout} sets completed — ready to save.`
-                : `Alle ${totalCompletedSetsInWorkout} Sätze erledigt – bereit zum Speichern.`
+                ? `All ${totalCompletedSetsInWorkout} sets completed. Ready to save.`
+                : `Alle ${totalCompletedSetsInWorkout} Sätze erledigt. Bereit zum Speichern.`
             : m.workout.finishNoSets
         }
       >

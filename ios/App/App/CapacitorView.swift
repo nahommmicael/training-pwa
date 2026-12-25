@@ -15,7 +15,7 @@ private final class BouncingBridgeViewController: CAPBridgeViewController {
     private func enableNativeBounce() {
         guard let scrollView = webView?.scrollView else { return }
         scrollView.bounces = true
-        scrollView.alwaysBounceVertical = true
+        scrollView.alwaysBounceVertical = false
         scrollView.showsVerticalScrollIndicator = false
         scrollView.isScrollEnabled = true
     }

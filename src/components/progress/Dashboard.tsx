@@ -299,6 +299,15 @@ const TIER_MATERIALS_DE = ['Basalt', 'Quarz', 'Bronze', 'Silber', 'Gold'];
 const TIER_MATERIALS_EN = ['Basalt', 'Quartz', 'Bronze', 'Silver', 'Gold'];
 const TIER_ACCENTS = ['#8e95a0', '#b6c2d4', '#cf9f72', '#d6e0ef', '#e8c97a'];
 
+const CIRCUMFERENCE_TIPS_EN: Record<CircumferenceKey, string> = {
+  waist: 'Relaxed at navel height',
+  hip: 'Widest point around glutes',
+  chest: 'Relaxed at mid-chest level',
+  arm: 'Mid upper arm (same side)',
+  thigh: 'Mid thigh (same side)',
+  shoulder: 'Around widest shoulder point',
+};
+
 type StoredTierHighlight = { tier: number; at: number };
 
 function tierHighlightKey(profile: string | number): string {
@@ -491,13 +500,13 @@ export default function Dashboard({
     days,
     trainingDays,
   } = useMemo(
-    () => dashboardData(logs, exercises, today, period),
-    [logs, exercises, today, period],
+    () => dashboardData(logs, exercises, today, period, language),
+    [logs, exercises, today, period, language],
   );
   // Symmetrie & Erholung immer auf einem 28-Tage-Fenster berechnen.
   const summary28 = useMemo(
-    () => (period === 28 ? summary : dashboardData(logs, exercises, today, 28).summary),
-    [period, summary, logs, exercises, today],
+    () => (period === 28 ? summary : dashboardData(logs, exercises, today, 28, language).summary),
+    [period, summary, logs, exercises, today, language],
   );
   const bodySymmetry = useMemo(() => symmetry(summary28), [summary28]);
   const readiness = useMemo(
@@ -759,7 +768,7 @@ export default function Dashboard({
           <button
             type="button"
             className="progress-highlight"
-            aria-label={`Rekord: ${record.exerciseName}, ${formatWeight(record.sets[0].weightKg)} kg × ${record.sets[0].reps}`}
+            aria-label={`${isEn ? 'Record' : 'Rekord'}: ${localizeExerciseName(record.exerciseId, record.exerciseName, language)}, ${formatWeight(record.sets[0].weightKg)} kg × ${record.sets[0].reps}`}
             onClick={() => showStrength(record.exerciseId)}
           >
             <Award size={16} className="best" aria-hidden="true" />
@@ -826,11 +835,11 @@ export default function Dashboard({
 
       {/* Symmetry check card (28-tage fractional balance) */}
       <section className="panel apple-surface symmetry-card">
-        <h2>{isEn ? 'Balance check' : 'Symmetrie-Check'}</h2>
+        <h2>{isEn ? 'Symmetry check' : 'Symmetrie-Check'}</h2>
         <small>
           {isEn
-            ? 'Fixed last 28 days · incl. secondary muscles (0.5×)'
-            : 'Fest letzte 28 Tage · inkl. mitbeteiligter Muskeln (0,5×)'}
+            ? 'Last 28 days · checks front-to-back muscle balance. Assisting muscles count half (e.g. triceps on presses).'
+            : 'Letzte 28 Tage · prüft das Gleichgewicht von Vorder- und Rückseite. Hilfsmuskeln zählen halb mit (z. B. Trizeps beim Drücken).'}
         </small>
         {(bodySymmetry.push + bodySymmetry.pull > 0) && (
           <div className="symmetry-row">
@@ -857,16 +866,32 @@ export default function Dashboard({
           </div>
         )}
         {bodySymmetry.pushPullStatus === 'push' && (
-          <small>{isEn ? 'Push-heavy' : 'Deutlich drücklastig'}</small>
+          <small>
+            {isEn
+              ? 'Noticeably more load on pushing than pulling.'
+              : 'Spürbar mehr Fokus auf Drücken als auf Ziehen.'}
+          </small>
         )}
         {bodySymmetry.pushPullStatus === 'pull' && (
-          <small>{isEn ? 'Pull-heavy' : 'Deutlich zuglastig'}</small>
+          <small>
+            {isEn
+              ? 'Noticeably more load on pulling than pushing.'
+              : 'Spürbar mehr Fokus auf Ziehen als auf Drücken.'}
+          </small>
         )}
         {bodySymmetry.quadHamStatus === 'quad' && (
-          <small>{isEn ? 'Quad-heavy' : 'Deutlich quad-dominant'}</small>
+          <small>
+            {isEn
+              ? 'Front thighs (quads) get much more work than hamstrings.'
+              : 'Beinvorderseite deutlich stärker belastet als Beinbeuger.'}
+          </small>
         )}
         {bodySymmetry.quadHamStatus === 'ham' && (
-          <small>{isEn ? 'Hamstring-heavy' : 'Deutlich beinbeuger-dominant'}</small>
+          <small>
+            {isEn
+              ? 'Hamstrings get much more work than front thighs (quads).'
+              : 'Beinbeuger deutlich stärker belastet als Beinvorderseite.'}
+          </small>
         )}
       </section>
 
@@ -875,8 +900,8 @@ export default function Dashboard({
         <h2>{isEn ? 'Strength progression' : 'Kraftentwicklung'}</h2>
         <small>
           {isEn
-            ? 'First working set per exercise · latest'
-            : 'Erster Arbeitssatz je Übung · zuletzt erfasst'}
+            ? 'Best working set per exercise · most recent session'
+            : 'Stärkster Arbeitssatz je Übung · letzte Einheit'}
         </small>
         {!visibleLifts.length && (
           <p className="dash-note">
@@ -1201,7 +1226,7 @@ export default function Dashboard({
                 >
                   <span>
                     {getMeasureLabel(mKey, language)}
-                    {!isEn && <small>{meta.tip}</small>}
+                    <small>{isEn ? CIRCUMFERENCE_TIPS_EN[mKey] : meta.tip}</small>
                   </span>
                   {active && <Check size={18} />}
                 </button>
@@ -1258,9 +1283,11 @@ export default function Dashboard({
               </button>
             ))}
           </div>
-          {!isEn && bodyTab !== 'weight' && (
+          {bodyTab !== 'weight' && (
             <small className="plot-footnote">
-              Messhinweis: {CIRCUMFERENCE_META[bodyTab].tip}
+              {isEn
+                ? `Tip: ${CIRCUMFERENCE_TIPS_EN[bodyTab]}`
+                : `Messhinweis: ${CIRCUMFERENCE_META[bodyTab].tip}`}
             </small>
           )}
           {activeBodyLatest && (
@@ -1348,7 +1375,7 @@ export default function Dashboard({
             ? m.home.weight
             : padMeasure
               ? isEn
-                ? getMeasureLabel(padMeasure, language)
+                ? `${getMeasureLabel(padMeasure, language)} (${CIRCUMFERENCE_TIPS_EN[padMeasure]})`
                 : `${CIRCUMFERENCE_META[padMeasure].label} (${CIRCUMFERENCE_META[padMeasure].tip})`
               : ''
         }

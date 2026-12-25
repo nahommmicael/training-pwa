@@ -29,7 +29,12 @@ import {
   StoneLookRow,
   type StoneTheme,
 } from '../ui/StoneAppBackground';
-import { useI18n } from '../../i18n';
+import {
+  getMuscleLabel,
+  localizeExerciseName,
+  localizeTemplateText,
+  useI18n,
+} from '../../i18n';
 import { importFullBackup } from '../../db/backup';
 import { commitOnboardingPlan } from '../../db/onboardingCommit';
 import { getTemplateShortCode } from '../../engine/schedule';
@@ -42,6 +47,7 @@ import {
   buildTemplatePlan,
   catalog,
   clearSavedDrafts,
+  createInitialDrafts,
   dayText,
   defaultSlotForExercise,
   describeExercise,
@@ -105,6 +111,120 @@ const STONE_SUBTITLES: Record<StoneTheme, string> = {
   beige: 'Warm & ruhig',
   rose: 'Sanft & modern',
 };
+
+const STONE_SUBTITLES_EN: Record<StoneTheme, string> = {
+  graphite: 'Clean & neutral',
+  blue: 'Cool & precise',
+  beige: 'Warm & calm',
+  rose: 'Soft & modern',
+};
+
+const PLACES_EN: Record<string, string> = {
+  Fitnessstudio: 'Gym',
+  Zuhause: 'Home',
+  Beides: 'Both',
+};
+
+const PRACTICE_EN: Record<string, string> = {
+  'Ich fange gerade an.': 'I’m just getting started.',
+  'Ich steige nach einer Pause wieder ein.': 'I’m returning after a break.',
+  'Ich trainiere regelmäßig.': 'I train consistently.',
+  'Ich bin mir unsicher.': 'Not sure.',
+};
+
+const GOALS_EN: Record<string, string> = {
+  'Allgemeine Kraft und Fitness': 'General strength & fitness',
+  'Ausgewogener Muskelaufbau': 'Balanced muscle growth',
+  'Fokus Oberkörper & V-Form': 'Upper body & V-taper focus',
+  'Fokus Unterkörper & Gesäß': 'Lower body & glutes focus',
+};
+
+const WEEKDAYS_EN = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'] as const;
+
+const TEMPLATES_EN: Record<string, [string, string]> = {
+  two: ['Full Body A/B', 'Balanced full-body training across two sessions per week.'],
+  three: ['Full Body A/B/C', 'Three compact, well-rounded sessions per week for consistent progress.'],
+  glute_three: ['Lower Body & Glutes (3×)', 'Two dedicated leg and glute days plus one compact upper-body day.'],
+  glute_four: ['Lower / Upper (Glutes & Legs)', 'Four sessions focused on glutes, legs, and core with balanced upper body.'],
+  home_glute_core: ['Home Glutes & Core', 'Three mat and dumbbell workouts focused on glutes, legs, and core without gym machines.'],
+  home_full_body: ['Home Full Body', 'Three compact full-body sessions using mat, bodyweight, or dumbbells.'],
+  upper_lower: ['Upper / Lower (Balanced)', 'Classic 4-day split hitting every muscle group twice a week.'],
+  split: ['Aesthetic Torso/Limbs', 'Four sessions emphasizing upper chest, V-taper, and shoulder width.'],
+  ppl: ['Push / Pull / Legs (6×)', 'Time-tested 6-day split with dedicated push, pull, and leg days.'],
+  ppl_ul: ['Push / Pull / Legs · Upper / Lower', 'Five sessions for experienced lifters with strong recovery capacity.'],
+};
+
+const LEVEL_EN: Record<string, string> = {
+  Einstieg: 'Starter',
+  Basis: 'Foundation',
+  Aufbau: 'Hypertrophy',
+  Standard: 'Standard',
+  'Eigener Plan': 'Custom plan',
+};
+
+const GEAR_EN: Record<string, [string, string]> = {
+  leg_press_mid: ['Leg Press', 'Seated sled or plate machine where you push a large footplate forward.'],
+  seated_leg_curl: ['Seated Leg Curl', 'Thigh pad holds your legs while you curl the roller under the seat.'],
+  horizontal_chest_press: ['Chest Press Machine', 'Upright seat pushing two chest-height handles straight forward.'],
+  incline_chest_press: ['Incline Chest Press Machine', 'Angled backrest pressing handles diagonally upward.'],
+  chest_supported_machine_row: ['Chest-Supported Row Machine', 'Chest rests on a pad while you pull wide handles toward you.'],
+  lat_machine: ['Lat Pulldown Machine', 'Thighs locked under pads while pulling two overhead arms down.'],
+  machine_lateral_raise: ['Lateral Raise Machine', 'Upper arms rest against side pads lifted outward.'],
+  ab_crunch_machine: ['Ab Crunch Machine', 'Seated crunch curling your torso against a chest or shoulder pad.'],
+  standing_calf_raise: ['Standing Calf Raise', 'Shoulder pads with an elevated step for heel raises.'],
+  hack_squat: ['Hack Squat Machine', 'Back and shoulders rest against an angled guided sled.'],
+  lying_leg_curl: ['Lying Leg Curl', 'Lying face down curling a padded roller toward your glutes.'],
+  seated_cable_row_close: ['Seated Close-Grip Cable Row', 'Low pulley row station with a close neutral handle.'],
+  lat_pulldown_wide: ['Cable Lat Pulldown (Bar)', 'High pulley with thigh pad and wide lat bar.'],
+  close_grip_pulldown: ['Close-Grip Lat Pulldown', 'High pulley with thigh pad and close parallel handle.'],
+  incline_db_lateral_raise: ['Dumbbells & Incline Bench', 'Adjustable incline bench and a pair of dumbbells.'],
+  kneeling_cable_crunch: ['High Cable with Rope', 'High cable pulley with tricep rope for kneeling crunches.'],
+  leg_press_calf_raise: ['Leg Press for Calf Raises', 'Footplate edge suitable for pressing through the balls of your feet.'],
+  hip_thrust_machine: ['Hip Thrust Machine / Bench', 'Guided hip thrust station or sturdy flat bench.'],
+  hip_abduction_machine: ['Hip Abduction Machine', 'Seated machine pressing pads outward for outer glutes.'],
+};
+
+function translateIssue(issue: string, isEn: boolean): string {
+  if (!issue || !isEn) return issue;
+  if (issue === 'Wähle deinen Trainingsort.') return 'Choose where you train.';
+  if (issue === 'Bestätige bitte die Termine im Studio.') return 'Confirm whether all sessions happen at the gym.';
+  if (issue === 'Wie oft möchtest du trainieren?') return 'Choose how many days per week you want to train.';
+  if (issue.startsWith('Für Zuhause-Vorlagen')) return 'Our guided home templates use 3 days per week. Alternatively, build a custom plan.';
+  if (issue.startsWith('Wir können derzeit zwei bis sechs')) return 'Guided gym plans support 2 to 6 days per week.';
+  if (issue === 'Angaben prüfen') return 'Check your selected days.';
+  const mDays = issue.match(/^Wähle genau (\d+) Tage/);
+  if (mDays) return `Select exactly ${mDays[1]} days, or leave day selection open.`;
+  if (issue === 'Wähle deine Zeit pro Einheit.') return 'Choose your minutes per workout.';
+  if (issue === 'Prüfe deine Erfahrung und dein Ziel.') return 'Check your experience and training goal.';
+  if (issue === 'Bestätige die Trainingstage deiner Woche.') return 'Confirm your training days for the week.';
+  if (issue === 'Die Häufigkeit passt nicht zur Vorlage.') return 'Selected day count does not match this template.';
+  if (issue === 'Gib deinem Plan einen Namen.') return 'Give your plan a name.';
+  if (issue === 'Füge jeder Einheit mindestens eine Übung hinzu.') return 'Add at least one exercise to every workout.';
+  return issue;
+}
+
+function formatDayList(days: number[], isEn: boolean): string {
+  return days.map((i) => (isEn ? WEEKDAYS_EN[i] : weekdays[i])).join(' · ');
+}
+
+function describeExerciseLocalized(d: OnboardingDraft, id: string, isEn: boolean) {
+  const customItem = d.custom[id];
+  if (customItem) {
+    return {
+      name: customItem.name,
+      muscle: customItem.muscle
+        ? getMuscleLabel(customItem.muscle, isEn ? 'en' : 'de')
+        : isEn
+          ? 'Custom exercise'
+          : 'Eigene Übung',
+    };
+  }
+  const base = exercise(id);
+  return {
+    name: isEn ? localizeExerciseName(id, base.name, 'en') : base.name,
+    muscle: isEn ? getMuscleLabel(base.primaryMuscle, 'en') : base.muscle,
+  };
+}
 
 type RouteEntry = {
   screen: OnboardingScreen;
@@ -253,8 +373,16 @@ export interface OnboardingFlowProps {
   onOpenLook: () => void;
   canDismiss: boolean;
   hasExistingData: boolean;
+  initialBodyForm?: 'male' | 'female' | 'neutral';
+  initialPreferredFreeWeekdays?: number[];
   onComplete: () => void;
   onDismiss?: () => void;
+}
+
+function profileBodyFormToDraft(form?: 'male' | 'female' | 'neutral'): BodyForm {
+  if (form === 'male') return 'Männlich';
+  if (form === 'female') return 'Weiblich';
+  return 'Divers';
 }
 
 export const OnboardingFlow: React.FC<OnboardingFlowProps> = ({
@@ -263,14 +391,37 @@ export const OnboardingFlow: React.FC<OnboardingFlowProps> = ({
   onOpenLook,
   canDismiss,
   hasExistingData,
+  initialBodyForm,
+  initialPreferredFreeWeekdays,
   onComplete,
   onDismiss,
 }) => {
   const { m, language } = useI18n();
   const isEn = language === 'en';
   const stoneLabels = isEn ? STONE_LABELS_EN : STONE_LABELS;
-  const [drafts, setDrafts] = useState<DraftMap>(() => loadSavedDrafts());
-  const [history, setHistory] = useState<RouteEntry[]>([{ screen: 'style', kind: 'guided' }]);
+  const stoneSubtitles = isEn ? STONE_SUBTITLES_EN : STONE_SUBTITLES;
+  const [drafts, setDrafts] = useState<DraftMap>(() => {
+    if (canDismiss) {
+      const fresh = createInitialDrafts();
+      const seededForm = profileBodyFormToDraft(initialBodyForm);
+      for (const k of Object.keys(fresh) as Array<keyof DraftMap>) {
+        fresh[k] = {
+          ...fresh[k],
+          bodyForm: seededForm,
+          ...(initialPreferredFreeWeekdays !== undefined
+            ? { preferredFreeWeekdays: [...initialPreferredFreeWeekdays] }
+            : {}),
+        };
+      }
+      return fresh;
+    }
+    return loadSavedDrafts();
+  });
+  const [history, setHistory] = useState<RouteEntry[]>(() =>
+    canDismiss
+      ? [{ screen: 'week', kind: 'guided' }]
+      : [{ screen: 'style', kind: 'guided' }],
+  );
   const [sheet, setSheet] = useState<ActiveSheet>(null);
   const [saving, setSaving] = useState(false);
   const [handoff, setHandoff] = useState<{
@@ -287,8 +438,8 @@ export const OnboardingFlow: React.FC<OnboardingFlowProps> = ({
   const d = drafts[current.kind];
 
   useEffect(() => {
-    saveDrafts(drafts);
-  }, [drafts]);
+    if (!canDismiss) saveDrafts(drafts);
+  }, [drafts, canDismiss]);
 
   useEffect(() => {
     window.scrollTo({ top: 0, left: 0, behavior: 'auto' });
@@ -387,19 +538,28 @@ export const OnboardingFlow: React.FC<OnboardingFlowProps> = ({
         onComplete();
         return;
       }
-      const planName = preview.plan.name.trim() || 'Dein Trainingsplan';
+      const planName =
+        preview.plan.name.trim() || (isEn ? 'Your training plan' : 'Dein Trainingsplan');
       const daysCount = preview.plan.days.length;
       const unitsCount = preview.plan.units.length;
       setHandoff({
         planName,
         beat: 'preparing',
-        meta: `${daysCount} ${daysCount === 1 ? 'Tag' : 'Tage'} · ${unitsCount} ${
-          unitsCount === 1 ? 'Einheit' : 'Einheiten'
-        } · lokal gespeichert`,
+        meta: isEn
+          ? `${daysCount} ${daysCount === 1 ? 'day' : 'days'} · ${unitsCount} ${
+              unitsCount === 1 ? 'workout' : 'workouts'
+            } · saved locally`
+          : `${daysCount} ${daysCount === 1 ? 'Tag' : 'Tage'} · ${unitsCount} ${
+              unitsCount === 1 ? 'Einheit' : 'Einheiten'
+            } · lokal gespeichert`,
       });
     } catch (err) {
       setErrorMsg(
-        err instanceof Error ? err.message : 'Plan konnte nicht gespeichert werden.',
+        err instanceof Error
+          ? err.message
+          : isEn
+            ? 'Could not save plan.'
+            : 'Plan konnte nicht gespeichert werden.',
       );
       setSaving(false);
     }
@@ -444,11 +604,17 @@ export const OnboardingFlow: React.FC<OnboardingFlowProps> = ({
       const text = await file.text();
       await importFullBackup(text);
       clearSavedDrafts();
-      setBackupStatus('Backup erfolgreich wiederhergestellt.');
+      setBackupStatus(
+        isEn ? 'Backup restored.' : 'Backup erfolgreich wiederhergestellt.',
+      );
       onComplete();
     } catch (err) {
       setErrorMsg(
-        err instanceof Error ? err.message : 'Backup-Datei konnte nicht eingelesen werden.',
+        err instanceof Error
+          ? err.message
+          : isEn
+            ? 'Could not read backup file.'
+            : 'Backup-Datei konnte nicht eingelesen werden.',
       );
     }
   };
@@ -469,10 +635,18 @@ export const OnboardingFlow: React.FC<OnboardingFlowProps> = ({
 
   const equipmentSummaryText = (plan: OnboardingPlan) =>
     plan.level === 'Standard'
-      ? splitGear
+      ? isEn
+        ? 'Machines, cable station, incline bench, dumbbells, preacher bench & leg raise station'
+        : splitGear
       : requiredGear(plan)
-          .map((k) => gear[k]?.[0] ?? catalog.get(k)?.name ?? k)
+          .map((k) =>
+            isEn
+              ? (GEAR_EN[k]?.[0] ?? localizeExerciseName(k, catalog.get(k)?.name ?? k, 'en'))
+              : (gear[k]?.[0] ?? catalog.get(k)?.name ?? k),
+          )
           .join(', ');
+
+  const isCompactScreen = current.screen === 'style' || current.screen === 'welcome';
 
   if (current.screen === 'reveal') {
     return (
@@ -541,7 +715,13 @@ export const OnboardingFlow: React.FC<OnboardingFlowProps> = ({
   }
 
   return (
-    <div className="min-h-[100dvh] px-4 pt-safe pb-12 max-w-md mx-auto flex flex-col">
+    <div
+      className={`min-h-[100dvh] px-4 pt-safe max-w-md mx-auto flex flex-col ${
+        isCompactScreen
+          ? 'onboarding-fit-screen pb-[max(env(safe-area-inset-bottom,0px),16px)]'
+          : 'pb-[max(env(safe-area-inset-bottom,0px),28px)]'
+      }`}
+    >
       {/* Fixierter Safe-Area-Schutz: sanfter Verlauf ohne harte Blur-Kante */}
       <div
         aria-hidden="true"
@@ -564,7 +744,11 @@ export const OnboardingFlow: React.FC<OnboardingFlowProps> = ({
 
       {/* Top Navigation Bar */}
       {(!isFirstScreen || canDismiss || current.screen === 'style') && (
-        <header className="flex items-center justify-between gap-3 mb-4 min-h-[40px]">
+        <header
+          className={`flex items-center justify-between gap-3 ${
+            isCompactScreen ? 'mb-2.5 min-h-[36px]' : 'mb-3.5 min-h-[40px]'
+          }`}
+        >
           {!isFirstScreen ? (
             <button
               type="button"
@@ -574,6 +758,10 @@ export const OnboardingFlow: React.FC<OnboardingFlowProps> = ({
               <ChevronLeft className="h-4 w-4" />
               {m.common.back}
             </button>
+          ) : canDismiss ? (
+            <span className="text-[12px] font-semibold tracking-wide uppercase text-ink-tertiary">
+              {m.settings.startOnboarding}
+            </span>
           ) : (
             <span className="text-[12px] font-medium tracking-wide uppercase text-ink-tertiary">
               {m.onboarding.styleEyebrow}
@@ -581,7 +769,10 @@ export const OnboardingFlow: React.FC<OnboardingFlowProps> = ({
           )}
 
           {guidedStep > 0 && (
-            <div className="flex items-center gap-1.5" aria-label={`Schritt ${guidedStep} von 3`}>
+            <div
+              className="flex items-center gap-1.5"
+              aria-label={isEn ? `Step ${guidedStep} of 3` : `Schritt ${guidedStep} von 3`}
+            >
               {[1, 2, 3].map((idx) => (
                 <span
                   key={idx}
@@ -600,11 +791,11 @@ export const OnboardingFlow: React.FC<OnboardingFlowProps> = ({
             <button
               type="button"
               onClick={onDismiss}
-              aria-label="Zurück zum Training"
+              aria-label={isEn ? 'Cancel plan switch' : 'Planwechsel abbrechen'}
               className="inline-flex items-center gap-1 rounded-full bg-white/[0.07] border border-white/[0.08] px-3 py-1.5 text-[13px] font-medium text-white/85 active:scale-95 transition"
             >
               <X className="h-3.5 w-3.5" />
-              {m.common.close}
+              {m.common.cancel}
             </button>
           ) : current.screen === 'style' ? (
             <button
@@ -644,19 +835,19 @@ export const OnboardingFlow: React.FC<OnboardingFlowProps> = ({
 
         {/* ── 0. STYLE PICKER (FIRST IMPRESSION) ── */}
         {current.screen === 'style' && (
-          <div className="flex-1 flex flex-col justify-between gap-5 pt-2 pb-2">
-            <div className="space-y-2">
-              <h1 className="text-[32px] leading-[1.08] font-bold tracking-[-0.03em] text-white">
+          <div className="flex-1 flex flex-col justify-between gap-3.5 [@media(max-height:740px)]:gap-2.5 pt-1 pb-0">
+            <div className="space-y-1.5">
+              <h1 className="text-[31px] [@media(max-height:700px)]:text-[27px] leading-[1.08] font-bold tracking-[-0.03em] text-white">
                 {m.onboarding.styleTitleTop}
                 <br />
                 <span style={{ color: 'var(--app-action)' }}>{m.onboarding.styleTitleAccent}</span>
               </h1>
-              <p className="text-[14px] leading-relaxed text-ink-secondary max-w-[34ch]">
+              <p className="text-[13.5px] leading-snug text-ink-secondary max-w-[34ch]">
                 {m.onboarding.styleIntro}
               </p>
             </div>
 
-            <div className="space-y-4">
+            <div className="space-y-3.5 [@media(max-height:740px)]:space-y-2.5">
               <div className="grid grid-cols-2 gap-2.5" role="group" aria-label={m.onboarding.styleEyebrow}>
                 {STONE_ORDER.map((id) => {
                   const active = id === stone;
@@ -667,7 +858,7 @@ export const OnboardingFlow: React.FC<OnboardingFlowProps> = ({
                       data-stone={id}
                       aria-pressed={active}
                       onClick={() => onSelectStone(id)}
-                      className={`app-stone-tile relative flex flex-col justify-between min-h-[108px] rounded-[20px] p-3.5 text-left transition-all active:scale-[0.98] ${
+                      className={`app-stone-tile relative flex flex-col justify-between min-h-[clamp(82px,11.6dvh,104px)] rounded-[20px] p-3 text-left transition-all active:scale-[0.98] ${
                         active
                           ? 'ring-2 ring-white/90 shadow-[0_12px_30px_rgba(0,0,0,0.48)]'
                           : 'border border-white/[0.12] opacity-85 hover:opacity-100'
@@ -687,7 +878,7 @@ export const OnboardingFlow: React.FC<OnboardingFlowProps> = ({
                           {stoneLabels[id]}
                         </span>
                         <span className="block text-[11.5px] text-white/75 drop-shadow">
-                          {STONE_SUBTITLES[id]}
+                          {stoneSubtitles[id]}
                         </span>
                       </div>
                     </button>
@@ -739,11 +930,11 @@ export const OnboardingFlow: React.FC<OnboardingFlowProps> = ({
               </section>
             </div>
 
-            <div className="space-y-2 pt-1">
+            <div className="space-y-1.5 pt-0.5">
               <button
                 type="button"
                 onClick={() => go('reveal')}
-                className="w-full h-[54px] rounded-full bg-white text-black text-[16px] font-semibold flex items-center justify-center gap-2 shadow-[0_10px_30px_rgba(0,0,0,0.35)] active:scale-[0.985] transition"
+                className="w-full h-[52px] rounded-full bg-white text-black text-[16px] font-semibold flex items-center justify-center gap-2 shadow-[0_10px_30px_rgba(0,0,0,0.35)] active:scale-[0.985] transition"
               >
                 {m.common.next}
                 <ArrowRight className="h-5 w-5" />
@@ -751,7 +942,7 @@ export const OnboardingFlow: React.FC<OnboardingFlowProps> = ({
               <button
                 type="button"
                 onClick={() => go('welcome')}
-                className="w-full py-2 text-[13px] font-medium text-ink-secondary hover:text-white transition"
+                className="w-full py-1.5 text-[13px] font-medium text-ink-secondary hover:text-white transition"
               >
                 {isEn
                   ? `Skip with ${stoneLabels[stone]}`
@@ -763,14 +954,14 @@ export const OnboardingFlow: React.FC<OnboardingFlowProps> = ({
 
         {/* ── 1. WELCOME ── */}
         {current.screen === 'welcome' && (
-          <div className="flex-1 flex flex-col justify-between gap-8 pt-4 pb-2">
-            <div className="space-y-3">
-              <h1 className="text-[36px] leading-[1.06] font-bold tracking-[-0.03em] text-white">
+          <div className="flex-1 flex flex-col justify-between gap-5 [@media(max-height:740px)]:gap-3.5 pt-2 pb-0">
+            <div className="space-y-2.5">
+              <h1 className="text-[35px] [@media(max-height:700px)]:text-[30px] leading-[1.06] font-bold tracking-[-0.03em] text-white">
                 {m.onboarding.welcomeTitleTop}
                 <br />
                 <span style={{ color: 'var(--app-action)' }}>{m.onboarding.welcomeTitleAccent}</span>
               </h1>
-              <p className="text-[16px] leading-relaxed text-ink-secondary max-w-[30ch]">
+              <p className="text-[15.5px] leading-relaxed text-ink-secondary max-w-[30ch]">
                 {m.onboarding.welcomeIntro}
               </p>
             </div>
@@ -869,6 +1060,8 @@ export const OnboardingFlow: React.FC<OnboardingFlowProps> = ({
             d={d}
             patch={patch}
             correction={isCorrection}
+            isPlanSwitch={canDismiss}
+            hasExistingData={hasExistingData}
             onNext={() => {
               const home = d.place === places[1] || d.studio === 'Nein';
               if (home && d.frequency !== 3) {
@@ -958,7 +1151,7 @@ export const OnboardingFlow: React.FC<OnboardingFlowProps> = ({
           />
         )}
 
-        {/* ── 7. TEMPLATES (ALL 7) ── */}
+        {/* ── 7. TEMPLATES (ALL 10) ── */}
         {current.screen === 'templates' && (
           <div className="space-y-4 pb-6">
             <div>
@@ -966,7 +1159,9 @@ export const OnboardingFlow: React.FC<OnboardingFlowProps> = ({
                 {m.onboarding.templatesTitle}
               </h1>
               <p className="text-[14px] text-ink-secondary mt-1">
-                Wähle einen Plan als Ausgangspunkt. Deine Änderungen gelten nur für deine Kopie.
+                {isEn
+                  ? 'Pick a proven plan as your starting point. Every detail remains customizable.'
+                  : 'Wähle einen Plan als Ausgangspunkt. Deine Änderungen gelten nur für deine Kopie.'}
               </p>
             </div>
             <div className="space-y-3">
@@ -986,30 +1181,45 @@ export const OnboardingFlow: React.FC<OnboardingFlowProps> = ({
                 : templateKeys
               ).map((kind) => {
                 const plan = buildTemplatePlan(kind);
+                const tplTitle = isEn ? (TEMPLATES_EN[kind]?.[0] ?? plan.name) : plan.name;
+                const tplDesc = isEn
+                  ? (TEMPLATES_EN[kind]?.[1] ?? templates[kind][1])
+                  : templates[kind][1];
+                const lvlLabel = isEn ? (LEVEL_EN[plan.level] ?? plan.level) : plan.level;
+                const timeText =
+                  kind === 'split'
+                    ? isEn
+                      ? '45–85 min'
+                      : '45–85 Min.'
+                    : isEn
+                      ? plan.units[0].time.replace('Min.', 'min')
+                      : plan.units[0].time;
                 return (
                   <section
                     key={kind}
                     className="apple-surface rounded-[22px] p-4 space-y-2.5"
                   >
                     <div className="text-[11px] font-semibold uppercase tracking-wider text-white/65">
-                      {plan.level} · {plan.days.length} Tage · ca.{' '}
-                      {kind === 'split' ? '45–85 Min.' : plan.units[0].time}
+                      {lvlLabel} · {plan.days.length} {isEn ? 'days' : 'Tage'} ·{' '}
+                      {isEn ? `~${timeText}` : `ca. ${timeText}`}
                     </div>
-                    <h2 className="text-[18px] font-semibold text-white">{plan.name}</h2>
+                    <h2 className="text-[18px] font-semibold text-white">{tplTitle}</h2>
                     <p className="text-[13px] leading-relaxed text-ink-secondary">
-                      {templates[kind][1]}
+                      {tplDesc}
                     </p>
                     <MotionDetails className="group pt-0.5" summaryClassName="inline-flex items-center gap-1 cursor-pointer list-none text-[12.5px] font-medium text-ink-secondary hover:text-white transition" summary={<>
-                        <span className="motion-details-closed">Mehr anzeigen</span>
-                        <span className="hidden motion-details-open">Weniger anzeigen</span>
+                        <span className="motion-details-closed">{m.home.showMore}</span>
+                        <span className="hidden motion-details-open">{m.home.showLess}</span>
                         <ChevronDown className="h-3.5 w-3.5 transition-transform motion-details-chevron" />
                        </>}>
                       <div className="mt-2.5 pt-2.5 border-t border-white/[0.06] space-y-2">
                         <p className="text-[12px] font-medium text-white/85">
-                          {plan.units.map((u) => u.name).join(' · ')}
+                          {plan.units
+                            .map((u) => (isEn ? localizeTemplateText(u.name, 'en') : u.name))
+                            .join(' · ')}
                         </p>
                         <p className="text-[11.5px] leading-relaxed text-ink-tertiary">
-                          Ausstattung: {equipmentSummaryText(plan)}
+                          {isEn ? 'Equipment' : 'Ausstattung'}: {equipmentSummaryText(plan)}
                         </p>
                       </div>
                     </MotionDetails>
@@ -1018,7 +1228,7 @@ export const OnboardingFlow: React.FC<OnboardingFlowProps> = ({
                       onClick={() => go('result', kind)}
                       className="w-full h-11 rounded-full bg-white/[0.08] border border-white/[0.1] text-[14px] font-semibold text-white active:scale-[0.985] transition mt-1"
                     >
-                      Vorlage ansehen
+                      {isEn ? 'View template' : 'Vorlage ansehen'}
                     </button>
                   </section>
                 );
@@ -1030,7 +1240,7 @@ export const OnboardingFlow: React.FC<OnboardingFlowProps> = ({
               className="w-full py-2.5 text-[14px] font-medium text-center"
               style={{ color: 'var(--app-action)' }}
             >
-              Eigenen Plan erstellen
+              {isEn ? 'Build custom plan' : 'Eigenen Plan erstellen'}
             </button>
           </div>
         )}
@@ -1200,6 +1410,8 @@ function WeekdayPicker({
   d: OnboardingDraft;
   patch: (u: Partial<OnboardingDraft>) => void;
 }) {
+  const { language } = useI18n();
+  const isEn = language === 'en';
   const proposed = d.frequency > 0 ? examples[Math.min(6, d.frequency - 1)] : undefined;
   const note =
     d.days.length >= 2
@@ -1214,13 +1426,25 @@ function WeekdayPicker({
   return (
     <section className="space-y-2.5">
       <div className="flex items-baseline justify-between">
-        <h3 className="text-[13.5px] font-semibold text-white">Trainingstage</h3>
+        <h3 className="text-[13.5px] font-semibold text-white">
+          {isEn ? 'Training days' : 'Trainingstage'}
+        </h3>
         {d.kind === 'free' ? (
           <span className="text-[12px] text-ink-secondary tabular-nums">
-            {d.days.length > 0 ? `${d.days.length}× pro Woche` : 'Tage wählen'}
+            {d.days.length > 0
+              ? isEn
+                ? `${d.days.length}× per week`
+                : `${d.days.length}× pro Woche`
+              : isEn
+                ? 'Pick days'
+                : 'Tage wählen'}
           </span>
         ) : (
-          d.kind === 'guided' && <span className="text-[12px] text-ink-tertiary">Optional</span>
+          d.kind === 'guided' && (
+            <span className="text-[12px] text-ink-tertiary">
+              {isEn ? 'Optional' : 'Optional'}
+            </span>
+          )
         )}
       </div>
       <div className="grid grid-cols-7 gap-1">
@@ -1241,7 +1465,7 @@ function WeekdayPicker({
                 color: active ? '#0b0c0f' : 'rgba(255, 255, 255, 0.72)',
               }}
             >
-              {label}
+              {isEn ? WEEKDAYS_EN[idx] : label}
             </button>
           );
         })}
@@ -1253,15 +1477,25 @@ function WeekdayPicker({
           className="border-l-2 pl-3 py-0.5 text-[12px] leading-relaxed text-ink-secondary"
           style={{ borderColor: 'rgba(var(--app-action-rgb, 126, 178, 232), 0.55)' }}
         >
-          <strong className="text-white/90 font-medium">{note.title} · </strong>
-          {note.body}
+          <strong className="text-white/90 font-medium">
+            {isEn
+              ? note.title === 'Drei Tage in Folge'
+                ? 'Three days in a row'
+                : 'Back-to-back days'
+              : note.title}{' '}
+            ·{' '}
+          </strong>
+          {isEn
+            ? 'Make sure overlapping muscle groups get enough recovery between sessions.'
+            : note.body}
         </div>
       )}
 
       {d.kind !== 'free' && d.days.length > 0 && d.frequency > 0 && d.days.length !== d.frequency && (
         <p className="text-[12px] text-status-warn/90">
-          Du hast {d.days.length} von {d.frequency} Tagen gewählt. Passe die Auswahl oder die
-          Häufigkeit an.
+          {isEn
+            ? `You selected ${d.days.length} of ${d.frequency} days. Adjust your selection or weekly frequency.`
+            : `Du hast ${d.days.length} von ${d.frequency} Tagen gewählt. Passe die Auswahl oder die Häufigkeit an.`}
         </p>
       )}
 
@@ -1271,7 +1505,9 @@ function WeekdayPicker({
           onClick={() => patch({ days: [...proposed] })}
           className="w-full h-10 rounded-full border border-white/[0.1] bg-white/[0.05] text-[13px] font-medium text-white/90 active:scale-[0.985] transition"
         >
-          {dayText(proposed)} übernehmen
+          {isEn
+            ? `Use ${formatDayList(proposed, true)}`
+            : `${dayText(proposed)} übernehmen`}
         </button>
       )}
     </section>
@@ -1372,14 +1608,16 @@ function AltPathLinks({
   onTemplates: () => void;
   onFree: () => void;
 }) {
+  const { language } = useI18n();
+  const isEn = language === 'en';
   return (
     <div className="flex items-center justify-center gap-5 pt-1 text-[13px] font-medium text-ink-secondary">
       <button type="button" onClick={onTemplates} className="hover:text-white transition">
-        Vorlagen ansehen
+        {isEn ? 'Browse templates' : 'Vorlagen ansehen'}
       </button>
       <span className="text-white/20">·</span>
       <button type="button" onClick={onFree} className="hover:text-white transition">
-        Eigenen Plan erstellen
+        {isEn ? 'Build custom plan' : 'Eigenen Plan erstellen'}
       </button>
     </div>
   );
@@ -1393,6 +1631,8 @@ function WeekStep({
   d,
   patch,
   correction,
+  isPlanSwitch = false,
+  hasExistingData = false,
   onNext,
   onTemplates,
   onFree,
@@ -1400,40 +1640,91 @@ function WeekStep({
   d: OnboardingDraft;
   patch: (u: Partial<OnboardingDraft>) => void;
   correction: boolean;
+  isPlanSwitch?: boolean;
+  hasExistingData?: boolean;
   onNext: () => void;
   onTemplates: () => void;
   onFree: () => void;
 }) {
-  const issue = weekProblem(d);
+  const rawIssue = weekProblem(d);
   const { language } = useI18n();
+  const isEn = language === 'en';
+  const issue = translateIssue(rawIssue, isEn);
   const home = d.place === places[1] || d.studio === 'Nein';
-  const homeGuidedReady = home && d.frequency === 3 && !issue;
+  const homeGuidedReady = home && d.frequency === 3 && !rawIssue;
   const unsupported =
     (home && d.frequency !== 3) ||
     (!home && d.frequency > 0 && ![2, 3, 4].includes(d.frequency)) ||
     d.duration === 30;
 
   return (
-    <div className="space-y-5 pb-6">
-      <div>
-        <h1 className="text-[28px] font-bold tracking-tight text-white">Deine Woche</h1>
-        <p className="text-[14px] text-ink-secondary mt-1">
-          Studio: 2–6 Tage. Zuhause: 3 Tage mit geprüfter Matte-/Kurzhantel-Vorlage oder frei planen.
-        </p>
+    <div className="space-y-4 pb-6">
+      <div className="space-y-2.5">
+        <div>
+          <h1 className="text-[28px] font-bold tracking-tight text-white">
+            {isPlanSwitch
+              ? isEn
+                ? 'Find your new plan'
+                : 'Neuen Plan finden'
+              : isEn
+                ? 'Your week'
+                : 'Deine Woche'}
+          </h1>
+          <p className="text-[14px] text-ink-secondary mt-1">
+            {isPlanSwitch && hasExistingData
+              ? isEn
+                ? 'Your workout history, records, and saved working weights carry over automatically.'
+                : 'Dein Verlauf, deine Rekorde und gespeicherten Arbeitsgewichte bleiben erhalten.'
+              : isEn
+                ? 'Gym: 2–6 days. Home: 3-day guided template or custom schedule.'
+                : 'Studio: 2–6 Tage. Zuhause: 3 Tage mit geprüfter Vorlage oder frei planen.'}
+          </p>
+        </div>
+
+        {isPlanSwitch && (
+          <div className="grid grid-cols-2 gap-2 pt-0.5">
+            <button
+              type="button"
+              onClick={onTemplates}
+              className="h-10 rounded-full bg-white/[0.06] border border-white/[0.10] px-3.5 text-[12.5px] font-semibold text-white/90 inline-flex items-center justify-center gap-1.5 active:bg-white/[0.12] active:scale-[0.98] transition"
+            >
+              <Layers className="h-3.5 w-3.5" style={{ color: 'var(--app-action)' }} />
+              {isEn ? '10 templates' : '10 Vorlagen'}
+            </button>
+            <button
+              type="button"
+              onClick={onFree}
+              className="h-10 rounded-full bg-white/[0.06] border border-white/[0.10] px-3.5 text-[12.5px] font-semibold text-white/90 inline-flex items-center justify-center gap-1.5 active:bg-white/[0.12] active:scale-[0.98] transition"
+            >
+              <Plus className="h-3.5 w-3.5" style={{ color: 'var(--app-action)' }} />
+              {isEn ? 'Custom plan' : 'Eigener Plan'}
+            </button>
+          </div>
+        )}
       </div>
 
       <div className="apple-surface rounded-[22px] p-4 space-y-5">
         <section className="space-y-2.5">
-          <h3 className="text-[14px] font-semibold text-white">Wo trainierst du?</h3>
-          <ChoiceGrid items={places} value={d.place} onChange={(place) => patch({ place })} />
+          <h3 className="text-[14px] font-semibold text-white">
+            {isEn ? 'Where do you train?' : 'Wo trainierst du?'}
+          </h3>
+          <ChoiceGrid
+            items={places}
+            value={d.place}
+            format={(p) => (isEn ? (PLACES_EN[p] ?? p) : p)}
+            onChange={(place) => patch({ place })}
+          />
           {d.place === places[2] && (
             <div className="pt-2 space-y-2">
               <h4 className="text-[13px] font-medium text-ink-secondary">
-                Kannst du alle geplanten Einheiten im Studio machen?
+                {isEn
+                  ? 'Can you do all planned sessions at the gym?'
+                  : 'Kannst du alle geplanten Einheiten im Studio machen?'}
               </h4>
               <ChoiceGrid
                 items={['Ja', 'Nein'] as const}
                 value={d.studio}
+                format={(v) => (isEn ? (v === 'Ja' ? 'Yes' : 'No') : v)}
                 onChange={(studio) => patch({ studio })}
               />
             </div>
@@ -1441,7 +1732,9 @@ function WeekStep({
         </section>
 
         <section className="space-y-2.5">
-          <h3 className="text-[14px] font-semibold text-white">Wie oft pro Woche?</h3>
+          <h3 className="text-[14px] font-semibold text-white">
+            {isEn ? 'How many days per week?' : 'Wie oft pro Woche?'}
+          </h3>
           <ChoiceGrid
             items={[1, 2, 3, 4, 5, 6] as const}
             value={d.frequency || ''}
@@ -1451,7 +1744,9 @@ function WeekStep({
         </section>
 
         <section className="space-y-2.5">
-          <h3 className="text-[14px] font-semibold text-white">Minuten pro Einheit</h3>
+          <h3 className="text-[14px] font-semibold text-white">
+            {isEn ? 'Minutes per session' : 'Minuten pro Einheit'}
+          </h3>
           <ChoiceGrid
             items={minutes}
             value={d.duration || ''}
@@ -1465,13 +1760,13 @@ function WeekStep({
         <PreferredFreeDaysDetails
           className="rounded-2xl bg-white/[0.035]"
           value={d.preferredFreeWeekdays}
-          isEn={language === 'en'}
-          title={language === 'en' ? 'Preferred free' : 'Bevorzugt frei'}
-          badge={language === 'en' ? 'Optional' : 'Optional'}
+          isEn={isEn}
+          title={isEn ? 'Preferred free' : 'Bevorzugt frei'}
+          badge={isEn ? 'Optional' : 'Optional'}
           hint={
-            language === 'en'
-              ? 'Skipped when shifting if possible. Change later under “Plan week” & in Settings.'
-              : 'Werden beim Verschieben möglichst ausgespart. Später jederzeit unter „Woche planen“ & in den Einstellungen änderbar.'
+            isEn
+              ? 'Kept free when shifting whenever possible. Change later under “Plan week” or Settings.'
+              : 'Werden beim Verschieben möglichst freigehalten. Später jederzeit unter „Woche planen“ & in den Einstellungen änderbar.'
           }
           onChange={(next) => patch({ preferredFreeWeekdays: next })}
         />
@@ -1480,8 +1775,9 @@ function WeekStep({
       {home && d.frequency !== 3 ? (
         <div className="apple-surface rounded-[22px] p-4 space-y-4">
           <p className="text-[13px] leading-relaxed text-ink-secondary">
-            Für zu Hause haben wir geprüfte 3-Tage-Vorlagen. Oder wähle deine Ausstattung und
-            erstelle einen eigenen Plan.
+            {isEn
+              ? 'Our guided home templates are built for 3 days per week. Alternatively, select your home equipment below and build a custom plan.'
+              : 'Für zu Hause haben wir geprüfte 3-Tage-Vorlagen. Alternativ wählst du hier deine Ausstattung und erstellst einen eigenen Plan.'}
           </p>
           <ExtraKitSection d={d} patch={patch} />
         </div>
@@ -1491,8 +1787,9 @@ function WeekStep({
         </p>
       ) : homeGuidedReady ? (
         <p className="rounded-2xl border border-white/[0.08] bg-white/[0.04] px-3.5 py-2.5 text-[13px] text-ink-secondary">
-          Für zu Hause haben wir 2 geprüfte Vorlagen (Ganzkörper &amp; Glutes/Core), ganz ohne
-          Studio-Geräte.
+          {isEn
+            ? 'We have 2 proven home templates (Full Body & Glutes/Core), no gym machines needed.'
+            : 'Für zu Hause haben wir 2 geprüfte Vorlagen (Ganzkörper & Glutes/Core), ganz ohne Studio-Geräte.'}
         </p>
       ) : (
         (unsupported || d.days.length > 0) &&
@@ -1505,18 +1802,26 @@ function WeekStep({
 
       <button
         type="button"
-        disabled={home && d.frequency === 3 ? Boolean(issue) : !home && Boolean(issue)}
+        disabled={home && d.frequency === 3 ? Boolean(rawIssue) : !home && Boolean(rawIssue)}
         onClick={onNext}
         className="w-full h-[52px] rounded-full bg-white text-black text-[16px] font-semibold disabled:opacity-35 active:scale-[0.985] transition"
       >
         {home && d.frequency !== 3
-          ? 'Frei planen'
+          ? isEn
+            ? 'Build custom plan'
+            : 'Frei planen'
           : correction
-            ? 'Fertig'
-            : 'Weiter'}
+            ? isEn
+              ? 'Done'
+              : 'Fertig'
+            : isEn
+              ? 'Next'
+              : 'Weiter'}
       </button>
 
-      {(!home || d.frequency === 3) && <AltPathLinks onTemplates={onTemplates} onFree={onFree} />}
+      {(!home || d.frequency === 3) && !isPlanSwitch && (
+        <AltPathLinks onTemplates={onTemplates} onFree={onFree} />
+      )}
     </div>
   );
 }
@@ -1536,34 +1841,44 @@ function PastStep({
   onTemplates: () => void;
   onFree: () => void;
 }) {
+  const { m, language } = useI18n();
+  const isEn = language === 'en';
   return (
     <div className="space-y-5 pb-6">
       <div>
         <h1 className="text-[28px] font-bold tracking-tight text-white">
-          Dein bisheriges Training
+          {isEn ? 'Experience & goal' : 'Dein bisheriges Training'}
         </h1>
         <p className="text-[14px] text-ink-secondary mt-1">
-          Danach richten sich Satzanzahl, Übungsauswahl und Plan-Vorschlag.
+          {isEn
+            ? 'Sets your starting volume, exercise selection, and recommended split.'
+            : 'Danach richten sich Satzanzahl, Übungsauswahl und Plan-Vorschlag.'}
         </p>
       </div>
 
       <div className="apple-surface rounded-[22px] p-4 space-y-5">
         <section className="space-y-2.5">
-          <h3 className="text-[14px] font-semibold text-white">Wie hast du zuletzt trainiert?</h3>
+          <h3 className="text-[14px] font-semibold text-white">
+            {isEn ? 'How have you been training lately?' : 'Wie hast du zuletzt trainiert?'}
+          </h3>
           <ChoiceGrid
             vertical
             items={practice}
             value={d.experience}
+            format={(v) => (isEn ? (PRACTICE_EN[v] ?? v) : v)}
             onChange={(experience) => patch({ experience })}
           />
         </section>
 
         <section className="space-y-2.5">
-          <h3 className="text-[14px] font-semibold text-white">Dein Ziel</h3>
+          <h3 className="text-[14px] font-semibold text-white">
+            {isEn ? 'Your primary goal' : 'Dein Ziel'}
+          </h3>
           <ChoiceGrid
             vertical
             items={goals}
             value={d.goal}
+            format={(v) => (isEn ? (GOALS_EN[v] ?? v) : v)}
             onChange={(goal) => patch({ goal })}
           />
         </section>
@@ -1575,7 +1890,7 @@ function PastStep({
         onClick={onNext}
         className="w-full h-[52px] rounded-full bg-white text-black text-[16px] font-semibold disabled:opacity-35 active:scale-[0.985] transition"
       >
-        {correction ? 'Fertig' : 'Weiter'}
+        {correction ? m.common.done : m.common.next}
       </button>
 
       <AltPathLinks onTemplates={onTemplates} onFree={onFree} />
@@ -1600,6 +1915,8 @@ function GearStep({
   onTemplates: () => void;
   onFree: () => void;
 }) {
+  const { m, language } = useI18n();
+  const isEn = language === 'en';
   const effectivePlace = d.place === places[2] && d.studio === 'Nein' ? places[1] : d.place;
   const templatePlan = buildTemplatePlan(guidedTemplate(d.frequency, d.goal, effectivePlace));
   const templateKeysForGear = requiredStudioGear(templatePlan);
@@ -1624,9 +1941,13 @@ function GearStep({
     return (
       <div className="space-y-4 pb-6">
         <div>
-          <h1 className="text-[28px] font-bold tracking-tight text-white">Keine Studio-Geräte nötig</h1>
+          <h1 className="text-[28px] font-bold tracking-tight text-white">
+            {isEn ? 'No gym machines required' : 'Keine Studio-Geräte nötig'}
+          </h1>
           <p className="text-[14px] text-ink-secondary mt-1">
-            Dein gewählter Plan funktioniert komplett mit Matte, Körpergewicht oder Kurzhanteln.
+            {isEn
+              ? 'Your selected plan works entirely with a mat, bodyweight, or dumbbells.'
+              : 'Dein gewählter Plan funktioniert komplett mit Matte, Körpergewicht oder Kurzhanteln.'}
           </p>
         </div>
         <button
@@ -1634,7 +1955,7 @@ function GearStep({
           onClick={onNext}
           className="w-full h-[52px] rounded-full bg-white text-black text-[16px] font-semibold active:scale-[0.985] transition"
         >
-          {correction ? 'Fertig' : 'Plan ansehen'}
+          {correction ? m.common.done : isEn ? 'View plan' : 'Plan ansehen'}
         </button>
       </div>
     );
@@ -1652,10 +1973,12 @@ function GearStep({
     <div className="space-y-4 pb-6">
       <div>
         <h1 className="text-[28px] font-bold tracking-tight text-white">
-          Steht alles in deinem Studio?
+          {isEn ? 'Does your gym have these?' : 'Steht alles in deinem Studio?'}
         </h1>
         <p className="text-[14px] text-ink-secondary mt-1">
-          Alle Geräte sind aktiv. Tippe auf eine Karte, um sie 1-Tipp zu tauschen oder später zu klären.
+          {isEn
+            ? 'All stations are active by default. Tap any card to swap it in one tap or decide later.'
+            : 'Alle Geräte sind aktiv. Tippe auf eine Karte, um sie direkt zu tauschen oder später zu klären.'}
         </p>
       </div>
 
@@ -1693,12 +2016,18 @@ function GearStep({
                           }
                     }
                   >
-                    {isSwapped ? 'Getauscht' : 'Später klären'}
+                    {isSwapped
+                      ? isEn
+                        ? 'Swapped'
+                        : 'Getauscht'
+                      : isEn
+                        ? 'Check later'
+                        : 'Später klären'}
                   </span>
                 )}
               </div>
               <span className="px-0.5 pb-0.5 text-[13px] font-medium text-white leading-snug line-clamp-2">
-                {gear[key][0]}
+                {isEn ? (GEAR_EN[key]?.[0] ?? gear[key][0]) : gear[key][0]}
               </span>
             </button>
           );
@@ -1710,7 +2039,15 @@ function GearStep({
         onClick={onNext}
         className="w-full h-[52px] rounded-full bg-white text-black text-[16px] font-semibold active:scale-[0.985] transition"
       >
-        {hasRealConflict ? 'Ersatz wählen' : correction ? 'Fertig' : 'Plan ansehen'}
+        {hasRealConflict
+          ? isEn
+            ? 'Pick replacement'
+            : 'Ersatz wählen'
+          : correction
+            ? m.common.done
+            : isEn
+              ? 'View plan'
+              : 'Plan ansehen'}
       </button>
 
       <AltPathLinks onTemplates={onTemplates} onFree={onFree} />
@@ -1864,45 +2201,76 @@ function SummaryStep({
   onTemplates: () => void;
   onFree: () => void;
 }) {
+  const { m, language } = useI18n();
+  const isEn = language === 'en';
   const { conflicts } = evaluated;
-  const problem = weekProblem(d);
+  const rawProblem = weekProblem(d);
+  const problem = translateIssue(rawProblem, isEn);
   const effectivePlace = d.place === places[2] && d.studio === 'Nein' ? places[1] : d.place;
   const devices = requiredStudioGear(
     buildTemplatePlan(guidedTemplate(d.frequency, d.goal, effectivePlace)),
   );
   const openDevices = devices.filter((k) => !d.available[k]);
   const proposed = d.frequency > 0 ? examples[Math.min(6, d.frequency - 1)] : undefined;
-  const expShort =
-    ['Einstieg', 'Nach Pause', 'Regelmäßig', 'Unsicher'][
-      (practice as readonly string[]).indexOf(d.experience)
-    ] ?? 'Offen';
+  const expIdx = (practice as readonly string[]).indexOf(d.experience);
+  const expShort = isEn
+    ? (['Starter', 'Returning', 'Consistent', 'Not sure'][expIdx] ?? 'Open')
+    : (['Einstieg', 'Nach Pause', 'Regelmäßig', 'Unsicher'][expIdx] ?? 'Offen');
 
   const summaryRows: Array<{ title: string; info: string; onClick: () => void }> = [
-    { title: 'Trainingsort', info: d.place || 'Offen', onClick: onEditWeek },
     {
-      title: 'Pro Woche',
-      info: d.frequency === 6 ? '6+' : d.frequency ? `${d.frequency}×` : 'Offen',
+      title: isEn ? 'Location' : 'Trainingsort',
+      info: d.place ? (isEn ? (PLACES_EN[d.place] ?? d.place) : d.place) : isEn ? 'Open' : 'Offen',
       onClick: onEditWeek,
     },
-    { title: 'Tage', info: dayText(d.days) || 'Offen', onClick: onEditWeek },
     {
-      title: 'Dauer',
-      info: d.duration ? `${d.duration}${d.duration === 90 ? '+' : ''} Min.` : 'Offen',
+      title: isEn ? 'Per week' : 'Pro Woche',
+      info: d.frequency === 6 ? '6+' : d.frequency ? `${d.frequency}×` : isEn ? 'Open' : 'Offen',
       onClick: onEditWeek,
     },
-    { title: 'Erfahrung', info: expShort, onClick: onEditPast },
-    { title: 'Ziel', info: d.goal, onClick: onEditPast },
-    { title: '3D-Körperform', info: d.bodyForm, onClick: onEditStyle },
+    {
+      title: isEn ? 'Days' : 'Tage',
+      info: formatDayList(d.days, isEn) || (isEn ? 'Open' : 'Offen'),
+      onClick: onEditWeek,
+    },
+    {
+      title: isEn ? 'Duration' : 'Dauer',
+      info: d.duration
+        ? `${d.duration}${d.duration === 90 ? '+' : ''} ${m.common.minShort}`
+        : isEn
+          ? 'Open'
+          : 'Offen',
+      onClick: onEditWeek,
+    },
+    { title: isEn ? 'Experience' : 'Erfahrung', info: expShort, onClick: onEditPast },
+    {
+      title: isEn ? 'Goal' : 'Ziel',
+      info: isEn ? (GOALS_EN[d.goal] ?? d.goal) : d.goal,
+      onClick: onEditPast,
+    },
+    {
+      title: isEn ? '3D body view' : '3D-Körperform',
+      info: isEn
+        ? ({ Männlich: 'Male', Weiblich: 'Female', Divers: 'Neutral' }[d.bodyForm] ?? d.bodyForm)
+        : d.bodyForm,
+      onClick: onEditStyle,
+    },
   ];
 
-  if (!problem && devices.length > 0) {
+  if (!rawProblem && devices.length > 0) {
     summaryRows.push({
-      title: 'Ausstattung',
+      title: isEn ? 'Equipment' : 'Ausstattung',
       info: openDevices.length
-        ? `${openDevices.length} offen`
+        ? isEn
+          ? `${openDevices.length} open`
+          : `${openDevices.length} offen`
         : conflicts.some((c) => !c.unknown)
-          ? 'Anpassung nötig'
-          : `${devices.length} Geräte geprüft`,
+          ? isEn
+            ? 'Swap needed'
+            : 'Anpassung nötig'
+          : isEn
+            ? `${devices.length} checked`
+            : `${devices.length} Geräte geprüft`,
       onClick: onEditGear,
     });
   }
@@ -1910,9 +2278,11 @@ function SummaryStep({
   return (
     <div className="space-y-4 pb-6">
       <div>
-        <h1 className="text-[28px] font-bold tracking-tight text-white">Deine Angaben</h1>
+        <h1 className="text-[28px] font-bold tracking-tight text-white">
+          {isEn ? 'Your setup' : 'Deine Angaben'}
+        </h1>
         <p className="text-[14px] text-ink-secondary mt-1">
-          Tippe auf eine Angabe, um sie zu ändern.
+          {isEn ? 'Tap any row to change it.' : 'Tippe auf eine Angabe, um sie zu ändern.'}
         </p>
       </div>
 
@@ -1965,11 +2335,17 @@ function SummaryStep({
 
       <button
         type="button"
-        disabled={Boolean(problem) || !d.days.length || !d.experience || openDevices.length > 0}
+        disabled={Boolean(rawProblem) || !d.days.length || !d.experience || openDevices.length > 0}
         onClick={onContinue}
         className="w-full h-[52px] rounded-full bg-white text-black text-[16px] font-semibold disabled:opacity-35 active:scale-[0.985] transition"
       >
-        {conflicts.some((c) => !c.unknown) ? 'Ersatz wählen' : 'Trainingsplan finden'}
+        {conflicts.some((c) => !c.unknown)
+          ? isEn
+            ? 'Pick replacement'
+            : 'Ersatz wählen'
+          : isEn
+            ? 'View recommended plan'
+            : 'Trainingsplan finden'}
       </button>
 
       <AltPathLinks onTemplates={onTemplates} onFree={onFree} />
@@ -1990,14 +2366,22 @@ function UnitAccordion({
   conflicts?: Array<{ key: string }>;
   onOpenSwap?: (slotId: string) => void;
 }) {
+  const { m, language } = useI18n();
+  const isEn = language === 'en';
+  const unitTitle = editable
+    ? `${m.common.exercises} (${unit.slots.length})`
+    : isEn
+      ? localizeTemplateText(unit.name, 'en')
+      : unit.name;
+  const unitTime = isEn ? unit.time.replace('Min.', 'min') : unit.time;
   return (
     <MotionDetails className="group" summaryClassName="px-4 py-3.5 flex items-center justify-between gap-2 cursor-pointer list-none w-full" summary={<>
         <span className="min-w-0">
           <span className="block text-[15px] font-semibold text-white">
-            {editable ? `Übungen (${unit.slots.length})` : unit.name}
+            {unitTitle}
           </span>
           <span className="block text-[12px] text-ink-secondary tabular-nums">
-            {totalSetsOf(unit)} Sätze · {unit.time}
+            {totalSetsOf(unit)} {m.common.setPlural} · {unitTime}
           </span>
         </span>
         <ChevronDown className="h-4 w-4 text-ink-tertiary shrink-0 transition-transform motion-details-chevron" />
@@ -2005,21 +2389,26 @@ function UnitAccordion({
       <div className="border-t border-white/[0.06]">
         {editable ? (
           <p className="px-4 pt-2.5 pb-1.5 text-[11.5px] text-ink-tertiary">
-            Tippe auf eine Übung zum Tauschen.
+            {isEn ? 'Tap any exercise to swap it.' : 'Tippe auf eine Übung zum Tauschen.'}
           </p>
         ) : (
           <p className="px-4 pt-2.5 pb-1.5 text-[11px] text-ink-tertiary">
             {[
-              ...new Set(unit.slots.map((slot) => describeExercise(d, slot.primaryExerciseId).muscle)),
+              ...new Set(
+                unit.slots.map(
+                  (slot) => describeExerciseLocalized(d, slot.primaryExerciseId, isEn).muscle,
+                ),
+              ),
             ].join(' · ')}
           </p>
         )}
         <div className="divide-y divide-white/[0.05]">
           {unit.slots.map((slot, i) => {
             const customMeta = exerciseDetail(d, slot.primaryExerciseId);
+            const exDesc = describeExerciseLocalized(d, slot.primaryExerciseId, isEn);
             const metaLine = customMeta
               ? `${slotPrescription(d, slot)} · ${customMeta} · ${slot.restSeconds} s`
-              : `${slotPrescription(d, slot)} Wdh. · ${slot.restSeconds} s`;
+              : `${slotPrescription(d, slot)} ${m.common.repsShort} · ${slot.restSeconds} s`;
             const isSwapped = Boolean(d.swaps[slot.slotId]);
             const isConflict = conflicts.some((c) => c.key === slot.slotId);
             const rowContent = (
@@ -2030,21 +2419,24 @@ function UnitAccordion({
                 <div className="flex-1 min-w-0">
                   {isConflict && (
                     <span className="block text-[11px] font-semibold text-status-warn">
-                      Noch offen
+                      {isEn ? 'Pending' : 'Noch offen'}
                     </span>
                   )}
                   <span className="block text-[13.5px] font-medium text-white leading-snug">
-                    {describeExercise(d, slot.primaryExerciseId).name}
+                    {exDesc.name}
                   </span>
                   <span className="block text-[12px] text-ink-secondary tabular-nums mt-0.5">
                     {metaLine}
                     {isSwapped && (
-                      <span style={{ color: 'var(--app-action)' }}> · getauscht</span>
+                      <span style={{ color: 'var(--app-action)' }}>
+                        {' '}
+                        · {isEn ? 'swapped' : 'getauscht'}
+                      </span>
                     )}
                   </span>
                   {slot.supersetWithNext && (
                     <span className="block text-[11px] text-ink-tertiary mt-0.5">
-                      Supersatz mit der nächsten Übung
+                      {isEn ? 'Superset with next exercise' : 'Supersatz mit der nächsten Übung'}
                     </span>
                   )}
                 </div>
@@ -2068,7 +2460,7 @@ function UnitAccordion({
                   key={slot.slotId}
                   type="button"
                   onClick={() => onOpenSwap(slot.slotId)}
-                  aria-label={`${describeExercise(d, slot.primaryExerciseId).name} tauschen`}
+                  aria-label={isEn ? `Swap ${exDesc.name}` : `${exDesc.name} tauschen`}
                   className="w-full px-4 py-3 flex items-center gap-3 text-left active:bg-white/[0.04] transition"
                 >
                   {rowContent}
@@ -2118,12 +2510,19 @@ function ResultStep({
   onGear: () => void;
   onOpenSwap: (slotId: string) => void;
 }) {
-  const { plan, issue, ready, conflicts, changes, caution, fallback, recommended } = evaluated;
+  const { language } = useI18n();
+  const isEn = language === 'en';
+  const { plan, issue: rawIssue, ready, conflicts, changes, caution, fallback, recommended, resolvedKind } = evaluated;
+  const issue = translateIssue(rawIssue, isEn);
   const guided = d.kind === 'guided';
   const free = d.kind === 'free';
   const unit = plan.units[0];
   const upcomingDates = upcomingPreviewDates(plan.days, plan.days.length);
   const equipmentItems = equipmentItemsForPlan(plan);
+  const displayPlanName =
+    isEn && resolvedKind !== 'free' && !d.names.plan
+      ? (TEMPLATES_EN[resolvedKind]?.[0] ?? plan.name)
+      : plan.name;
 
   return (
     <div className="space-y-4 pb-8">
@@ -2131,18 +2530,33 @@ function ResultStep({
         <div className="text-[11px] font-semibold uppercase tracking-wider text-white/65">
           {guided
             ? recommended
-              ? 'Deine Empfehlung'
-              : 'Persönlicher Entwurf'
+              ? isEn
+                ? 'Recommended for you'
+                : 'Deine Empfehlung'
+              : isEn
+                ? 'Personal draft'
+                : 'Persönlicher Entwurf'
             : free
-              ? 'Vorschau'
-              : 'Deine Vorlage'}{' '}
-          · {plan.level}
+              ? isEn
+                ? 'Preview'
+                : 'Vorschau'
+              : isEn
+                ? 'Your template'
+                : 'Deine Vorlage'}{' '}
+          · {isEn ? (LEVEL_EN[plan.level] ?? plan.level) : plan.level}
         </div>
         <h1 className="text-[28px] font-bold tracking-tight text-white">
-          {plan.name || 'Unbenannter Plan'}
+          {displayPlanName || (isEn ? 'Untitled plan' : 'Unbenannter Plan')}
         </h1>
         <p className="text-[14px] text-ink-secondary">
-          {plan.days.length}× pro Woche · {d.kind === 'split' ? 'ca. 45–85 Min.' : unit.time}
+          {plan.days.length}× {isEn ? 'per week' : 'pro Woche'} ·{' '}
+          {d.kind === 'split'
+            ? isEn
+              ? '~45–85 min'
+              : 'ca. 45–85 Min.'
+            : isEn
+              ? unit.time.replace('Min.', 'min')
+              : unit.time}
         </p>
       </div>
 
@@ -2220,13 +2634,15 @@ function ResultStep({
       {upcomingDates.length > 0 && (
         <section className="space-y-2">
           <h3 className="text-[12px] font-semibold uppercase tracking-wider text-white/65 px-1">
-            Deine nächsten Termine
+            {isEn ? 'Upcoming sessions' : 'Deine nächsten Termine'}
           </h3>
           <div className="apple-surface rounded-[20px] divide-y divide-white/[0.06]">
             {upcomingDates.map((dateStr, i) => (
               <div key={dateStr} className="px-4 py-2.5 flex items-center justify-between text-[13px]">
                 <span className="font-medium text-white">
-                  {plan.units[i % plan.units.length].name}
+                  {isEn
+                    ? localizeTemplateText(plan.units[i % plan.units.length].name, 'en')
+                    : plan.units[i % plan.units.length].name}
                 </span>
                 <span className="text-ink-secondary tabular-nums">{dateStr}</span>
               </div>
@@ -2240,25 +2656,41 @@ function ResultStep({
           role="status"
           className="rounded-2xl border border-white/[0.09] bg-white/[0.04] px-3.5 py-2.5 text-[12px] text-ink-secondary"
         >
-          <strong className="block text-white font-semibold mb-0.5">{caution.title}</strong>
-          {caution.body}
+          <strong className="block text-white font-semibold mb-0.5">
+            {isEn
+              ? caution.title === 'Drei Tage in Folge'
+                ? 'Three days in a row'
+                : 'Back-to-back days'
+              : caution.title}
+          </strong>
+          {isEn
+            ? 'Watch your recovery between consecutive training days.'
+            : caution.body}
         </div>
       )}
 
-      {guided && !issue && !caution && (
+      {guided && !rawIssue && !caution && (
         <p className="text-[13px] leading-relaxed text-ink-secondary px-1">
-          {d.experience === practice[2]
-            ? plan.level === 'Aufbau'
-              ? 'Du trainierst regelmäßig und hast Zeit für zusätzliche Sätze zum Muskelaufbau.'
-              : 'Du trainierst regelmäßig. Mit zwei Sätzen pro Übung verteilst du das Training ausgewogen auf deine Studiotage.'
-            : 'Du beginnst mit weniger Sätzen und hast Zeit, die Geräte und dein Arbeitsgewicht kennenzulernen.'}{' '}
-          Pro Einheit sind es {totalSetsOf(unit)} Arbeitssätze.
+          {isEn
+            ? d.experience === practice[2]
+              ? plan.level === 'Aufbau'
+                ? 'You train consistently and have room for extra sets focused on muscle growth.'
+                : 'You train consistently. Two focused sets per exercise distribute volume evenly across your week.'
+              : 'You start with moderate volume so you can dial in clean form and working weights.'
+            : d.experience === practice[2]
+              ? plan.level === 'Aufbau'
+                ? 'Du trainierst regelmäßig und hast Zeit für zusätzliche Sätze zum Muskelaufbau.'
+                : 'Du trainierst regelmäßig. Mit zwei Sätzen pro Übung verteilst du das Training ausgewogen auf deine Studiotage.'
+              : 'Du beginnst mit moderatem Umfang und hast Ruhe, die Geräte und dein Startgewicht sauber zu finden.'}{' '}
+          {isEn
+            ? `${totalSetsOf(unit)} working sets per workout.`
+            : `Pro Einheit sind es ${totalSetsOf(unit)} Arbeitssätze.`}
         </p>
       )}
 
       <section className="space-y-2">
         <h3 className="text-[12px] font-semibold uppercase tracking-wider text-white/65 px-1">
-          Trainingseinheiten
+          {isEn ? 'Workouts' : 'Trainingseinheiten'}
         </h3>
         <div className="apple-surface rounded-[22px] divide-y divide-white/[0.06]">
           {plan.units.map((u) => (
@@ -2273,11 +2705,15 @@ function ResultStep({
           summaryClassName="flex items-center justify-between gap-3 w-full cursor-pointer list-none px-4 py-3.5"
           summary={<>
             <span className="min-w-0">
-              <span className="block text-[15px] font-semibold text-white">Ausstattung</span>
+              <span className="block text-[15px] font-semibold text-white">
+                {isEn ? 'Equipment' : 'Ausstattung'}
+              </span>
               <span className="block text-[12px] text-ink-secondary truncate">
                 {equipmentItems.length <= 2
                   ? equipmentItems.join(' · ')
-                  : `${equipmentItems.length} Geräte`}
+                  : isEn
+                    ? `${equipmentItems.length} stations`
+                    : `${equipmentItems.length} Geräte`}
               </span>
             </span>
             <ChevronDown className="h-4 w-4 text-ink-tertiary shrink-0 motion-details-chevron" />
@@ -2300,7 +2736,9 @@ function ResultStep({
 
       {hasExistingData && (
         <p className="text-[12px] text-ink-secondary text-center px-2">
-          Deine bisherigen Trainings- und Körperdaten bleiben vollständig erhalten.
+          {isEn
+            ? 'Your previous workouts, records, body metrics, and saved exercise weights stay 100% intact.'
+            : 'Deine bisherigen Trainings, Rekorde, Körperwerte und gespeicherten Gewichte bleiben vollständig erhalten.'}
         </p>
       )}
 
@@ -2312,10 +2750,16 @@ function ResultStep({
           className="w-full h-[54px] rounded-full bg-white text-black text-[16px] font-semibold disabled:opacity-35 active:scale-[0.985] transition"
         >
           {saving
-            ? 'Wird gespeichert …'
+            ? isEn
+              ? 'Saving…'
+              : 'Wird gespeichert …'
             : caution?.manual
-              ? 'Als Entwurf übernehmen'
-              : 'Plan übernehmen'}
+              ? isEn
+                ? 'Adopt plan anyway'
+                : 'Plan übernehmen'
+              : isEn
+                ? 'Start this plan'
+                : 'Plan übernehmen'}
         </button>
 
         <button
@@ -2323,20 +2767,20 @@ function ResultStep({
           onClick={onEdit}
           className="w-full h-11 rounded-full border border-white/[0.12] bg-white/[0.06] text-[14px] font-semibold text-white active:scale-[0.985] transition"
         >
-          Plan anpassen
+          {isEn ? 'Customize plan' : 'Plan anpassen'}
         </button>
 
         <div className="flex items-center justify-center gap-5 pt-1 text-[13px] font-medium text-ink-secondary">
           {guided && !conflicts.length && (
             <>
               <button type="button" onClick={onSummary} className="hover:text-white transition">
-                Angaben ändern
+                {isEn ? 'Edit answers' : 'Angaben ändern'}
               </button>
               <span className="text-white/20">·</span>
             </>
           )}
           <button type="button" onClick={onTemplates} className="hover:text-white transition">
-            Andere Pläne ansehen
+            {isEn ? 'Browse other plans' : 'Andere Pläne ansehen'}
           </button>
         </div>
       </div>
@@ -2456,8 +2900,10 @@ function EditorStep({
   onOpenSummary: () => void;
   onPreview: () => void;
 }) {
-  const { m } = useI18n();
-  const { plan, issue } = evaluated;
+  const { m, language } = useI18n();
+  const isEn = language === 'en';
+  const { plan, issue: rawIssue } = evaluated;
+  const issue = translateIssue(rawIssue, isEn);
   const free = d.kind === 'free';
 
   const customUnits = free ? getNormalizedCustomUnits(d) : [];
@@ -2568,7 +3014,13 @@ function EditorStep({
   return (
     <div className="space-y-4 pb-8">
       <h1 className="text-[28px] font-bold tracking-tight text-white">
-        {free ? 'Eigener Plan' : 'Plan anpassen'}
+        {free
+          ? isEn
+            ? 'Custom plan'
+            : 'Eigener Plan'
+          : isEn
+            ? 'Customize plan'
+            : 'Plan anpassen'}
       </h1>
 
       <div className="apple-surface rounded-[22px] p-4 space-y-4">
@@ -2580,7 +3032,7 @@ function EditorStep({
             type="text"
             value={plan.name}
             onChange={(e) => patch({ names: { ...d.names, plan: e.target.value } })}
-            placeholder="z. B. Mein Trainingsplan"
+            placeholder={isEn ? 'e.g. My Training Plan' : 'z. B. Mein Trainingsplan'}
             className="w-full rounded-xl bg-white/[0.055] px-3.5 py-2.5 text-[16px] text-white placeholder:text-ink-tertiary focus:outline-none focus:ring-1 focus:ring-white/25"
           />
         </label>
@@ -2591,7 +3043,7 @@ function EditorStep({
             onClick={onOpenSummary}
             className="w-full py-2.5 flex items-center justify-between text-[14px] font-medium text-white border-t border-white/[0.06]"
           >
-            <span>Trainingsangaben ändern</span>
+            <span>{isEn ? 'Edit weekly setup & goal' : 'Trainingsangaben ändern'}</span>
             <ChevronRight className="h-4 w-4 text-ink-tertiary" />
           </button>
         ) : (
@@ -2608,7 +3060,9 @@ function EditorStep({
                 <section key={unit.id} className="apple-surface rounded-[22px] p-4 space-y-3">
                   <div className="flex items-center justify-between gap-2">
                     <span className="text-[11px] font-semibold uppercase tracking-wider text-ink-tertiary">
-                      Einheit {uIdx + 1} von {customUnits.length}
+                      {isEn
+                        ? `Workout ${uIdx + 1} of ${customUnits.length}`
+                        : `Einheit ${uIdx + 1} von ${customUnits.length}`}
                     </span>
                     <div className="flex items-center gap-1">
                       <button
@@ -2645,7 +3099,7 @@ function EditorStep({
                   <div className="grid grid-cols-[1fr_76px] gap-2 items-end">
                     <label className="block space-y-1 min-w-0">
                       <span className="text-[11px] font-semibold uppercase tracking-wider text-ink-tertiary">
-                        Name der Einheit
+                        {isEn ? 'Workout name' : 'Name der Einheit'}
                       </span>
                       <input
                         type="text"
@@ -2663,7 +3117,7 @@ function EditorStep({
 
                     <label className="block space-y-1">
                       <span className="text-[11px] font-semibold uppercase tracking-wider text-ink-tertiary">
-                        Kürzel
+                        {isEn ? 'Code' : 'Kürzel'}
                       </span>
                       <input
                         type="text"
@@ -2686,7 +3140,7 @@ function EditorStep({
                   {unit.slots.length > 0 && (
                     <div className="-mx-4 border-t border-white/[0.06] divide-y divide-white/[0.05]">
                       {unit.slots.map((slot, sIdx) => {
-                        const info = describeExercise(d, slot.exerciseId);
+                        const info = describeExerciseLocalized(d, slot.exerciseId, isEn);
                         const isTime =
                           slot.exerciseId === 'plank' ||
                           d.custom[slot.exerciseId]?.measure === 'time';
@@ -2764,14 +3218,15 @@ function EditorStep({
                       }}
                     >
                       <Plus className="h-3.5 w-3.5" style={{ color: 'var(--app-action)' }} />
-                      Übung wählen{unit.slots.length > 0 ? ` (${unit.slots.length})` : ''}
+                      {isEn ? 'Choose exercise' : 'Übung wählen'}
+                      {unit.slots.length > 0 ? ` (${unit.slots.length})` : ''}
                     </button>
                     <button
                       type="button"
                       onClick={() => onOpenCustom(uIdx)}
                       className="h-10 px-3.5 rounded-full bg-white/[0.06] border border-white/[0.09] text-[12.5px] font-medium text-white/85 active:scale-[0.985] transition"
                     >
-                      + Eigene
+                      {isEn ? '+ Custom' : '+ Eigene'}
                     </button>
                   </div>
                 </section>
@@ -2785,7 +3240,9 @@ function EditorStep({
                 className="w-full h-11 rounded-full border border-dashed border-white/[0.18] bg-white/[0.03] text-[13.5px] font-semibold text-white/90 flex items-center justify-center gap-1.5 active:scale-[0.985] transition"
               >
                 <Plus className="h-4 w-4" />
-                Einheit hinzufügen ({customUnits.length}/6)
+                {isEn
+                  ? `Add workout (${customUnits.length}/6)`
+                  : `Einheit hinzufügen (${customUnits.length}/6)`}
               </button>
             )}
           </div>
@@ -2863,11 +3320,11 @@ function EditorStep({
 
       <button
         type="button"
-        disabled={Boolean(issue)}
+        disabled={Boolean(rawIssue)}
         onClick={onPreview}
         className="w-full h-[52px] rounded-full bg-white text-black text-[16px] font-semibold disabled:opacity-35 active:scale-[0.985] transition"
       >
-        Plan ansehen
+        {isEn ? 'Preview plan' : 'Plan ansehen'}
       </button>
     </div>
   );
@@ -2957,6 +3414,8 @@ function DeviceDetailSheet({
   onSwitchDevice?: (nextId: string) => void;
   onClose: () => void;
 }) {
+  const { m, language } = useI18n();
+  const isEn = language === 'en';
   const info = gear[id];
   if (!info) return null;
 
@@ -2991,20 +3450,28 @@ function DeviceDetailSheet({
   const isLater = d.available[id] === 'Unsicher';
 
   return (
-    <ModalSheet open title={info[0]} onClose={onClose}>
+    <ModalSheet open title={isEn ? (GEAR_EN[id]?.[0] ?? info[0]) : info[0]} onClose={onClose}>
       <div className="space-y-4 pb-2">
         <MachineDiagram id={id} />
-        <p className="text-[14px] leading-relaxed text-ink-secondary">{info[2]}</p>
+        <p className="text-[14px] leading-relaxed text-ink-secondary">
+          {isEn ? (GEAR_EN[id]?.[1] ?? info[2]) : info[2]}
+        </p>
 
         {altIds.length > 0 && (
           <section className="space-y-2">
             <h3 className="text-[12px] font-semibold uppercase tracking-wider text-ink-tertiary">
-              1-Tipp-Austausch
+              {isEn ? '1-tap swap' : 'Direkter Austausch'}
             </h3>
             <div className="rounded-2xl bg-white/[0.04] border border-white/[0.07] divide-y divide-white/[0.06]">
               {altIds.map((altId) => {
                 const altGearKey = machine(altId);
                 const selected = activeSwapId === altId;
+                const altExName = isEn
+                  ? localizeExerciseName(altId, exercise(altId).name, 'en')
+                  : exercise(altId).name;
+                const altGearName = isEn
+                  ? (GEAR_EN[altGearKey]?.[0] ?? gear[altGearKey]?.[0] ?? altExName)
+                  : (gear[altGearKey]?.[0] ?? altExName);
                 return (
                   <button
                     key={altId}
@@ -3029,10 +3496,10 @@ function DeviceDetailSheet({
                   >
                     <span className="min-w-0">
                       <span className="block text-[14px] font-medium text-white truncate">
-                        {gear[altGearKey]?.[0] ?? exercise(altId).name}
+                        {altGearName}
                       </span>
                       <span className="block text-[12px] text-ink-secondary truncate">
-                        {exercise(altId).name}
+                        {altExName}
                       </span>
                     </span>
                     {selected ? (
@@ -3043,7 +3510,7 @@ function DeviceDetailSheet({
                           color: 'var(--app-action)',
                         }}
                       >
-                        Getauscht
+                        {isEn ? 'Swapped' : 'Getauscht'}
                       </span>
                     ) : (
                       <ArrowLeftRight className="h-4 w-4 text-ink-tertiary shrink-0" />
@@ -3071,7 +3538,7 @@ function DeviceDetailSheet({
               }}
               className="w-full h-11 rounded-full bg-white/[0.06] border border-white/[0.09] text-[14px] font-medium text-white"
             >
-              Original behalten
+              {isEn ? 'Keep original' : 'Original behalten'}
             </button>
           )}
 
@@ -3089,7 +3556,13 @@ function DeviceDetailSheet({
             }}
             className="w-full h-11 rounded-full bg-white/[0.08] border border-white/[0.1] text-[14px] font-semibold text-white active:scale-[0.985] transition"
           >
-            {isLater ? 'Ist doch vorhanden' : 'Später im Studio klären'}
+            {isLater
+              ? isEn
+                ? 'Mark as available'
+                : 'Ist doch vorhanden'
+              : isEn
+                ? 'Check at the gym later'
+                : 'Später im Studio klären'}
           </button>
 
           <button
@@ -3097,7 +3570,7 @@ function DeviceDetailSheet({
             onClick={onClose}
             className="w-full h-12 rounded-full bg-white text-black text-[15px] font-semibold"
           >
-            Fertig
+            {m.common.done}
           </button>
         </div>
       </div>

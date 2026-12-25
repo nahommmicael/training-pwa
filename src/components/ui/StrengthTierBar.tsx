@@ -78,11 +78,7 @@ export const StrengthTierBar: React.FC<StrengthTierBarProps> = ({
           highlightShimmer={highlightShimmer}
         />
         <span className="min-w-0 text-right text-[11px] font-medium text-ink-secondary truncate tabular-nums">
-          {isEn && level.nextTier && level.deltaWeightKg !== null
-            ? `+${level.deltaWeightKg} kg to ${localizeTierLabel(level.nextTier.label, language)}`
-            : isEn && !level.nextTier
-              ? 'Top tier'
-              : level.distanceText}
+          {level.distanceText}
         </span>
       </div>
 

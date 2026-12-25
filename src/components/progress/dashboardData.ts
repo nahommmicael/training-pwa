@@ -43,8 +43,8 @@ export function profileRows<T extends { profileId?: string }>(
 export function dayNumber(date: string) {
   return Date.parse(date + 'T00:00:00Z') / 86400000;
 }
-export function dateLabel(day: number) {
-  return new Date(day * 86400000).toLocaleDateString('de-DE', {
+export function dateLabel(day: number, lang: 'de' | 'en' = 'de') {
+  return new Date(day * 86400000).toLocaleDateString(lang === 'en' ? 'en-US' : 'de-DE', {
     day: '2-digit',
     month: '2-digit',
     timeZone: 'UTC',
@@ -261,7 +261,9 @@ export function dashboardData(
   exercises: Map<string, Exercise>,
   today: number,
   period: Period,
+  lang: 'de' | 'en' = 'de',
 ) {
+  const isEn = lang === 'en';
   const sessions = logs
     .map((log) => ({
       log,
@@ -356,19 +358,19 @@ export function dashboardData(
       stallCount++;
     }
 
-    let deltaLabel = '1 Wert';
+    let deltaLabel = isEn ? '1 entry' : '1 Wert';
     let deltaKind: LiftSummary['deltaKind'] = 'neutral';
     if (prevSet) {
       if (lastSet.weightKg === prevSet.weightKg) {
         const diffReps = lastSet.reps - prevSet.reps;
         if (diffReps > 0) {
-          deltaLabel = `+${diffReps} Wdh.`;
+          deltaLabel = isEn ? `+${diffReps} reps` : `+${diffReps} Wdh.`;
           deltaKind = recordIds.has(entry.exerciseId) ? 'record' : 'up';
         } else if (diffReps < 0) {
-          deltaLabel = `${diffReps} Wdh.`;
+          deltaLabel = isEn ? `${diffReps} reps` : `${diffReps} Wdh.`;
           deltaKind = 'down';
         } else {
-          deltaLabel = stallCount >= 3 ? `Plateau (${stallCount}×)` : 'Gleich';
+          deltaLabel = stallCount >= 3 ? `Plateau (${stallCount}×)` : isEn ? 'Steady' : 'Gleich';
           deltaKind = stallCount >= 3 ? 'plateau' : 'neutral';
         }
       } else if (lastSet.reps === prevSet.reps) {
@@ -381,13 +383,13 @@ export function dashboardData(
             : 'up'
           : 'down';
       } else if (recordIds.has(entry.exerciseId)) {
-        deltaLabel = 'Rekord';
+        deltaLabel = isEn ? 'PR' : 'Rekord';
         deltaKind = 'record';
       } else if (stallCount >= 3) {
         deltaLabel = `Plateau (${stallCount}×)`;
         deltaKind = 'plateau';
       } else {
-        deltaLabel = 'Offen';
+        deltaLabel = isEn ? 'Logged' : 'Erfasst';
         deltaKind = 'neutral';
       }
     }

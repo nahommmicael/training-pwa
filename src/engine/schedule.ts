@@ -72,6 +72,7 @@ export interface WeeklyScheduleResult {
 }
 
 const SHORT_LABELS = ['Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa', 'So'];
+const SHORT_LABELS_EN = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 const LONG_LABELS = [
   'Montag',
   'Dienstag',
@@ -80,6 +81,15 @@ const LONG_LABELS = [
   'Freitag',
   'Samstag',
   'Sonntag',
+];
+const LONG_LABELS_EN = [
+  'Monday',
+  'Tuesday',
+  'Wednesday',
+  'Thursday',
+  'Friday',
+  'Saturday',
+  'Sunday',
 ];
 
 export const DEFAULT_TRAINING_WEEKDAYS = [1, 2, 4, 5]; // Mo, Di, Do, Fr
@@ -211,6 +221,20 @@ const BIG_MUSCLE_LABEL: Record<BigMuscleGroup, string> = {
   calves: 'Waden',
 };
 
+const BIG_MUSCLE_LABEL_EN: Record<BigMuscleGroup, string> = {
+  chest: 'Chest',
+  back: 'Back',
+  shoulders: 'Shoulders',
+  biceps: 'Biceps',
+  triceps: 'Triceps',
+  quads: 'Quads',
+  glutes: 'Glutes',
+  hamstrings: 'Hamstrings',
+  adductors: 'Adductors',
+  abs: 'Abs',
+  calves: 'Calves',
+};
+
 // `abs` und `calves` sind bewusst keine harten Folgetags-Blocker.
 const MUSCLE_BLOCKERS: BigMuscleGroup[] = [
   'chest',
@@ -297,9 +321,11 @@ export function computeTemplateMuscleOverlap(
   tplA?: WorkoutTemplate | null,
   tplB?: WorkoutTemplate | null,
   exercisesMap?: Map<string, Exercise>,
+  lang: 'de' | 'en' = 'de',
 ): TemplateMuscleOverlap {
   const a = sumMuscleLoad(tplA, exercisesMap);
   const b = sumMuscleLoad(tplB, exercisesMap);
+  const labels = lang === 'en' ? BIG_MUSCLE_LABEL_EN : BIG_MUSCLE_LABEL;
 
   const affectedGroups: string[] = [];
   let conflict = false;
@@ -316,7 +342,7 @@ export function computeTemplateMuscleOverlap(
       : (da >= 2 && db >= 2) || (ea >= 3 && eb >= 3);
     if (blocks) {
       conflict = true;
-      affectedGroups.push(BIG_MUSCLE_LABEL[g]);
+      affectedGroups.push(labels[g]);
     }
   }
 
@@ -751,7 +777,9 @@ export function evaluateWeekBalance(
   days: ScheduledWeekDay[],
   templatesById?: Map<string, WorkoutTemplate>,
   exercisesMap?: Map<string, Exercise>,
+  lang: 'de' | 'en' = 'de',
 ): WeekBalanceSummary {
+  const isEn = lang === 'en';
   const scheduledOrDone = days.filter(
     (d) =>
       (d.status === 'completed' ||
@@ -778,7 +806,7 @@ export function evaluateWeekBalance(
       const dayGap = cur.dayIndex - prev.dayIndex;
       if (dayGap <= 1) {
         const overlap = exercisesMap
-          ? computeTemplateMuscleOverlap(prevTpl, curTpl, exercisesMap)
+          ? computeTemplateMuscleOverlap(prevTpl, curTpl, exercisesMap, lang)
           : {
               conflict: templatesConflictBackToBack(prevTpl, curTpl),
               affectedGroups: [] as string[],
@@ -797,23 +825,29 @@ export function evaluateWeekBalance(
   const uniqueGroups =
     affectedGroups.size > 0
       ? [...affectedGroups].slice(0, 2).join(' & ') +
-        (affectedGroups.size > 2 ? ' u. a.' : '')
-      : 'gleiche Muskelgruppe';
+        (affectedGroups.size > 2 ? (isEn ? ' etc.' : ' u. a.') : '')
+      : isEn
+        ? 'Same muscle group'
+        : 'Gleiche Muskelgruppe';
 
-  let label = `${totalSessions}-Tage-Woche`;
-  if (totalSessions === 4) label = '4-Tage-Woche';
-  else if (totalSessions === 3) label = '3-Tage-Woche';
-  else if (totalSessions === 2) label = '2-Tage-Woche';
-  else if (totalSessions === 1) label = '1-Tage-Woche';
-  else if (totalSessions === 0) label = 'Erholungswoche (0 Tage)';
+  let label = isEn ? `${totalSessions}-day week` : `${totalSessions}-Tage-Woche`;
+  if (totalSessions === 0) {
+    label = isEn ? 'Recovery week (0 days)' : 'Erholungswoche (0 Tage)';
+  }
 
   let hint = '';
   if (totalSessions === 0) {
-    hint = 'Keine Einheiten für diese Woche eingeplant.';
+    hint = isEn
+      ? 'No workouts scheduled for this week.'
+      : 'Keine Einheiten für diese Woche eingeplant.';
   } else if (hasBackToBackSameCategory) {
-    hint = `${uniqueGroups} an Folgetagen direkt belastet – 1 Tap auf „Ausbalancieren“ korrigiert das.`;
+    hint = isEn
+      ? `${uniqueGroups} scheduled on consecutive days. Tap “Auto-balance” to space them out.`
+      : `${uniqueGroups} an direkten Folgetagen geplant. Tippe auf „Ausbalancieren“, um Pause einzubauen.`;
   } else {
-    hint = 'Gleichmäßig über die Woche verteilt · keine Folgetags-Kollision.';
+    hint = isEn
+      ? 'Evenly spaced across the week with enough recovery.'
+      : 'Gleichmäßig über die Woche verteilt, genug Pause pro Muskelgruppe.';
   }
 
   return {
@@ -843,6 +877,7 @@ export function computeWeeklySchedule(params: {
   exercisesMap?: Map<string, Exercise>;
   /** JS getDay() (0 = So .. 6 = Sa). undefined = Legacy-Verhalten (Wochenende zuletzt). */
   preferredFreeWeekdays?: number[];
+  lang?: 'de' | 'en';
 }): WeeklyScheduleResult {
   const {
     now = new Date(),
@@ -858,7 +893,11 @@ export function computeWeeklySchedule(params: {
     planStartDateKey,
     exercisesMap,
     preferredFreeWeekdays,
+    lang = 'de',
   } = params;
+  const isEn = lang === 'en';
+  const longLabels = isEn ? LONG_LABELS_EN : LONG_LABELS;
+  const displayShorts = isEn ? SHORT_LABELS_EN : SHORT_LABELS;
   const avoidSet = new Set(preferredFreeWeekdays ?? []);
   const hasAvoid = preferredFreeWeekdays !== undefined;
   const avoidIsWeekendOnly =
@@ -911,7 +950,7 @@ export function computeWeeklySchedule(params: {
       dayIndex: i,
       weekday,
       shortLabel: SHORT_LABELS[i],
-      longLabel: LONG_LABELS[i],
+      longLabel: longLabels[i],
       dateKey: key,
       dayOfMonth: d.getDate(),
       isToday,
@@ -1225,13 +1264,15 @@ export function computeWeeklySchedule(params: {
 
   const nextUpcomingDayLabel = nextFutureDay
     ? nextFutureDay.longLabel
-    : 'Montag';
+    : isEn
+      ? 'Monday'
+      : 'Montag';
 
-  const plannedDayShorts = assignedIndices.map((idx) => days[idx].shortLabel);
+  const plannedDayShorts = assignedIndices.map((idx) => displayShorts[idx]);
   const plannedDaysText =
     plannedDayShorts.length > 0 ? ` (${plannedDayShorts.join(' & ')})` : '';
 
-  const balance = evaluateWeekBalance(days, templatesById, exercisesMap);
+  const balance = evaluateWeekBalance(days, templatesById, exercisesMap, lang);
 
   let todayMode: TodayMode;
   let headline = '';
@@ -1239,7 +1280,7 @@ export function computeWeeklySchedule(params: {
 
   if (completedToday) {
     todayMode = 'completed_today';
-    headline = 'Heute erledigt';
+    headline = isEn ? 'Done for today' : 'Heute erledigt';
     const latestTodayLog = logsByDate
       .get(todayKey)
       ?.slice()
@@ -1256,87 +1297,140 @@ export function computeWeeklySchedule(params: {
         : null;
 
     if (remainingThisWeek === 0) {
-      subline = `Wochensoll ${completedThisWeek}/${Math.max(1, weekTarget)} geschafft – nächste Woche geht’s am Montag mit ${
-        templatesById.get(effectiveQueueIds[0])?.code ?? 'dem nächsten Tag'
-      } weiter.`;
+      const nextCode =
+        templatesById.get(effectiveQueueIds[0])?.code ??
+        (isEn ? 'your next session' : 'der nächsten Einheit');
+      subline = isEn
+        ? `Weekly goal ${completedThisWeek}/${Math.max(1, weekTarget)} complete. Back on Monday with ${nextCode}.`
+        : `Wochenziel ${completedThisWeek}/${Math.max(1, weekTarget)} erreicht. Am Montag geht es mit ${nextCode} weiter.`;
     } else if (nextFutureDay && readyTomorrowClock) {
-      subline = `Stark durchgezogen – 18-Std.-Richtwert morgen ab ca. ${readyTomorrowClock} Uhr (${
-        nextFutureDay.templateCode ?? ''
-      }).`;
+      subline = isEn
+        ? `Good session. You’ll be fresh again tomorrow from around ${readyTomorrowClock} (${nextFutureDay.templateCode ?? ''}).`
+        : `Gute Einheit. Für volle Erholung morgen erst ab ca. ${readyTomorrowClock} Uhr weitermachen (${nextFutureDay.templateCode ?? ''}).`;
     } else if (nextFutureDay) {
-      subline = `Stark durchgezogen – am ${nextFutureDay.longLabel} steht ${
-        nextFutureDay.templateCode ?? ''
-      } an (noch ${remainingThisWeek} ${
-        remainingThisWeek === 1 ? 'Einheit' : 'Einheiten'
-      } diese Woche).`;
+      subline = isEn
+        ? `Good session. Next up on ${nextFutureDay.longLabel}: ${nextFutureDay.templateCode ?? ''} (${remainingThisWeek} left this week).`
+        : `Gute Einheit. Am ${nextFutureDay.longLabel} folgt ${nextFutureDay.templateCode ?? ''} (noch ${remainingThisWeek} ${
+            remainingThisWeek === 1 ? 'Einheit' : 'Einheiten'
+          } diese Woche).`;
     } else {
-      subline = 'Stark durchgezogen – erhol dich für deine nächste Einheit.';
+      subline = isEn
+        ? 'Good session. Take the rest of the day to recover.'
+        : 'Gute Einheit. Jetzt in Ruhe erholen.';
     }
   } else if (todayDay.status === 'due_today' && dueTemplate) {
     todayMode = 'training_due';
-    headline = `Heute fällig: ${dueTemplate.code}`;
+    headline = isEn ? `Up today: ${dueTemplate.code}` : `Heute dran: ${dueTemplate.code}`;
     if (todayIdx >= 5) {
       subline =
         remainingThisWeek === 1
-          ? `Geplante Einheit für heute – danach hast du frei.`
-          : `Geplante Einheit heute · noch ${remainingThisWeek} Einheiten offen${plannedDaysText}.`;
+          ? isEn
+            ? 'Last planned session for this week, then time off.'
+            : 'Geplante Einheit für heute, danach hast du frei.'
+          : isEn
+            ? `Planned today · ${remainingThisWeek} sessions left${plannedDaysText}.`
+            : `Geplante Einheit heute · noch ${remainingThisWeek} Einheiten offen${plannedDaysText}.`;
     } else if (wasAutoShiftedToToday) {
-      subline = `Vom Ruhetag auf heute vorgezogen${
-        avoidIsWeekendOnly ? ', damit dein Wochenende frei bleibt' : ' – auf einen freien Tag verlegt'
-      } (${remainingThisWeek} ${
-        remainingThisWeek === 1 ? 'Einheit' : 'Einheiten'
-      } geplant${plannedDaysText}).`;
+      subline = isEn
+        ? `Moved to today${
+            avoidIsWeekendOnly ? ' so your weekend stays free' : ' on an open day'
+          } (${remainingThisWeek} ${
+            remainingThisWeek === 1 ? 'session' : 'sessions'
+          } left${plannedDaysText}).`
+        : `Auf heute gelegt${
+            avoidIsWeekendOnly ? ', damit dein Wochenende frei bleibt' : ', auf einen freien Tag'
+          } (${remainingThisWeek} ${
+            remainingThisWeek === 1 ? 'Einheit' : 'Einheiten'
+          } geplant${plannedDaysText}).`;
     } else if (remainingThisWeek === 1) {
-      subline = `Letzte geplante Einheit dieser Woche.`;
+      subline = isEn
+        ? 'Last planned session of the week.'
+        : 'Letzte geplante Einheit dieser Woche.';
     } else {
-      subline = `Noch ${remainingThisWeek} Einheiten diese Woche geplant${plannedDaysText}.`;
+      subline = isEn
+        ? `${remainingThisWeek} sessions left this week${plannedDaysText}.`
+        : `Noch ${remainingThisWeek} Einheiten diese Woche geplant${plannedDaysText}.`;
     }
   } else if (todayIdx >= 5 && !isPostponedToday) {
     todayMode = 'weekend_free';
     if (completedThisWeek > 0 && remainingThisWeek === 0) {
-      headline = `Wochenziel ${completedThisWeek}/${weekTarget} erreicht`;
-      subline = avoidIsWeekendOnly
-        ? 'Perfekte Woche – genieß dein freies Wochenende.'
-        : 'Perfekte Woche – genieß deine freien Tage.';
+      headline = isEn
+        ? `Weekly goal ${completedThisWeek}/${weekTarget} reached`
+        : `Wochenziel ${completedThisWeek}/${weekTarget} erreicht`;
+      subline = isEn
+        ? avoidIsWeekendOnly
+          ? 'Week complete. Enjoy your weekend.'
+          : 'Week complete. Enjoy your days off.'
+        : avoidIsWeekendOnly
+          ? 'Woche komplett. Genieß dein freies Wochenende.'
+          : 'Woche komplett. Genieß deine freien Tage.';
     } else if (nextFutureDay) {
-      headline = 'Heute frei';
-      subline = `Am ${nextFutureDay.longLabel} ist ${nextFutureDay.templateCode ?? ''} geplant – über „Woche planen“ jederzeit anpassbar.`;
+      headline = isEn ? 'Free today' : 'Heute frei';
+      subline = isEn
+        ? `${nextFutureDay.templateCode ?? 'Workout'} is planned for ${nextFutureDay.longLabel}. Adjust anytime in “Plan week”.`
+        : `Am ${nextFutureDay.longLabel} folgt ${nextFutureDay.templateCode ?? 'deine Einheit'}. Über „Woche planen“ jederzeit änderbar.`;
     } else {
-      headline = avoidIsWeekendOnly ? 'Freies Wochenende' : 'Heute frei';
-      subline = `Montag geht’s mit ${
-        nextUpcomingTemplate?.code ?? 'deinem Plan'
-      } weiter – oder starte heute optional.`;
+      headline = isEn
+        ? avoidIsWeekendOnly
+          ? 'Free weekend'
+          : 'Free today'
+        : avoidIsWeekendOnly
+          ? 'Freies Wochenende'
+          : 'Heute frei';
+      subline = isEn
+        ? `Back on Monday with ${nextUpcomingTemplate?.code ?? 'your plan'}.`
+        : `Am Montag geht es mit ${nextUpcomingTemplate?.code ?? 'deinem Plan'} weiter.`;
     }
   } else {
     todayMode = 'rest_day';
     if (isPostponedToday) {
       headline = nextFutureDay
-        ? `Auf ${nextFutureDay.longLabel} verschoben`
-        : 'Auf nächste Woche verschoben';
+        ? isEn
+          ? `Moved to ${nextFutureDay.longLabel}`
+          : `Auf ${nextFutureDay.longLabel} verschoben`
+        : isEn
+          ? 'Moved to next week'
+          : 'Auf nächste Woche verschoben';
       if (futurePlannedDays.length >= 2) {
         const firstShift = futurePlannedDays[0];
         const secondShift = futurePlannedDays[1];
-        subline = `${firstShift.templateCode ?? ''} rutscht auf ${firstShift.longLabel}, ${
-          secondShift.templateCode ?? ''
-        } auf ${secondShift.longLabel}.`;
+        subline = isEn
+          ? `${firstShift.templateCode ?? ''} shifts to ${firstShift.longLabel}, ${
+              secondShift.templateCode ?? ''
+            } to ${secondShift.longLabel}.`
+          : `${firstShift.templateCode ?? ''} rutscht auf ${firstShift.longLabel}, ${
+              secondShift.templateCode ?? ''
+            } auf ${secondShift.longLabel}.`;
       } else if (nextFutureDay) {
-        subline = `Kein Stress – weiter am ${nextFutureDay.longLabel} mit ${
-          nextFutureDay.templateCode ?? 'deinem Plan'
-        }.`;
+        subline = isEn
+          ? `Continues on ${nextFutureDay.longLabel} with ${
+              nextFutureDay.templateCode ?? 'your plan'
+            }.`
+          : `Weiter am ${nextFutureDay.longLabel} mit ${
+              nextFutureDay.templateCode ?? 'deinem Plan'
+            }.`;
       } else {
-        subline = `Kein Stress – nächste Woche geht’s am Montag mit ${
-          nextUpcomingTemplate?.code ?? 'deinem Plan'
-        } weiter.`;
+        subline = isEn
+          ? `Back on Monday with ${nextUpcomingTemplate?.code ?? 'your plan'}.`
+          : `Am Montag geht es mit ${nextUpcomingTemplate?.code ?? 'deinem Plan'} weiter.`;
       }
     } else {
-      headline = 'Heute: Regeneration empfohlen';
+      headline = isEn ? 'Rest day · Recovery' : 'Ruhetag · Regeneration';
       subline = nextFutureDay
-        ? `Muskeln wachsen in der Pause · Weiter am ${nextFutureDay.longLabel} mit ${
-            nextFutureDay.templateCode ?? 'deinem Plan'
-          }.`
-        : `Erholungstag · Nächste Woche geht’s am Montag mit ${
-            nextUpcomingTemplate?.code ?? 'deinem Plan'
-          } weiter.`;
+        ? isEn
+          ? `Muscles rebuild during rest. Next up on ${nextFutureDay.longLabel}: ${
+              nextFutureDay.templateCode ?? 'your plan'
+            }.`
+          : `Dein Körper baut in der Pause auf. Weiter am ${nextFutureDay.longLabel} mit ${
+              nextFutureDay.templateCode ?? 'deinem Plan'
+            }.`
+        : isEn
+          ? `Recovery day. Back on Monday with ${
+              nextUpcomingTemplate?.code ?? 'your plan'
+            }.`
+          : `Erholungstag. Am Montag geht es mit ${
+              nextUpcomingTemplate?.code ?? 'deinem Plan'
+            } weiter.`;
     }
   }
 
@@ -1387,8 +1481,17 @@ export function checkTimeRecoveryStatus(params: {
   templates: WorkoutTemplate[];
   candidateTemplate: WorkoutTemplate;
   exercisesMap?: Map<string, Exercise>;
+  lang?: 'de' | 'en';
 }): TimeRecoveryAdvice {
-  const { nowMs = Date.now(), logs, templates, candidateTemplate, exercisesMap } = params;
+  const {
+    nowMs = Date.now(),
+    logs,
+    templates,
+    candidateTemplate,
+    exercisesMap,
+    lang = 'de',
+  } = params;
+  const isEn = lang === 'en';
   if (logs.length === 0) return { kind: 'ready' };
 
   const latest = [...logs].sort((a, b) => b.finishedAt - a.finishedAt)[0];
@@ -1409,10 +1512,14 @@ export function checkTimeRecoveryStatus(params: {
   const lastFinishedClock = formatLocalClock(latest.finishedAt);
   const lastFinishedDayLabel =
     lastKey === todayKey
-      ? 'heute'
+      ? isEn
+        ? 'today'
+        : 'heute'
       : lastKey === yesterdayKey
-        ? 'gestern'
-        : lastDate.toLocaleDateString('de-DE', { weekday: 'long' });
+        ? isEn
+          ? 'yesterday'
+          : 'gestern'
+        : lastDate.toLocaleDateString(isEn ? 'en-US' : 'de-DE', { weekday: 'long' });
   const roundedHours = Math.max(1, Math.round(hoursSinceLast));
 
   const lastTpl = templates.find((t) => t.id === latest.templateId) ?? null;
@@ -1433,8 +1540,17 @@ export function checkTimeRecoveryStatus(params: {
         t.id !== candidateTemplate.id &&
         !templatesConflictBackToBack(lastTpl, t, latest.templateId, t.id, exercisesMap),
     );
-    const area =
-      candGroup === 'limbs'
+    const area = isEn
+      ? candGroup === 'limbs'
+        ? 'Lower body'
+        : candGroup === 'push'
+          ? 'Push'
+          : candGroup === 'pull'
+            ? 'Pull'
+            : candGroup === 'full'
+              ? 'Full body'
+              : 'Upper body'
+      : candGroup === 'limbs'
         ? 'Unterkörper'
         : candGroup === 'push'
           ? 'Push'
@@ -1448,10 +1564,16 @@ export function checkTimeRecoveryStatus(params: {
       hoursSinceLast: roundedHours,
       lastFinishedClock,
       lastFinishedDayLabel,
-      headline: `${area} vor ${roundedHours} Std. trainiert`,
+      headline: isEn
+        ? `${area} trained just ${roundedHours}h ago`
+        : `${area} erst vor ${roundedHours} Std. trainiert`,
       detail: suggestedTemplate
-        ? `42-Std.-Richtwert: ${suggestedTemplate.code} als Wechseloption. Starten bleibt möglich.`
-        : '42-Std.-Richtwert noch nicht erreicht. Starten bleibt möglich.',
+        ? isEn
+          ? `Those muscles are still recovering. Switching to ${suggestedTemplate.code} or resting makes more sense today, though you can still start.`
+          : `Die Muskulatur erholt sich noch. Sinnvoller wäre heute ${suggestedTemplate.code} oder ein Ruhetag, auch wenn du freiwillig starten kannst.`
+        : isEn
+          ? 'Those muscles are still recovering. A rest day will do more for you today, though you can still start if needed.'
+          : 'Die Muskulatur erholt sich noch. Ein Ruhetag bringt dir heute mehr als die nächste Einheit, starten kannst du bei Bedarf trotzdem.',
       suggestedTemplate,
     };
   }
@@ -1467,8 +1589,12 @@ export function checkTimeRecoveryStatus(params: {
       lastFinishedClock,
       lastFinishedDayLabel,
       optimalReadyClock,
-      headline: `Letztes Training vor ${roundedHours} Std.`,
-      detail: `18-Std.-Richtwert um ca. ${optimalReadyClock} Uhr erreicht. Du kannst jetzt starten.`,
+      headline: isEn
+        ? `Last workout just ${roundedHours}h ago`
+        : `Letzte Einheit erst vor ${roundedHours} Std.`,
+      detail: isEn
+        ? `Give your body a little more rest: you’ll be fresh again around ${optimalReadyClock}. You can still start now if today’s schedule leaves no other slot.`
+        : `Gönn dir noch etwas Erholung: Gegen ${optimalReadyClock} Uhr ist dein Körper wieder frisch. Falls es heute nicht anders passt, kannst du trotzdem starten.`,
     };
   }
 
@@ -1481,6 +1607,7 @@ export function checkMuscleRecoveryGuard(params: {
   templates: WorkoutTemplate[];
   candidateTemplate: WorkoutTemplate;
   exercisesMap?: Map<string, Exercise>;
+  lang?: 'de' | 'en';
 }): {
   shouldSuggestSwap: boolean;
   hoursSinceLast?: number;

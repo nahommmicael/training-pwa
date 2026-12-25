@@ -564,6 +564,8 @@ function AppInner() {
             onOpenLook={() => setLookOpen(true)}
             canDismiss={onboardingMode === 'manual'}
             hasExistingData={hasExistingData}
+            initialBodyForm={bodyForm}
+            initialPreferredFreeWeekdays={settings.preferredFreeWeekdays}
             onComplete={() => {
               setOnboardingMode('closed');
               setActiveTab('training');

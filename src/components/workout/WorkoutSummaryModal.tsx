@@ -3,7 +3,7 @@ import { Award, CheckCircle2, Flame, TrendingUp } from 'lucide-react';
 import { formatWeight } from '../../engine/progression';
 import { getStrengthTierFact } from '../../engine/standards';
 import type { WorkoutLog } from '../../types/training';
-import { useI18n } from '../../i18n';
+import { localizeExerciseByName, localizeTemplateText, localizeTierLabel, useI18n } from '../../i18n';
 import { ActivityRing } from '../ui/ActivityRing';
 import { ModalSheet } from '../ui/ModalSheet';
 import { RollingNumber } from '../ui/RollingNumber';
@@ -71,7 +71,7 @@ export const WorkoutSummaryModal: React.FC<WorkoutSummaryModalProps> = ({
       open={Boolean(summary)}
       onClose={onClose}
       title={m.summary.title}
-      subtitle={log.templateTitle}
+      subtitle={localizeTemplateText(log.templateTitle, language)}
     >
       <div className="space-y-4 pb-2">
         {/* Live-closing Weekly Activity Ring */}
@@ -87,11 +87,11 @@ export const WorkoutSummaryModal: React.FC<WorkoutSummaryModalProps> = ({
               <p className="text-[12px] text-ink-secondary">
                 {summary.weekCompletedCount >= weekTarget
                   ? language === 'en'
-                    ? `Weekly goal ${Math.min(summary.weekCompletedCount, weekTarget)}/${weekTarget} complete!`
-                    : `Wochenziel ${Math.min(summary.weekCompletedCount, weekTarget)}/${weekTarget} komplett!`
+                    ? `Weekly goal ${Math.min(summary.weekCompletedCount, weekTarget)}/${weekTarget} reached`
+                    : `Wochenziel ${Math.min(summary.weekCompletedCount, weekTarget)}/${weekTarget} erreicht`
                   : language === 'en'
-                    ? `Weekly ring at ${summary.weekCompletedCount} of ${weekTarget}`
-                    : `Wochen-Ring auf ${summary.weekCompletedCount} von ${weekTarget}`}
+                    ? `${summary.weekCompletedCount} of ${weekTarget} sessions this week`
+                    : `${summary.weekCompletedCount} von ${weekTarget} Einheiten diese Woche`}
               </p>
             </div>
           </div>
@@ -115,7 +115,7 @@ export const WorkoutSummaryModal: React.FC<WorkoutSummaryModalProps> = ({
                 {language === 'en' ? 'Sculpture upgraded' : 'Neues Kraftlevel'} · {tierMaterial}
               </p>
               <p className="text-[14px] font-semibold text-white mt-0.5 truncate">
-                {tierUp.fromLabel} → {tierUp.toLabel}
+                {localizeTierLabel(tierUp.fromLabel, language)} → {localizeTierLabel(tierUp.toLabel, language)}
               </p>
               <p className="text-[12px] text-white/70 mt-0.5">
                 {getStrengthTierFact(tierUp.tierIndex, language).headline}
@@ -182,7 +182,7 @@ export const WorkoutSummaryModal: React.FC<WorkoutSummaryModalProps> = ({
                 }`}
               />
               <p className="text-[13px] font-medium text-white truncate">
-                {m.summary.vsLast} {log.templateTitle.split('·')[0].trim()}
+                {m.summary.vsLast} {localizeTemplateText(log.templateTitle.split('·')[0].trim(), language)}
               </p>
             </div>
             <span
@@ -232,7 +232,9 @@ export const WorkoutSummaryModal: React.FC<WorkoutSummaryModalProps> = ({
                 key={pr.name}
                 className="flex items-center justify-between text-[13px] gap-2"
               >
-                <span className="text-white truncate">{pr.name}</span>
+                <span className="text-white truncate">
+                  {localizeExerciseByName(pr.name, language)}
+                </span>
                 <SparkleBadge>
                   <span className="shimmer-badge shrink-0 rounded-full bg-accent-green/15 px-2.5 py-0.5 text-[12px] font-semibold text-accent-green tabular-nums">
                     {formatWeight(pr.weightKg)} kg × {pr.reps}

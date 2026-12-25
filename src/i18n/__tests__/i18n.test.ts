@@ -18,9 +18,15 @@ describe('i18n foundation (DE/EN)', () => {
     expect(resolveLanguage('en')).toBe('en');
   });
 
-  it('provides matching top-level namespaces for DE and EN', () => {
-    expect(Object.keys(getMessages('en')).sort()).toEqual(
-      Object.keys(getMessages('de')).sort(),
+  it('provides matching top-level and nested keys for DE and EN with no German leftovers', () => {
+    const collectKeys = (obj: Record<string, unknown>, prefix = ''): string[] =>
+      Object.entries(obj).flatMap(([k, v]) =>
+        v && typeof v === 'object'
+          ? collectKeys(v as Record<string, unknown>, `${prefix}${k}.`)
+          : [`${prefix}${k}`],
+      );
+    expect(collectKeys(getMessages('en') as unknown as Record<string, unknown>).sort()).toEqual(
+      collectKeys(getMessages('de') as unknown as Record<string, unknown>).sort(),
     );
     expect(getMessages('de').tabs.progress).toBe('Verlauf');
     expect(getMessages('en').tabs.progress).toBe('Progress');

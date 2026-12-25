@@ -255,10 +255,10 @@ export function computeProgressionTarget(params: {
           status: 'first_time',
           suggestedWeightKg: startKg,
           suggestedReps: minReps,
-          badgeText: isEn ? 'Day 1 Ref' : 'Richtwert Tag 1',
+          badgeText: isEn ? 'Start weight' : 'Startwert',
           headline: isEn
-            ? `Ref: +${formatWeight(startKg)} kg added (or 0 kg free) × ${minReps}–${maxReps}`
-            : `Richtwert: +${formatWeight(startKg)} kg Zusatzlast (oder 0 kg frei) × ${minReps}–${maxReps}`,
+            ? `Start at +${formatWeight(startKg)} kg added (or bodyweight) × ${minReps}–${maxReps}`
+            : `Startwert: +${formatWeight(startKg)} kg Zusatz (oder frei) × ${minReps}–${maxReps}`,
           isPlateau: false,
           isLargeJump: false,
         };
@@ -282,10 +282,10 @@ export function computeProgressionTarget(params: {
         status: 'first_time',
         suggestedWeightKg: startKg,
         suggestedReps: minReps,
-        badgeText: isEn ? 'Day 1 Ref' : 'Richtwert Tag 1',
+        badgeText: isEn ? 'Start weight' : 'Startwert',
         headline: isEn
-          ? `Ref: ${formatWeight(startKg)} kg assist (≈ ${eff} kg load) × ${minReps}–${maxReps}`
-          : `Richtwert: ${formatWeight(startKg)} kg Hilfe (≈ ${eff} kg Last) × ${minReps}–${maxReps}`,
+          ? `Start at ${formatWeight(startKg)} kg assist (≈ ${eff} kg load) × ${minReps}–${maxReps}`
+          : `Startwert: ${formatWeight(startKg)} kg Hilfe (≈ ${eff} kg Last) × ${minReps}–${maxReps}`,
         isPlateau: false,
         isLargeJump: false,
       };
@@ -296,10 +296,10 @@ export function computeProgressionTarget(params: {
         status: 'first_time',
         suggestedWeightKg: startKg,
         suggestedReps: minReps,
-        badgeText: isEn ? 'Day 1 Ref' : 'Richtwert Tag 1',
+        badgeText: isEn ? 'Start weight' : 'Startwert',
         headline: isEn
-          ? `Ref: ${formatWeight(startKg)}${unitSuffix} × ${minReps}–${maxReps}`
-          : `Richtwert: ${formatWeight(startKg)}${unitSuffix} × ${minReps}–${maxReps}`,
+          ? `Start at ${formatWeight(startKg)}${unitSuffix} × ${minReps}–${maxReps}`
+          : `Startwert: ${formatWeight(startKg)}${unitSuffix} × ${minReps}–${maxReps}`,
         isPlateau: false,
         isLargeJump: false,
       };
@@ -310,8 +310,8 @@ export function computeProgressionTarget(params: {
       suggestedWeightKg: 0,
       suggestedReps: minReps,
       headline: isEn
-        ? `Find starting weight (${minReps}–${maxReps} ${repWord} @ 1–2 RIR)`
-        : `Startgewicht finden (${minReps}–${maxReps} ${repWord} bei 1–2 RIR)`,
+        ? `Pick a starting weight for ${minReps}–${maxReps} ${repWord} (1–2 reps in reserve)`
+        : `Startgewicht wählen (${minReps}–${maxReps} ${repWord} mit 1–2 Wdh. Reserve)`,
       isPlateau: false,
       isLargeJump: false,
     };
@@ -375,8 +375,8 @@ export function computeProgressionTarget(params: {
           suggestedReps: maxReps,
           badgeText: isEn ? 'Free!' : 'Frei!',
           headline: isEn
-            ? `0 kg assist cracked — build free reps!`
-            : `0 kg Hilfe geknackt – freie Wiederholungen ausbauen!`,
+            ? '0 kg assist mastered · build free reps'
+            : '0 kg Hilfe geschafft · freie Wdh. ausbauen',
           lastSummary,
           isPlateau: false,
           isLargeJump: false,
@@ -416,8 +416,8 @@ export function computeProgressionTarget(params: {
       suggestedWeightKg: bestAssistance,
       suggestedReps: Math.max(minReps, Math.min(maxReps, lowestRep + 1)),
       headline: isEn
-        ? `Target today: ${formatWeight(bestAssistance)} kg assist · beat +1–2 reps`
-        : `Ziel heute: ${formatWeight(bestAssistance)} kg Hilfe · +1–2 Wdh. schlagen`,
+        ? `Target today: ${formatWeight(bestAssistance)} kg assist · aim for +1–2 reps`
+        : `Ziel heute: ${formatWeight(bestAssistance)} kg Hilfe · 1–2 Wdh. mehr anpeilen`,
       lastSummary,
       isPlateau,
       isLargeJump: false,
@@ -448,8 +448,8 @@ export function computeProgressionTarget(params: {
       suggestedWeightKg: topWeight,
       suggestedReps: minReps,
       headline: isEn
-        ? `Consolidate today: ${formatWeight(topWeight)}${unitSuffix} × min. ${minReps} clean reps`
-        : `Heute konsolidieren: ${formatWeight(topWeight)}${unitSuffix} × mind. ${minReps} saubere Wdh.`,
+        ? `Lock in weight: ${formatWeight(topWeight)}${unitSuffix} × at least ${minReps} clean reps`
+        : `Gewicht bestätigen: ${formatWeight(topWeight)}${unitSuffix} × mind. ${minReps} saubere Wdh.`,
       lastSummary,
       isPlateau,
       isLargeJump,
@@ -519,8 +519,12 @@ export function computeProgressionTarget(params: {
     suggestedReps: Math.max(minReps, Math.min(highestLastRep, targetRep)),
     headline:
       topWeight === 0 && weightUnit === 'bodyweight_plus'
-        ? `Ziel heute: Körpergewicht · +1–2 Wdh. schlagen`
-        : `Ziel heute: ${formatWeight(topWeight)}${unitSuffix} · +1–2 Wdh. schlagen`,
+        ? isEn
+          ? 'Target today: Bodyweight · aim for +1–2 reps'
+          : 'Ziel heute: Körpergewicht · 1–2 Wdh. mehr anpeilen'
+        : isEn
+          ? `Target today: ${formatWeight(topWeight)}${unitSuffix} · aim for +1–2 reps`
+          : `Ziel heute: ${formatWeight(topWeight)}${unitSuffix} · 1–2 Wdh. mehr anpeilen`,
     lastSummary,
     isPlateau,
     isLargeJump,

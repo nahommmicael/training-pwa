@@ -29,6 +29,7 @@ type Props = {
   prestigeTier?: number;
   prestigeWaveKey?: number;
   veinIntensity?: number;
+  lang?: 'de' | 'en';
   onRotateSnap?: () => void;
 };
 export function AtlasView({
@@ -42,11 +43,15 @@ export function AtlasView({
   prestigeTier = 0,
   prestigeWaveKey = 0,
   veinIntensity = 0.35,
+  lang = 'de',
   onRotateSnap,
 }: Props) {
+  const isEn = lang === 'en';
   const { female } = useAtlas();
   const canvas = useRef<HTMLCanvasElement>(null);
   const [failed, fail] = useState(false);
+  const [recoverKey, setRecoverKey] = useState(0);
+  const autoRetriesRef = useRef(0);
   const [engine, ready] = useState<ReturnType<typeof renderAtlas>>();
   const drag = useRef<{
     id: number;
@@ -82,12 +87,28 @@ export function AtlasView({
       view: ReturnType<typeof renderAtlas> | undefined;
     fail(false);
     const fallback = () => {
-      if (!aborted) fail(true);
+      if (aborted) return;
+      if (!document.hidden && autoRetriesRef.current < 2) {
+        autoRetriesRef.current += 1;
+        setRecoverKey((k) => k + 1);
+        return;
+      }
+      fail(true);
+    };
+    const recreate = () => {
+      if (aborted) return;
+      if (autoRetriesRef.current < 4) {
+        autoRetriesRef.current += 1;
+        setRecoverKey((k) => k + 1);
+      } else {
+        fail(true);
+      }
     };
     import('./atlasRenderer')
       .then(({ renderAtlas }) => {
         if (aborted) return;
-        view = renderAtlas(el, !!female, fallback);
+        view = renderAtlas(el, !!female, fallback, recreate);
+        autoRetriesRef.current = 0;
         ready(view);
       })
       .catch(fallback);
@@ -96,7 +117,20 @@ export function AtlasView({
       view?.dispose();
       ready(undefined);
     };
-  }, [female]);
+  }, [female, recoverKey]);
+
+  useEffect(() => {
+    if (!failed) return;
+    const onVisible = () => {
+      if (!document.hidden) {
+        autoRetriesRef.current = 0;
+        fail(false);
+        setRecoverKey((k) => k + 1);
+      }
+    };
+    document.addEventListener('visibilitychange', onVisible);
+    return () => document.removeEventListener('visibilitychange', onVisible);
+  }, [failed]);
   const lastWaveKey = useRef(prestigeWaveKey);
   const decay =
     mode === 'volume' && readiness
@@ -127,14 +161,32 @@ export function AtlasView({
         {failed ? (
           <div className="atlas-fallback" role="status">
             <small>
-              3D-Ansicht ist auf diesem Gerät aktuell eingeschränkt. Nutze oben „Liste“ für alle 18
-              Gruppen.
+              {isEn
+                ? '3D view is temporarily unavailable. Tap below to reload or switch to “List” above.'
+                : '3D-Ansicht wurde kurz pausiert. Lade sie neu oder wechsle oben auf „Liste“.'}
             </small>
+            <button
+              type="button"
+              className="text"
+              style={{ marginTop: 8 }}
+              onClick={() => {
+                autoRetriesRef.current = 0;
+                fail(false);
+                setRecoverKey((k) => k + 1);
+              }}
+            >
+              {isEn ? 'Reload 3D model' : '3D-Ansicht neu laden'}
+            </button>
           </div>
         ) : (
           <canvas
+            key={recoverKey}
             ref={canvas}
-            aria-label="Muskelatlas in 3D. Zum Drehen horizontal wischen oder Pfeile verwenden."
+            aria-label={
+              isEn
+                ? '3D Muscle Atlas. Swipe horizontally or use the arrows to rotate.'
+                : 'Muskelatlas in 3D. Zum Drehen horizontal wischen oder Pfeile verwenden.'
+            }
             onPointerDown={(e) => {
               if (!e.isPrimary || e.button !== 0) return;
               e.currentTarget.setPointerCapture(e.pointerId);
@@ -214,7 +266,7 @@ export function AtlasView({
           <>
             <button
               className="turn left"
-              aria-label="90 Grad nach links drehen"
+              aria-label={isEn ? 'Rotate 90 degrees left' : '90 Grad nach links drehen'}
               onClick={() => {
                 engine.step(-1);
                 lastQuadrantRef.current -= 1;
@@ -226,7 +278,7 @@ export function AtlasView({
             </button>
             <button
               className="turn right"
-              aria-label="90 Grad nach rechts drehen"
+              aria-label={isEn ? 'Rotate 90 degrees right' : '90 Grad nach rechts drehen'}
               onClick={() => {
                 engine.step(1);
                 lastQuadrantRef.current += 1;
@@ -242,7 +294,7 @@ export function AtlasView({
       <div className="atlas-tools">
         {!failed && engine && (
           <button
-            aria-label="Zur Vorderansicht"
+            aria-label={isEn ? 'Reset to front view' : 'Zur Vorderansicht'}
             onClick={() => {
               engine.step(0);
               lastQuadrantRef.current = Math.round(angleRef.current / (2 * Math.PI)) * 4;
@@ -251,7 +303,7 @@ export function AtlasView({
             }}
           >
             <Rotate3D size={18} />
-            360° · Wischen
+            {isEn ? '360° · Swipe' : '360° · Wischen'}
           </button>
         )}
       </div>

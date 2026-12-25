@@ -166,12 +166,14 @@ export const HomeView: React.FC<HomeViewProps> = ({
         planStartDateKey: settings.planStartDateKey,
         exercisesMap,
         preferredFreeWeekdays: settings.preferredFreeWeekdays,
+        lang: language,
       }),
     [
       now,
       logs,
       sortedTemplates,
       exercisesMap,
+      language,
       settings.preferredFreeWeekdays,
       settings.nextTemplateId,
       settings.templateQueue,
@@ -213,8 +215,9 @@ export const HomeView: React.FC<HomeViewProps> = ({
       templates: sortedTemplates,
       candidateTemplate: activeTemplate,
       exercisesMap,
+      lang: language,
     });
-  }, [activeTemplate, exercisesMap, logs, now, sortedTemplates]);
+  }, [activeTemplate, exercisesMap, language, logs, now, sortedTemplates]);
 
   const comebackInfo = useMemo(() => checkComebackBreak(logs), [logs]);
   const isComebackActive =
@@ -228,8 +231,9 @@ export const HomeView: React.FC<HomeViewProps> = ({
       exercisesMap,
       userBodyweightKg,
       female: isFemale,
+      lang: language,
     });
-  }, [activeTemplate, logs, exercisesMap, userBodyweightKg, isFemale]);
+  }, [activeTemplate, logs, exercisesMap, userBodyweightKg, isFemale, language]);
 
   const [coachDismissed, setCoachDismissed] = useState<Record<string, number>>({});
   const coachInsight = useMemo(() => {
@@ -277,12 +281,17 @@ export const HomeView: React.FC<HomeViewProps> = ({
       .sort((a, b) => b.finishedAt - a.finishedAt)[0];
     if (!match) return null;
     const daysAgo = Math.floor(
-      (Date.now() - match.finishedAt) / (1000 * 60 * 60 * 24),
+      (now.getTime() - match.finishedAt) / (1000 * 60 * 60 * 24),
     );
-    if (daysAgo === 0) return 'Heute zuletzt';
+    if (language === 'en') {
+      if (daysAgo <= 0) return 'Last done today';
+      if (daysAgo === 1) return 'Last done yesterday';
+      return `${daysAgo}d ago`;
+    }
+    if (daysAgo <= 0) return 'Heute zuletzt';
     if (daysAgo === 1) return 'Gestern zuletzt';
     return `Vor ${daysAgo} Tagen`;
-  }, [activeTemplate, logs]);
+  }, [activeTemplate, language, logs, now]);
 
   const showInstallHint =
     !isStandaloneMode() && !settings.installHintDismissed && !isNativeIos();
@@ -669,7 +678,11 @@ export const HomeView: React.FC<HomeViewProps> = ({
                 key={day.dateKey}
                 type="button"
                 onClick={() => setWeekPlannerOpen(true)}
-                aria-label={`${day.longLabel} in der Wochenplanung öffnen`}
+                aria-label={
+                  language === 'en'
+                    ? `Open ${day.longLabel} in week planner`
+                    : `${day.longLabel} in der Wochenplanung öffnen`
+                }
                 className={`flex flex-col items-center py-1.5 rounded-[16px] transition-colors active:scale-95 ${
                   day.status === 'due_today'
                     ? 'bg-white/[0.10] ring-1 ring-white/[0.16]'
@@ -722,17 +735,13 @@ export const HomeView: React.FC<HomeViewProps> = ({
 
         <div className="border-t border-white/[0.07] pt-2.5 text-[12px] leading-relaxed text-ink-secondary">
           <strong className="font-medium text-white/90">
-            {language === 'en'
-              ? schedule.todayMode === 'completed_today'
-                ? 'Done for today'
-                : schedule.todayMode === 'training_due'
-                  ? `Due today: ${localizeTemplateText(activeTemplate?.code ?? 'Workout', language)}`
-                  : schedule.todayMode === 'weekend_free'
-                    ? 'Weekend rest'
-                    : 'Recovery day'
+            {schedule.todayMode === 'training_due' && activeTemplate
+              ? language === 'en'
+                ? `Up today: ${localizeTemplateText(activeTemplate.code, language)}`
+                : `Heute dran: ${localizeTemplateText(activeTemplate.code, language)}`
               : schedule.headline}
           </strong>
-          {language === 'de' && schedule.subline ? ` · ${schedule.subline}` : ''}
+          {schedule.subline ? ` · ${schedule.subline}` : ''}
         </div>
         {undoShiftSnapshot && (
           <div className="flex items-center justify-between gap-2 pt-0.5 text-[12px]" role="status">
@@ -759,11 +768,22 @@ export const HomeView: React.FC<HomeViewProps> = ({
             <Share className="mt-0.5 h-4 w-4 text-app-action shrink-0" strokeWidth={2} />
             <div>
               <p className="text-[14px] font-medium text-white">
-                Als App auf dein iPhone legen
+                {language === 'en'
+                  ? 'Add to your iPhone Home Screen'
+                  : 'Als App auf dein iPhone legen'}
               </p>
               <p className="mt-0.5 text-[12px] leading-relaxed text-ink-secondary">
-                In Safari unten auf <span className="text-white">Teilen</span> →{' '}
-                <span className="text-white">„Zum Home-Bildschirm“</span> tippen.
+                {language === 'en' ? (
+                  <>
+                    In Safari, tap <span className="text-white">Share</span> →{' '}
+                    <span className="text-white">“Add to Home Screen”</span>.
+                  </>
+                ) : (
+                  <>
+                    In Safari unten auf <span className="text-white">Teilen</span> →{' '}
+                    <span className="text-white">„Zum Home-Bildschirm“</span> tippen.
+                  </>
+                )}
               </p>
             </div>
           </div>
@@ -772,7 +792,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
             onClick={() =>
               db.settings.put({ ...settings, installHintDismissed: true })
             }
-            aria-label="Hinweis ausblenden"
+            aria-label={language === 'en' ? 'Dismiss notice' : 'Hinweis ausblenden'}
             className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-white/[0.08] text-ink-secondary"
           >
             <X className="h-3.5 w-3.5" />
@@ -834,7 +854,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
               }}
               className="text-[12px] font-medium text-ink-secondary active:text-white"
             >
-              {language === 'en' ? 'Dismiss' : 'Wegwischen'}
+              {language === 'en' ? 'Dismiss' : m.common.hide}
             </button>
           </div>
         </section>
@@ -1084,7 +1104,9 @@ export const HomeView: React.FC<HomeViewProps> = ({
                   className="flex items-center justify-between gap-2 text-[12px]"
                 >
                   <div className="min-w-0">
-                    <p className="text-ink-secondary truncate">{mission.exerciseName}</p>
+                    <p className="text-ink-secondary truncate">
+                      {localizeExerciseName(mission.exerciseId, mission.exerciseName, language)}
+                    </p>
                     <p className="text-[10.5px] text-ink-tertiary truncate">{mission.detail}</p>
                   </div>
                   <span
@@ -1559,7 +1581,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
                           {day.isToday && (
                             <span className="text-[12px] font-normal text-ink-secondary">
                               {' '}
-                              · Heute
+                              · {language === 'en' ? 'Today' : 'Heute'}
                             </span>
                           )}
                         </p>
@@ -1684,7 +1706,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
                   className="inline-flex items-center gap-1 text-[13px] font-medium text-ink-secondary active:text-white"
                 >
                   <RotateCcw className="h-3.5 w-3.5" />
-                  Zurücksetzen
+                  {language === 'en' ? 'Reset' : 'Zurücksetzen'}
                 </button>
               )}
             </div>

@@ -44,7 +44,7 @@ describe('progression engine & machine biomechanics', () => {
     });
     expect(legPressCold.status).toBe('first_time');
     expect(legPressCold.suggestedWeightKg).toBe(80);
-    expect(legPressCold.badgeText).toBe('Richtwert Tag 1');
+    expect(legPressCold.badgeText).toBe('Startwert');
   });
 
   it('never suggests 10 kg warmup on Leg Press (respects 50 kg floor & 5 kg plates)', () => {
@@ -172,6 +172,25 @@ describe('progression engine & machine biomechanics', () => {
     });
     expect(res.status).toBe('build_reps');
     expect(res.suggestedWeightKg).toBe(45);
+    expect(res.headline).toContain('Ziel heute');
+
+    const resEn = computeProgressionTarget({
+      historyNewestFirst: [
+        makeEntry([
+          { weightKg: 45, reps: 9 },
+          { weightKg: 45, reps: 9 },
+          { weightKg: 45, reps: 8 },
+        ]),
+      ],
+      targetSets: 3,
+      minReps: 6,
+      maxReps: 10,
+      stepKg: 2.5,
+      weightUnit: 'total',
+      lang: 'en',
+    });
+    expect(resEn.status).toBe('build_reps');
+    expect(resEn.headline).toContain('Target today:');
   });
 
   it('dynamic double progression: top set unlock + others in range increases weight', () => {

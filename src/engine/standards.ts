@@ -182,6 +182,18 @@ const EXERCISE_STANDARDS_80KG: Record<string, TierThresholds> = {
   dip_free: [85, 102.5, 122.5, 142.5],
 };
 
+const TIER_LABEL_EN: Record<StrengthTierId, string> = {
+  beginner: 'Beginner',
+  average: 'Average',
+  intermediate: 'Intermediate',
+  athletic: 'Athletic',
+  elite: 'Elite',
+};
+
+function tierDisplayName(tier: StrengthTierMeta, isEn: boolean): string {
+  return isEn ? TIER_LABEL_EN[tier.id] : tier.label;
+}
+
 const LOWER_BODY_MUSCLES = new Set([
   'quads',
   'glutes',
@@ -309,9 +321,10 @@ export function evaluateStrengthLevel(params: {
 
   let deltaWeightKg: number | null = null;
   let deltaReps: number | null = null;
-  let distanceText = 'Top-Niveau erreicht';
+  let distanceText = isEn ? 'Top tier reached' : 'Höchste Stufe erreicht';
 
   if (nextTier) {
+    const nextLabel = tierDisplayName(nextTier, isEn);
     const targetE1Rm = thresholds[tierIdx]; // index 0 = tAvg for beginner, 1 = tInt for avg, etc.
     const effectiveLoad = calculateEffectiveLoadKg({
       weightKg,
@@ -342,8 +355,12 @@ export function evaluateStrengthLevel(params: {
         deltaWeightKg = null;
         distanceText =
           deltaReps !== null
-            ? `noch +${deltaReps} freie Wdh. bis ${nextTier.label}`
-            : `freie Wiederholungen ausbauen bis ${nextTier.label}`;
+            ? isEn
+              ? `+${deltaReps} free ${deltaReps === 1 ? 'rep' : 'reps'} to ${nextLabel}`
+              : `noch +${deltaReps} freie Wdh. bis ${nextLabel}`
+            : isEn
+              ? `build free reps to ${nextLabel}`
+              : `freie Wiederholungen ausbauen bis ${nextLabel}`;
       } else if (
         exercise.weightUnit === 'assisted' &&
         deltaWeightKg !== null &&
@@ -354,8 +371,12 @@ export function evaluateStrengthLevel(params: {
         deltaWeightKg = toZero > 0 ? toZero : null;
         distanceText =
           deltaReps !== null
-            ? `auf 0 kg Hilfe (frei!) oder +${deltaReps} Wdh. bis ${nextTier.label}`
-            : `auf 0 kg Hilfe (freies Körpergewicht) bis ${nextTier.label}`;
+            ? isEn
+              ? `reach 0 kg assist or +${deltaReps} ${deltaReps === 1 ? 'rep' : 'reps'} to ${nextLabel}`
+              : `auf 0 kg Hilfe oder +${deltaReps} Wdh. bis ${nextLabel}`
+            : isEn
+              ? `reach 0 kg assist (free bodyweight) to ${nextLabel}`
+              : `auf 0 kg Hilfe (freies Körpergewicht) bis ${nextLabel}`;
       } else if (
         exercise.weightUnit === 'bodyweight_plus' &&
         weightKg === 0 &&
@@ -363,33 +384,44 @@ export function evaluateStrengthLevel(params: {
       ) {
         // Pure bodyweight core/leg-raise: emphasize rep mastery over clamping dumbbells
         if (deltaReps !== null) {
-          distanceText = `noch +${deltaReps} saubere Wdh. bis ${nextTier.label}`;
+          distanceText = isEn
+            ? `+${deltaReps} clean ${deltaReps === 1 ? 'rep' : 'reps'} to ${nextLabel}`
+            : `noch +${deltaReps} saubere Wdh. bis ${nextLabel}`;
         } else {
-          distanceText = `noch +${formatWeight(deltaWeightKg)} kg Zusatz oder mehr Wdh. bis ${nextTier.label}`;
+          distanceText = isEn
+            ? `+${formatWeight(deltaWeightKg)} kg added or more reps to ${nextLabel}`
+            : `noch +${formatWeight(deltaWeightKg)} kg Zusatz oder mehr Wdh. bis ${nextLabel}`;
         }
       } else if (exercise.weightUnit === 'assisted') {
         const amount = formatWeight(deltaWeightKg ?? 0);
-        const unitHint = isEn ? ' kg less assist' : ' kg weniger Hilfe';
-        const repPart =
-          deltaReps !== null
-            ? isEn
-              ? ` or +${deltaReps} reps until ${nextTier.label}`
-              : ` oder +${deltaReps} Wdh. bis ${nextTier.label}`
-            : isEn
-              ? ` until ${nextTier.label}`
-              : ` bis ${nextTier.label}`;
-        distanceText = `noch ${amount}${unitHint}${repPart}`;
-      } else {
-        const unitHint = ' kg';
-
-        if (deltaReps !== null) {
-          distanceText = `noch +${formatWeight(deltaWeightKg)}${unitHint} oder +${deltaReps} Wdh. bis ${nextTier.label}`;
+        if (isEn) {
+          const repPart =
+            deltaReps !== null
+              ? ` or +${deltaReps} ${deltaReps === 1 ? 'rep' : 'reps'} to ${nextLabel}`
+              : ` to ${nextLabel}`;
+          distanceText = `${amount} kg less assist${repPart}`;
         } else {
-          distanceText = `noch +${formatWeight(deltaWeightKg)}${unitHint} bis ${nextTier.label}`;
+          const repPart =
+            deltaReps !== null
+              ? ` oder +${deltaReps} Wdh. bis ${nextLabel}`
+              : ` bis ${nextLabel}`;
+          distanceText = `noch ${amount} kg weniger Hilfe${repPart}`;
+        }
+      } else {
+        if (deltaReps !== null) {
+          distanceText = isEn
+            ? `+${formatWeight(deltaWeightKg)} kg or +${deltaReps} ${deltaReps === 1 ? 'rep' : 'reps'} to ${nextLabel}`
+            : `noch +${formatWeight(deltaWeightKg)} kg oder +${deltaReps} Wdh. bis ${nextLabel}`;
+        } else {
+          distanceText = isEn
+            ? `+${formatWeight(deltaWeightKg)} kg to ${nextLabel}`
+            : `noch +${formatWeight(deltaWeightKg)} kg bis ${nextLabel}`;
         }
       }
     } else {
-      distanceText = `Ziel ${nextTier.label}: ${formatWeight(targetE1Rm)} kg e1RM`;
+      distanceText = isEn
+        ? `Target ${nextLabel}: ${formatWeight(targetE1Rm)} kg e1RM`
+        : `Ziel ${nextLabel}: ${formatWeight(targetE1Rm)} kg e1RM`;
     }
   }
 
@@ -731,6 +763,7 @@ export function getTodayTargetsInReach(params: {
   exercisesMap: Map<string, Exercise>;
   userBodyweightKg?: number;
   female?: boolean;
+  lang?: 'de' | 'en';
 }): TodayMission[] {
   const {
     template,
@@ -738,7 +771,9 @@ export function getTodayTargetsInReach(params: {
     exercisesMap,
     female = false,
     userBodyweightKg = female ? 64 : 80,
+    lang = 'de',
   } = params;
+  const isEn = lang === 'en';
   const missions: TodayMission[] = [];
   const seenIds = new Set<string>();
 
@@ -760,6 +795,7 @@ export function getTodayTargetsInReach(params: {
       female,
       primaryMuscle: ex.primaryMuscle,
       isTimeBased: ex.isTimeBased,
+      lang,
     });
 
     if (prog.status === 'increase_weight' && prog.badgeText) {
@@ -768,7 +804,7 @@ export function getTodayTargetsInReach(params: {
         exerciseId: ex.id,
         exerciseName: ex.name,
         tag: `↑ ${prog.badgeText}`,
-        detail: `Wdh.-Ziel erreicht`,
+        detail: isEn ? 'Rep target reached' : 'Wdh.-Ziel erreicht',
         accent: 'green',
       });
       continue;
@@ -784,14 +820,18 @@ export function getTodayTargetsInReach(params: {
         e1RmOverride: latest.bestE1Rm,
         userBodyweightKg,
         female,
+        lang,
       });
       if (level.nextTier && level.deltaReps !== null && level.deltaReps <= 3) {
+        const nextLabel = tierDisplayName(level.nextTier, isEn);
         seenIds.add(ex.id);
         missions.push({
           exerciseId: ex.id,
           exerciseName: ex.name,
-          tag: `Fast ${level.nextTier.label}`,
-          detail: `Noch +${level.deltaReps} Wdh. bis ${level.nextTier.label}`,
+          tag: isEn ? `Almost ${nextLabel}` : `Fast ${nextLabel}`,
+          detail: isEn
+            ? `+${level.deltaReps} ${level.deltaReps === 1 ? 'rep' : 'reps'} to ${nextLabel}`
+            : `Noch +${level.deltaReps} Wdh. bis ${nextLabel}`,
           accent: 'cyan',
         });
       }

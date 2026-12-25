@@ -333,8 +333,19 @@ describe('smart weekly schedule & recovery engine', () => {
     });
     expect(friMorning.kind).toBe('too_soon_after_session');
     expect(friMorning.optimalReadyClock).toBe('15:15');
-    expect(friMorning.headline).toContain('Letztes Training vor 12 Std.');
+    expect(friMorning.headline).toContain('Letzte Einheit erst vor 12 Std.');
     expect(friMorning.detail).toContain('15:15 Uhr');
+
+    const friMorningEn = checkTimeRecoveryStatus({
+      nowMs: new Date('2026-12-18T09:00:00').getTime(),
+      logs: [thuLateLog],
+      templates: SEED_TEMPLATES,
+      candidateTemplate: SEED_TEMPLATES[3],
+      lang: 'en',
+    });
+    expect(friMorningEn.kind).toBe('too_soon_after_session');
+    expect(friMorningEn.headline).toContain('12h ago');
+    expect(friMorningEn.detail).toContain('15:15');
 
     // Friday afternoon at 16:00 (>18h later) -> fully ready!
     const friAfternoon = checkTimeRecoveryStatus({

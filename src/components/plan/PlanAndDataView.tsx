@@ -4,6 +4,7 @@ import { SlidingSegmentedControl } from '../ui/SlidingSegmentedControl';
 import React, { useMemo, useRef, useState } from 'react';
 import {
   ChevronDown,
+  ChevronRight,
   ChevronUp,
   Compass,
   Download,
@@ -396,9 +397,13 @@ export const PlanAndDataView: React.FC<PlanAndDataViewProps> = ({
   const handleBackupExport = async () => {
     try {
       await exportFullBackup();
-      setStatusMessage('Backup erfolgreich exportiert.');
+      setStatusMessage(
+        language === 'en' ? 'Backup exported.' : 'Backup erfolgreich exportiert.',
+      );
     } catch {
-      setStatusMessage('Backup-Export fehlgeschlagen.');
+      setStatusMessage(
+        language === 'en' ? 'Backup export failed.' : 'Backup-Export fehlgeschlagen.',
+      );
     }
   };
 
@@ -408,9 +413,15 @@ export const PlanAndDataView: React.FC<PlanAndDataViewProps> = ({
     try {
       const text = await file.text();
       await importFullBackup(text);
-      setStatusMessage('Backup vollständig wiederhergestellt.');
+      setStatusMessage(
+        language === 'en' ? 'Backup restored.' : 'Backup vollständig wiederhergestellt.',
+      );
     } catch {
-      setStatusMessage('Fehler: Ungültige Backup-Datei.');
+      setStatusMessage(
+        language === 'en'
+          ? 'Invalid backup file.'
+          : 'Ungültige Backup-Datei.',
+      );
     } finally {
       e.target.value = '';
     }
@@ -475,11 +486,11 @@ export const PlanAndDataView: React.FC<PlanAndDataViewProps> = ({
       }
       setCsvOverrides(initialOverrides);
       setCsvPreview(preview);
-    } catch {
+      } catch {
       setStatusMessage(
         language === 'en'
-          ? 'Error: Could not parse CSV file.'
-          : 'Fehler: CSV-Datei konnte nicht gelesen werden.',
+          ? 'Could not read CSV file.'
+          : 'CSV-Datei konnte nicht gelesen werden.',
       );
     } finally {
       e.target.value = '';
@@ -759,6 +770,34 @@ export const PlanAndDataView: React.FC<PlanAndDataViewProps> = ({
           );
         })}
       </section>
+
+      {onOpenOnboarding && (
+        <button
+          type="button"
+          onClick={onOpenOnboarding}
+          className="apple-surface w-full rounded-[24px] p-4 flex items-center justify-between gap-3.5 text-left active:scale-[0.99] transition-transform cascade-3"
+        >
+          <div className="flex items-center gap-3.5 min-w-0">
+            <span
+              className="h-10 w-10 rounded-full flex items-center justify-center shrink-0"
+              style={{ backgroundColor: 'rgba(var(--app-action-rgb, 126, 178, 232), 0.14)' }}
+            >
+              <Compass className="h-5 w-5" style={{ color: 'var(--app-action)' }} />
+            </span>
+            <div className="min-w-0 space-y-0.5">
+              <p className="text-[15px] font-semibold text-white">
+                {m.settings.startOnboarding}
+              </p>
+              <p className="text-[12px] leading-snug text-ink-secondary">
+                {language === 'en'
+                  ? 'Plan finder, 10 templates, or custom split · your workout history & weights stay intact'
+                  : 'Plan-Finder, 10 Vorlagen oder eigener Split · Verlauf, Rekorde & Gewichte bleiben erhalten'}
+              </p>
+            </div>
+          </div>
+          <ChevronRight className="h-4 w-4 text-ink-tertiary shrink-0" />
+        </button>
+      )}
       </>
       )}
 
@@ -1212,8 +1251,8 @@ export const PlanAndDataView: React.FC<PlanAndDataViewProps> = ({
             isEn={language === 'en'}
             hint={
               language === 'en'
-                ? 'Skipped when shifting & balancing if possible — change anytime.'
-                : 'Werden beim Verschieben & Ausbalancieren möglichst ausgespart — jederzeit änderbar.'
+                ? 'Kept free when shifting or balancing whenever possible.'
+                : 'Werden beim Verschieben und Ausbalancieren möglichst freigehalten.'
             }
             onChange={(next) => {
               void db.settings.put({ ...settings, preferredFreeWeekdays: next });
@@ -1587,14 +1626,16 @@ export const PlanAndDataView: React.FC<PlanAndDataViewProps> = ({
       <ModalSheet
         open={editingSlot !== null && slotDraft !== null}
         onClose={() => setEditingSlot(null)}
-        title="Übung im Plan anpassen"
-        subtitle={editingSlot?.template.code}
+        title={language === 'en' ? 'Edit exercise in plan' : 'Übung im Plan anpassen'}
+        subtitle={
+          editingSlot ? localizeTemplateText(editingSlot.template.code, language) : undefined
+        }
       >
         {slotDraft && (
           <div className="space-y-3 pb-2">
             <div>
               <label className="block text-[12px] text-ink-secondary mb-1">
-                Übung
+                {language === 'en' ? 'Exercise' : 'Übung'}
               </label>
               <select
                 value={slotDraft.primaryExerciseId}
@@ -1623,7 +1664,7 @@ export const PlanAndDataView: React.FC<PlanAndDataViewProps> = ({
             <div className="grid grid-cols-3 gap-2">
               <div>
                 <label className="block text-[12px] text-ink-secondary mb-1">
-                  Sätze
+                  {m.common.setPlural}
                 </label>
                 <input
                   type="number"
@@ -1638,7 +1679,7 @@ export const PlanAndDataView: React.FC<PlanAndDataViewProps> = ({
               </div>
               <div>
                 <label className="block text-[12px] text-ink-secondary mb-1">
-                  Min. Wdh.
+                  {language === 'en' ? 'Min reps' : 'Min. Wdh.'}
                 </label>
                 <input
                   type="number"
@@ -1653,7 +1694,7 @@ export const PlanAndDataView: React.FC<PlanAndDataViewProps> = ({
               </div>
               <div>
                 <label className="block text-[12px] text-ink-secondary mb-1">
-                  Max. Wdh.
+                  {language === 'en' ? 'Max reps' : 'Max. Wdh.'}
                 </label>
                 <input
                   type="number"
@@ -1671,7 +1712,7 @@ export const PlanAndDataView: React.FC<PlanAndDataViewProps> = ({
             <div className="grid grid-cols-2 gap-2.5">
               <div>
                 <label className="block text-[12px] text-ink-secondary mb-1">
-                  Satzpause (Sek.)
+                  {language === 'en' ? 'Rest (sec)' : 'Satzpause (Sek.)'}
                 </label>
                 <input
                   type="number"
@@ -1689,7 +1730,7 @@ export const PlanAndDataView: React.FC<PlanAndDataViewProps> = ({
               </div>
               <div>
                 <label className="block text-[12px] text-ink-secondary mb-1">
-                  Gewichtsschritt (kg)
+                  {language === 'en' ? 'Step (kg)' : 'Gewichtsschritt (kg)'}
                 </label>
                 <select
                   value={slotDraft.stepKg}

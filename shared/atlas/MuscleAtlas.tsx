@@ -152,17 +152,17 @@ function AreaDetails({
       {['forearms', 'traps', 'obliques', 'lower_back'].includes(row.id) && (
         <small>
           {isEn
-            ? 'Limited exercise mappings exist for this area. Fewer logged sets do not mean zero load.'
-            : 'Für diesen Bereich liegen nur begrenzte Zuordnungen vor. Eine fehlende Zuordnung sagt nichts über die tatsächliche Belastung aus.'}
+            ? 'This area works passively during many compound lifts and is rarely logged as a main target. Few direct sets here are completely normal.'
+            : 'Dieser Bereich arbeitet bei vielen Grundübungen passiv mit und wird selten als Hauptmuskel geloggt. Wenige direkte Sätze sind hier völlig normal.'}
         </small>
       )}
 
-      <h3>{isEn ? 'Top exercises' : 'Übungs-Aufteilung'}</h3>
+      <h3>{isEn ? 'Top exercises' : 'Übungen'}</h3>
       {gap && (
         <p className="calm-hint">
           {isEn
-            ? 'Incomplete mapping. Only known sets are shown.'
-            : 'Unvollständige Zuordnung. Angezeigt sind nur bekannte Sätze.'}
+            ? 'Some older sets have no muscle mapping. Showing known sets only.'
+            : 'Einige ältere Sätze sind keinem Muskel zugeordnet. Gezeigt werden alle bekannten Sätze.'}
         </p>
       )}
       {groupedDirect.length > 0 ? (
@@ -205,8 +205,8 @@ function AreaDetails({
       ) : (
         <p>
           {isEn
-            ? 'No logged sets with this primary target yet.'
-            : 'Kein dokumentierter Satz mit diesem Hauptziel.'}
+            ? 'No direct sets logged for this muscle group yet.'
+            : 'Noch keine direkten Sätze für diese Muskelgruppe eingetragen.'}
         </p>
       )}
 
@@ -438,8 +438,14 @@ export function MuscleAtlas({
       </small>
       {gaps && (
         <p className="dash-note">
-          {summary.unknown > 0 && setText(summary.unknown) + ' ohne Zuordnung. '}
-          {summary.gaps && 'Für ältere Einheiten fehlen Details.'}
+          {summary.unknown > 0 &&
+            (isEn
+              ? `${setText(summary.unknown, 'en')} without muscle mapping. `
+              : `${setText(summary.unknown)} ohne Zuordnung. `)}
+          {summary.gaps &&
+            (isEn
+              ? 'Details are missing for some older workouts.'
+              : 'Für ältere Einheiten fehlen Details.')}
         </p>
       )}
       {list ? (
@@ -496,6 +502,7 @@ export function MuscleAtlas({
               prestigeTier={prestigeTier}
               prestigeWaveKey={prestigeWaveKey}
               veinIntensity={veinIntensity}
+              lang={lang}
               onRotateSnap={onRotateSnap}
               select={(id) => (mode === 'recovery' || summary.hasData) && select(id)}
             />
@@ -582,8 +589,8 @@ export function MuscleAtlas({
                 )}
                 <small>
                   {isEn
-                    ? `${period === 'all' ? 'All time' : `Selected ${period} days`} · direct primary-muscle sets only (excl. core): ${split.pushPull > 0 ? `${setText(split.pushPull, lang)} push/pull, ` : ''}${setText(split.upperLower, lang)} upper/lower.`
-                    : `${period === 'all' ? 'Gesamtverlauf' : `Gewählte ${period} Tage`} · nur direkte Hauptmuskel-Sätze (ohne Rumpf): ${split.pushPull > 0 ? `${setText(split.pushPull)} Druck/Zug, ` : ''}${setText(split.upperLower)} Ober-/Unterkörper.`}
+                    ? `Shows how your direct working sets split in the selected range (${period === 'all' ? 'all time' : `${period} days`}). Counts only each exercise’s main target muscle, excluding core.`
+                    : `Zeigt, wie sich deine direkten Arbeitssätze im gewählten Zeitraum (${period === 'all' ? 'gesamt' : `${period} Tage`}) verteilen. Gezählt wird nur der Hauptmuskel jeder Übung, ohne Rumpf.`}
                 </small>
               </div>
             </details>
@@ -682,13 +689,13 @@ export function MuscleAtlas({
         <SheetFrame title={isEn ? 'How the atlas counts' : 'So zählt der Atlas'} onClose={close}>
           <p>
             {isEn
-              ? 'Each logged working set counts once toward its primary muscle. For unilateral exercises, a logged left+right pair counts as one set.'
-              : 'Jeder zugeordnete Satz im Trainingsprotokoll zählt einmal für den Hauptmuskel. Bei einseitigen Übungen zählt ein protokolliertes Seitenpaar als ein Satz.'}
+              ? 'Every logged working set counts once toward its main target muscle. On single-arm or single-leg exercises, left and right together count as one set.'
+              : 'Jeder geloggte Arbeitssatz zählt einmal für seinen Hauptmuskel. Bei einseitigen Übungen gelten links und rechts zusammen als ein Satz.'}
           </p>
           <p>
             {isEn
-              ? 'Secondary muscles (like triceps during chest presses) are credited as 0.5 fractional sets in effective weekly volume, matching recent hypertrophy meta-analyses (Pelland et al., 2025).'
-              : 'Mitbeteiligte Muskeln (z. B. Trizeps beim Brustdrücken) fließen im effektiven Wochenvolumen als 0,5-Fractional-Sätze ein, entsprechend aktueller Hypertrophie-Metaanalysen (Pelland et al., 2025).'}
+              ? 'Muscles that assist during a lift (such as triceps on chest presses) are tracked separately and count at half weight toward weekly volume and symmetry.'
+              : 'Muskeln, die bei einer Übung mithelfen (etwa der Trizeps beim Brustdrücken), werden separat erfasst und zählen für Wochenvolumen und Symmetrie zur Hälfte mit.'}
           </p>
         </SheetFrame>
       ) : (

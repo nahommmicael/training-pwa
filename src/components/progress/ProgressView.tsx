@@ -243,8 +243,9 @@ export const ProgressView: React.FC<ProgressViewProps> = ({
         weightDeltaKg: weightStats.weeklyDeltaKg,
         waistDeltaCm: waistStats.deltaCm,
         strengthTrendPct: overallStrengthTrendPct,
+        lang: language,
       }),
-    [weightStats.weeklyDeltaKg, waistStats.deltaCm, overallStrengthTrendPct],
+    [weightStats.weeklyDeltaKg, waistStats.deltaCm, overallStrengthTrendPct, language],
   );
 
   // Day-filtered exercises for zero-dropdown Kraft view (exercises with logged data first on "All")
@@ -471,7 +472,7 @@ export const ProgressView: React.FC<ProgressViewProps> = ({
       </SlidingSegmentedControl>
 
       {segment === 'overview' && modern && (
-        <React.Suspense fallback={<p role="status">Dashboard lädt …</p>}>
+        <React.Suspense fallback={<p role="status">{isEn ? 'Loading overview…' : 'Übersicht lädt …'}</p>}>
           <Dashboard
             logs={activeLogs}
             metrics={activeMetrics}
@@ -877,6 +878,7 @@ export const ProgressView: React.FC<ProgressViewProps> = ({
                 e1RmOverride: latest?.bestE1Rm,
                 userBodyweightKg: userBw,
                 female: isFemaleScale,
+                lang: language,
               });
               const exSeries = isSelected ? exerciseStrengthSeries : [];
               const exPlateau = isSelected ? activePlateau : false;
@@ -907,7 +909,7 @@ export const ProgressView: React.FC<ProgressViewProps> = ({
                               }${bestSet.reps} ${isEn ? 'sec' : 'Sek.'}`
                             : `${isEn ? 'Latest' : 'Aktuell'}: ${formatWeight(bestSet.weightKg)} kg × ${bestSet.reps}`
                           : refWeight > 0
-                            ? `${isEn ? 'Ref Day 1' : 'Richtwert Tag 1'}: ${formatWeight(refWeight)} kg`
+                            ? `${isEn ? 'Start weight' : 'Startwert'}: ${formatWeight(refWeight)} kg`
                             : m.workout.bodyweight}
                       </p>
                     </div>
@@ -945,8 +947,8 @@ export const ProgressView: React.FC<ProgressViewProps> = ({
                         {exSeries.length === 0 && (
                           <p className="text-[11px] text-ink-tertiary pt-1">
                             {isEn
-                              ? 'Preview based on Day-1 reference. Updates with your real level after your first session.'
-                              : 'Vorschau auf Basis des Richtwerts. Nach dem 1. Training zeigt der Balken deinen echten Stand.'}
+                              ? 'Preview based on your starting weight. Shows your real strength tier after your first session.'
+                              : 'Vorschau mit deinem Startwert. Nach dem ersten Training siehst du hier deine echte Einstufung.'}
                           </p>
                         )}
                       </div>
@@ -1000,7 +1002,7 @@ export const ProgressView: React.FC<ProgressViewProps> = ({
                           </div>
 
                           {exSeries.length >= 2 && (
-                            <StrengthE1RmChart points={exSeries} />
+                            <StrengthE1RmChart points={exSeries} isEn={isEn} />
                           )}
 
                           <div className="divide-y divide-white/[0.06] pt-1">
@@ -1266,7 +1268,15 @@ export const ProgressView: React.FC<ProgressViewProps> = ({
 
       <NumberPadSheet
         open={metricPad !== null}
-        title={metricPad === 'weight' ? 'Morgengewicht (kg)' : 'Bauchumfang (cm)'}
+        title={
+          metricPad === 'weight'
+            ? isEn
+              ? 'Morning weight (kg)'
+              : 'Morgengewicht (kg)'
+            : isEn
+              ? 'Waist (cm)'
+              : 'Bauchumfang (cm)'
+        }
         unitLabel={metricPad === 'weight' ? 'kg' : 'cm'}
         initialValue={
           metricPad === 'weight'
@@ -1283,7 +1293,7 @@ export const ProgressView: React.FC<ProgressViewProps> = ({
       <NumberPadSheet
         open={editSetState !== null}
         title={editSetState?.title ?? ''}
-        unitLabel={editSetState?.field === 'weight' ? 'kg' : 'Wdh.'}
+        unitLabel={editSetState?.field === 'weight' ? 'kg' : m.common.repsShort}
         initialValue={editSetState?.value ?? 0}
         allowDecimal={editSetState?.field === 'weight'}
         quickAdds={editSetState?.field === 'weight' ? [1.25, 2.5, 5] : [1, 2, 5]}
@@ -1460,7 +1470,8 @@ const WeightTrendChart: React.FC<{
 
 const StrengthE1RmChart: React.FC<{
   points: Array<{ date: number; bestE1Rm: number }>;
-}> = ({ points }) => {
+  isEn?: boolean;
+}> = ({ points, isEn = false }) => {
   const width = 320;
   const height = 110;
   const pad = 14;
@@ -1489,8 +1500,10 @@ const StrengthE1RmChart: React.FC<{
   return (
     <div className="rounded-2xl bg-black/45 p-3">
       <div className="flex items-center justify-between text-[11px] text-ink-secondary mb-1">
-        <span>e1RM Entwicklung</span>
-        <span className="tabular-nums">{points.length} Einheiten</span>
+        <span>{isEn ? 'Estimated 1RM trend' : 'Geschätztes 1RM'}</span>
+        <span className="tabular-nums">
+          {points.length} {isEn ? (points.length === 1 ? 'session' : 'sessions') : (points.length === 1 ? 'Einheit' : 'Einheiten')}
+        </span>
       </div>
       <svg
         viewBox={`0 0 ${width} ${height}`}
