@@ -229,13 +229,13 @@ export function renderOnboardingReveal(
  vec2 zoneReveal(float idx, float weight) {
   int i = int(clamp(floor(idx + 0.5), 0.0, ${zoneCount - 1}.0));
   float targetH = targetHeats[i];
-  // Silky overlapping per-muscle thermal bloom (wide ramp, no abrupt threshold pop)
-  float delay = (idx - 1.0) * 0.015;
-  float lin = staticMode > 0.5 ? 1.0 : clamp((waveProgress - delay) / 0.62, 0.0, 1.0);
+  // Silky overlapping per-muscle thermal bloom (scaled for calm 4.9s hold)
+  float delay = (idx - 1.0) * 0.012;
+  float lin = staticMode > 0.5 ? 1.0 : clamp((waveProgress - delay) / 0.44, 0.0, 1.0);
   float grow = lin * lin * (3.0 - 2.0 * lin);
   float smoothGrow = grow * grow * (3.0 - 2.0 * grow);
-  // Gentle fade-down at the very end so the transition settles softly
-  float tail = staticMode > 0.5 ? 0.88 : (1.0 - smoothstep(0.84, 1.0, waveProgress) * 0.24);
+  // Hold the glowing atlas steadily, then settle gently near the end
+  float tail = staticMode > 0.5 ? 0.88 : (1.0 - smoothstep(0.86, 1.0, waveProgress) * 0.22);
   float h = targetH * smoothGrow * tail;
   float mask = weight * step(0.01, targetH) * smoothGrow * tail;
   return vec2(h * mask, mask);
@@ -323,7 +323,7 @@ export function renderOnboardingReveal(
  }`,
   });
 
-  const DURATION_MS = 3400;
+  const DURATION_MS = 4900;
   let model: T.Mesh | null = null;
   let disposed = false;
   let finished = false;
@@ -418,7 +418,7 @@ export function renderOnboardingReveal(
           finishOnce();
           return;
         }
-        reducedTimer = window.setTimeout(finishOnce, 1800);
+        reducedTimer = window.setTimeout(finishOnce, 3300);
         return;
       }
 

@@ -153,7 +153,7 @@ export const OnboardingRevealOverlay: React.FC<OnboardingRevealOverlayProps> = (
       window.matchMedia('(prefers-reduced-motion: reduce)').matches;
     const fadeTimer = window.setTimeout(() => {
       if (!aborted) setFadingOut(true);
-    }, reduced ? 1400 : 2920);
+    }, reduced ? 2820 : 4420);
 
     import('../../../shared/atlas/atlasRenderer')
       .then(({ renderOnboardingReveal }) => {
@@ -191,43 +191,53 @@ export const OnboardingRevealOverlay: React.FC<OnboardingRevealOverlayProps> = (
         className="absolute inset-0 w-full h-full pointer-events-none"
       />
 
-      {/* Soft radial/vertical scrim + light blur around center-lower text so contours never fight the copy */}
+      {/* Borderless full-width atmospheric scrim (no visible box edges or clipped blur) */}
       <div
         aria-hidden="true"
-        className="pointer-events-none absolute inset-x-0 bottom-0 h-[58%] bg-gradient-to-t from-[#08090c]/92 via-[#08090c]/58 to-transparent"
+        className="pointer-events-none absolute inset-0"
+        style={{
+          background:
+            'radial-gradient(115% 42% at 50% 61%, rgba(8, 9, 12, 0.72) 0%, rgba(8, 9, 12, 0.42) 48%, rgba(8, 9, 12, 0) 100%), linear-gradient(to top, rgba(8, 9, 12, 0.92) 0%, rgba(8, 9, 12, 0.50) 34%, rgba(8, 9, 12, 0) 64%)',
+        }}
       />
 
       <span className="flex-1" aria-hidden="true" />
 
       <div
-        className="relative z-10 flex flex-col items-center text-center gap-3 max-w-[320px] px-5 py-4 rounded-[28px] animate-apple-resolve-long motion-reduce:animate-none"
-        style={{
-          background:
-            'radial-gradient(ellipse 100% 90% at 50% 50%, rgba(8, 9, 12, 0.56) 0%, rgba(8, 9, 12, 0.0) 100%)',
-          backdropFilter: 'blur(2px)',
-          WebkitBackdropFilter: 'blur(2px)',
-        }}
+        className="relative z-10 flex flex-col items-center text-center gap-3.5 max-w-[320px] px-2 animate-apple-resolve-long motion-reduce:animate-none"
+        style={{ animationDuration: '4900ms' }}
       >
         <div className="flex flex-col items-center gap-1.5">
           <p
-            className="text-[11.5px] font-semibold uppercase tracking-[0.2em]"
-            style={{ color: 'var(--app-action)' }}
+            className="text-[11.5px] font-semibold uppercase tracking-[0.22em]"
+            style={{
+              color: 'var(--app-action)',
+              textShadow: '0 1px 16px rgba(8, 9, 12, 0.9)',
+            }}
           >
             {isEn ? 'Your Atlas' : 'Dein Muskelatlas'}
           </p>
-          <p className="text-[24px] font-bold tracking-[-0.03em] text-white leading-[1.16] drop-shadow-[0_2px_18px_rgba(0,0,0,0.75)]">
+          <p
+            className="text-[25px] font-bold tracking-[-0.032em] text-white leading-[1.15]"
+            style={{
+              textShadow: '0 2px 24px rgba(0, 0, 0, 0.9), 0 0 48px rgba(8, 9, 12, 0.78)',
+            }}
+          >
             {isEn
               ? 'Built with every workout.'
               : 'Wächst mit jedem Training.'}
           </p>
         </div>
 
-        <p className="text-[12px] font-medium tracking-[0.02em] text-white/50">
+        <p
+          className="text-[12px] font-medium tracking-[0.03em] text-white/50"
+          style={{ textShadow: '0 1px 12px rgba(0, 0, 0, 0.85)' }}
+        >
           {isEn ? 'Tap to skip' : 'Tippen zum Überspringen'}
         </p>
       </div>
 
-      <span className="flex-[0.62] min-h-[24px]" aria-hidden="true" />
+      <span className="flex-[0.68] min-h-[24px]" aria-hidden="true" />
     </button>
   );
 };
