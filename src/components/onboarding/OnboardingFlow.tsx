@@ -140,7 +140,6 @@ export const OnboardingFlow: React.FC<OnboardingFlowProps> = ({
   const [handoff, setHandoff] = useState<{
     planName: string;
     meta: string;
-    beat: 0 | 1;
   } | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [backupStatus, setBackupStatus] = useState<string | null>(null);
@@ -247,7 +246,6 @@ export const OnboardingFlow: React.FC<OnboardingFlowProps> = ({
         meta: `${daysCount} ${daysCount === 1 ? 'Tag' : 'Tage'} · ${unitsCount} ${
           unitsCount === 1 ? 'Einheit' : 'Einheiten'
         } · lokal gespeichert`,
-        beat: 0,
       });
     } catch (err) {
       setErrorMsg(
@@ -257,20 +255,16 @@ export const OnboardingFlow: React.FC<OnboardingFlowProps> = ({
     }
   };
 
+  const finishHandoff = () => {
+    setHandoff(null);
+    onComplete();
+  };
   useEffect(() => {
     if (!handoff) return;
-    const t1 = window.setTimeout(() => {
-      setHandoff((prev) => (prev ? { ...prev, beat: 1 } : null));
-    }, 2420);
-    const t2 = window.setTimeout(() => {
-      setHandoff(null);
-      onComplete();
-    }, 5180);
-    return () => {
-      window.clearTimeout(t1);
-      window.clearTimeout(t2);
-    };
-  }, [handoff !== null, onComplete]);
+    const t = window.setTimeout(finishHandoff, 1100);
+    return () => window.clearTimeout(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [handoff]);
 
   const handleBackupFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -314,39 +308,28 @@ export const OnboardingFlow: React.FC<OnboardingFlowProps> = ({
 
   if (handoff) {
     return (
-      <div
+      <button
+        type="button"
+        onClick={finishHandoff}
         role="status"
         aria-live="polite"
-        className="fixed inset-0 z-50 flex flex-col items-center justify-center px-8 text-center select-none pointer-events-none"
+        className="fixed inset-0 z-50 flex flex-col items-center justify-center px-8 text-center select-none cursor-pointer"
         style={{
           background:
-            'radial-gradient(120% 70% at 50% 42%, rgba(var(--app-action-rgb, 126, 178, 232), 0.14), rgba(6, 7, 10, 0.42) 72%)',
+            'radial-gradient(120% 70% at 50% 42%, rgba(var(--app-action-rgb, 126, 178, 232), 0.16), rgba(6, 7, 10, 0.5) 72%)',
         }}
       >
-        {handoff.beat === 0 ? (
-          <div key="beat-0" className="animate-apple-resolve space-y-2.5 max-w-xs">
-            <p className="text-[12px] font-semibold uppercase tracking-[0.18em] text-white/55">
-              {isEn ? 'Just a moment' : 'Einen Moment'}
-            </p>
-            <h1 className="text-[30px] leading-[1.12] font-semibold tracking-[-0.025em] text-white">
-              {isEn ? 'Preparing everything for you.' : 'Alles wird für dich vorbereitet.'}
-            </h1>
-          </div>
-        ) : (
-          <div key="beat-1" className="animate-apple-resolve-long space-y-3 max-w-xs">
-            <p
-              className="text-[12px] font-semibold uppercase tracking-[0.18em]"
-              style={{ color: 'var(--app-action)' }}
-            >
-              {isEn ? 'Ready to train' : 'Bereit zum Start'}
-            </p>
-            <h1 className="text-[31px] leading-[1.12] font-semibold tracking-[-0.025em] text-white">
-              {handoff.planName}
-            </h1>
-            <p className="text-[14px] text-white/75 tabular-nums">{handoff.meta}</p>
-          </div>
-        )}
-      </div>
+        <div className="animate-apple-resolve space-y-3 max-w-xs">
+          <p className="text-[12px] font-semibold uppercase tracking-[0.18em]" style={{ color: 'var(--app-action)' }}>
+            {isEn ? 'Ready to train' : 'Bereit zum Start'}
+          </p>
+          <h1 className="text-[31px] leading-[1.12] font-semibold tracking-[-0.025em] text-white">
+            {handoff.planName}
+          </h1>
+          <p className="text-[14px] text-white/75 tabular-nums">{handoff.meta}</p>
+          <p className="text-[11px] text-white/45">{isEn ? 'Tap to continue' : 'Tippen zum Fortfahren'}</p>
+        </div>
+      </button>
     );
   }
 

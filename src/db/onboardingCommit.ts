@@ -115,11 +115,16 @@ export function buildWorkoutTemplatesFromOnboarding(
 
   const templates: WorkoutTemplate[] = plan.units.map((u, i) => {
     const unitName = u.name.trim() || u.code;
+    const customUnit = draft.customUnits?.[i];
+    const shortCode =
+      resolvedKind === 'free' && customUnit?.shortCode
+        ? customUnit.shortCode
+        : draft.shortCodes?.[u.code];
     return {
       id: `${resolvedKind}_${u.code.toLowerCase()}_${i}`,
-      code: unitName,
-      shortCode: getTemplateShortCode(unitName, draft.shortCodes?.[u.code]),
-      title: u.name.trim() || `Einheit ${u.code}`,
+      code: unitName || u.code,
+      shortCode: getTemplateShortCode(unitName || u.code, shortCode),
+      title: unitName || `Einheit ${i + 1}`,
       subtitle: `${plan.name.trim() || 'Eigener Plan'} · ${u.time}`,
       estimatedMinutes: u.estimatedMinutes,
       order: i,

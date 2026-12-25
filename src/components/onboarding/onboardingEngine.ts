@@ -54,50 +54,26 @@ export const examples = [
 export const dayText = (days: number[]) => days.map((i) => weekdays[i]).join(' · ');
 
 export const templates = {
-  two: [
-    'Ganzkörper A/B',
-    'Für alle, die zweimal pro Woche den ganzen Körper ausgewogen trainieren möchten.',
-  ],
-  three: [
-    'Ganzkörper A/B/C',
-    'Für regelmäßig Trainierende mit drei kürzeren, ausgewogenen Einheiten pro Woche.',
-  ],
-  glute_three: [
-    'Unterkörper & Glutes (3×)',
-    'Zwei starke Bein-/Gesäß-Tage plus ein kompakter Oberkörper-Tag für Haltung und Definition.',
-  ],
-  upper_lower: [
-    'Upper / Lower (Ausgewogen)',
-    'Der 4-Tage-Klassiker für gleichmäßigen Muskelaufbau am gesamten Körper mit je 2× Frequenz.',
-  ],
-  glute_four: [
-    'Lower / Upper (Glute & Beine)',
-    'Vier Einheiten mit Fokus auf Gesäß, Beinform und Core plus ausgewogenem Oberkörper.',
-  ],
-  split: [
-    'Aesthetic Torso/Limbs',
-    'Vier Einheiten mit Schwerpunkt auf oberer Brust, V-Form und Schulterbreite.',
-  ],
-  ppl: [
-    'Push / Pull / Legs (6×)',
-    'Der bewährte 6-Tage-Klassiker (SBS/RP-Prinzip) — jede Muskelgruppe 2× pro Woche mit Fokus auf Kraft und Muskelaufbau.',
-  ],
-  ppl_ul: [
-    'Push / Pull / Legs · Upper / Lower',
-    'Fünf Tage für Fortgeschrittene mit hoher Erholungskapazität und maximaler Abwechslung.',
-  ],
+  two: ['Ganzkörper A/B', 'Für alle, die zweimal pro Woche den ganzen Körper ausgewogen trainieren möchten.'],
+  three: ['Ganzkörper A/B/C', 'Für regelmäßig Trainierende mit drei kürzeren, ausgewogenen Einheiten pro Woche.'],
+  glute_three: ['Unterkörper & Glutes (3×)', 'Zwei starke Bein-/Gesäß-Tage plus ein kompakter Oberkörper-Tag.'],
+  upper_lower: ['Upper / Lower (Ausgewogen)', 'Der 4-Tage-Klassiker für gleichmäßigen Muskelaufbau mit je 2× Frequenz.'],
+  glute_four: ['Lower / Upper (Glute & Beine)', 'Vier Einheiten mit Fokus auf Gesäß, Beinform und Core plus ausgewogenem Oberkörper.'],
+  split: ['Aesthetic Torso/Limbs', 'Vier Einheiten mit Schwerpunkt auf oberer Brust, V-Form und Schulterbreite.'],
+  ppl: ['Push / Pull / Legs (6×)', 'Der bewährte 6-Tage-Klassiker (SBS/RP-Prinzip).'],
+  ppl_ul: ['Push / Pull / Legs · Upper / Lower', 'Fünf Tage für Fortgeschrittene mit hoher Erholungskapazität.'],
 } as const;
 
 export type TemplateKey = keyof typeof templates;
 export const templateKeys = Object.keys(templates) as TemplateKey[];
+
 export type Level = 'Einstieg' | 'Basis' | 'Aufbau';
 export type Slot = TemplateSlot;
 export type OnboardingUnit = { code: string; name: string; slots: Slot[]; time: string; estimatedMinutes: number };
 export type OnboardingPlan = { name: string; days: number[]; units: OnboardingUnit[]; level: string };
 
 export const totalSetsOf = (u: OnboardingUnit) => u.slots.reduce((sum, s) => sum + s.targetSets, 0);
-export const splitGear =
-  'Maschinen, Kabelzug mit Griffen, Schrägbank, Kurzhanteln, Scott-Bank und Beinhebestation';
+export const splitGear = 'Maschinen, Kabelzug mit Griffen, Schrägbank, Kurzhanteln, Scott-Bank und Beinhebestation';
 
 export const alternatives: Record<string, string[]> = {
   leg_press_mid: ['hack_squat'],
@@ -118,22 +94,11 @@ export const alternatives: Record<string, string[]> = {
   reverse_pec_deck: ['face_pulls'],
 };
 
+// ---- 8 Vorlagen (für 'split' wird TORSO B gezielt entschärft) ----
 const cycle = [
-  [
-    'leg_press_mid',
-    'horizontal_chest_press',
-    'chest_supported_machine_row',
-    'seated_leg_curl',
-    'machine_lateral_raise',
-  ],
-  ['incline_chest_press', 'leg_press_high', 'lat_machine', 'seated_leg_curl', 'ab_crunch_machine'],
-  [
-    'lat_machine',
-    'leg_press_mid',
-    'horizontal_chest_press',
-    'seated_leg_curl',
-    'standing_calf_raise',
-  ],
+  ['leg_press_mid', 'horizontal_chest_press', 'chest_supported_machine_row', 'seated_leg_curl', 'machine_lateral_raise'],
+  ['incline_chest_press', 'leg_press_high', 'lat_machine', 'db_rdl', 'ab_crunch_machine'],
+  ['lat_machine', 'leg_press_mid', 'horizontal_chest_press', 'glute_hyperextension', 'standing_calf_raise'],
 ];
 
 type UnitSpec = {
@@ -142,272 +107,113 @@ type UnitSpec = {
   items: [id: string, sets: number, min: number, max: number, rest: number, warmup?: boolean][];
 };
 
-const STRUCTURED_PLANS: Record<
-  'glute_three' | 'upper_lower' | 'glute_four' | 'ppl' | 'ppl_ul',
-  UnitSpec[]
-> = {
+const STRUCTURED_PLANS: Record<'glute_three' | 'upper_lower' | 'glute_four' | 'ppl' | 'ppl_ul', UnitSpec[]> = {
   glute_three: [
-    {
-      code: 'LA',
-      name: 'Unterkörper A · Glutes',
-      items: [
-        ['hip_thrust_machine', 3, 8, 12, 150, true],
-        ['leg_press_high', 3, 8, 12, 150, true],
-        ['seated_leg_curl', 2, 10, 15, 90],
-        ['hip_abduction_machine', 3, 12, 16, 75],
-        ['leg_press_calf_raise', 2, 10, 15, 75],
-      ],
-    },
-    {
-      code: 'OK',
-      name: 'Oberkörper · Haltung',
-      items: [
-        ['lat_pulldown_wide', 3, 8, 12, 120, true],
-        ['incline_chest_press', 2, 8, 12, 120, true],
-        ['chest_supported_machine_row', 3, 8, 12, 120],
-        ['cable_lateral_raise', 3, 12, 16, 75],
-        ['ab_crunch_machine', 3, 10, 15, 75],
-      ],
-    },
-    {
-      code: 'LB',
-      name: 'Unterkörper B · Rückseite',
-      items: [
-        ['db_rdl', 3, 8, 12, 120, true],
-        ['bulgarian_split_squat', 2, 8, 12, 120],
-        ['glute_hyperextension', 3, 10, 15, 90],
-        ['hip_abduction_machine', 3, 12, 16, 75],
-        ['captain_chair_leg_raise', 2, 8, 16, 75],
-      ],
-    },
+    { code: 'LA', name: 'Unterkörper A · Glutes', items: [
+      ['hip_thrust_machine', 3, 8, 12, 150, true], ['leg_press_high', 3, 8, 12, 150, true],
+      ['seated_leg_curl', 2, 10, 15, 90], ['hip_abduction_machine', 3, 12, 16, 75], ['leg_press_calf_raise', 2, 10, 15, 75],
+    ] },
+    { code: 'OK', name: 'Oberkörper · Haltung', items: [
+      ['lat_pulldown_wide', 3, 8, 12, 120, true], ['incline_chest_press', 2, 8, 12, 120, true],
+      ['chest_supported_machine_row', 3, 8, 12, 120], ['cable_lateral_raise', 3, 12, 16, 75], ['ab_crunch_machine', 3, 10, 15, 75],
+    ] },
+    { code: 'LB', name: 'Unterkörper B · Rückseite', items: [
+      ['db_rdl', 3, 8, 12, 120, true], ['bulgarian_split_squat', 2, 8, 12, 120],
+      ['glute_hyperextension', 3, 10, 15, 90], ['hip_abduction_machine', 3, 12, 16, 75], ['captain_chair_leg_raise', 2, 8, 16, 75],
+    ] },
   ],
   upper_lower: [
-    {
-      code: 'UA',
-      name: 'Oberkörper A',
-      items: [
-        ['incline_chest_press', 3, 8, 12, 150, true],
-        ['lat_pulldown_wide', 3, 8, 12, 120, true],
-        ['chest_supported_machine_row', 3, 8, 12, 120],
-        ['cable_lateral_raise', 3, 12, 16, 75],
-        ['overhead_cable_triceps', 2, 10, 15, 60],
-        ['preacher_curl', 2, 10, 14, 60],
-      ],
-    },
-    {
-      code: 'LA',
-      name: 'Unterkörper A',
-      items: [
-        ['leg_press_mid', 3, 8, 12, 150, true],
-        ['seated_leg_curl', 3, 10, 15, 90],
-        ['leg_extension', 2, 10, 15, 90],
-        ['leg_press_calf_raise', 3, 10, 15, 75],
-        ['ab_crunch_machine', 3, 10, 15, 75],
-      ],
-    },
-    {
-      code: 'UB',
-      name: 'Oberkörper B',
-      items: [
-        ['horizontal_chest_press', 3, 8, 12, 150, true],
-        ['seated_cable_row_close', 3, 8, 12, 120, true],
-        ['shoulder_press_machine', 2, 8, 12, 120],
-        ['close_grip_pulldown', 3, 8, 12, 120],
-        ['reverse_pec_deck', 3, 12, 16, 75],
-      ],
-    },
-    {
-      code: 'LB',
-      name: 'Unterkörper B',
-      items: [
-        ['db_rdl', 3, 8, 12, 120, true],
-        ['leg_press_high', 3, 8, 12, 150, true],
-        ['hip_adduction_machine', 2, 12, 16, 75],
-        ['standing_calf_raise', 3, 10, 15, 75],
-        ['captain_chair_leg_raise', 3, 8, 16, 75],
-      ],
-    },
+    { code: 'UA', name: 'Oberkörper A', items: [
+      ['incline_chest_press', 3, 8, 12, 150, true], ['lat_pulldown_wide', 3, 8, 12, 120, true],
+      ['chest_supported_machine_row', 3, 8, 12, 120], ['cable_lateral_raise', 3, 12, 16, 75],
+      ['overhead_cable_triceps', 2, 10, 15, 60], ['preacher_curl', 2, 10, 14, 60],
+    ] },
+    { code: 'LA', name: 'Unterkörper A', items: [
+      ['leg_press_mid', 3, 8, 12, 150, true], ['seated_leg_curl', 3, 10, 15, 90],
+      ['leg_extension', 2, 10, 15, 90], ['leg_press_calf_raise', 3, 10, 15, 75], ['ab_crunch_machine', 3, 10, 15, 75],
+    ] },
+    { code: 'UB', name: 'Oberkörper B', items: [
+      ['horizontal_chest_press', 3, 8, 12, 150, true], ['seated_cable_row_close', 3, 8, 12, 120, true],
+      ['shoulder_press_machine', 2, 8, 12, 120], ['close_grip_pulldown', 3, 8, 12, 120],
+      ['cable_triceps_pushdown_rope', 2, 10, 15, 60], ['preacher_curl', 2, 10, 14, 60],
+    ] },
+    { code: 'LB', name: 'Unterkörper B', items: [
+      ['db_rdl', 3, 8, 12, 120, true], ['leg_press_high', 3, 8, 12, 150, true],
+      ['hip_adduction_machine', 2, 12, 16, 75], ['standing_calf_raise', 3, 10, 15, 75], ['captain_chair_leg_raise', 3, 8, 16, 75],
+    ] },
   ],
   glute_four: [
-    {
-      code: 'LA',
-      name: 'Lower A · Glutes & Form',
-      items: [
-        ['hip_thrust_machine', 3, 8, 12, 150, true],
-        ['leg_press_high', 3, 8, 12, 150, true],
-        ['seated_leg_curl', 3, 10, 15, 90],
-        ['hip_abduction_machine', 3, 12, 16, 75],
-        ['leg_press_calf_raise', 2, 10, 15, 75],
-      ],
-    },
-    {
-      code: 'UA',
-      name: 'Upper A · V-Form & Schulter',
-      items: [
-        ['lat_pulldown_wide', 3, 8, 12, 120, true],
-        ['incline_chest_press', 2, 8, 12, 120, true],
-        ['chest_supported_machine_row', 3, 8, 12, 120],
-        ['cable_lateral_raise', 3, 12, 16, 75],
-        ['ab_crunch_machine', 3, 10, 15, 75],
-      ],
-    },
-    {
-      code: 'LB',
-      name: 'Lower B · Beine & Stretch',
-      items: [
-        ['db_rdl', 3, 8, 12, 120, true],
-        ['bulgarian_split_squat', 3, 8, 12, 120],
-        ['glute_hyperextension', 3, 10, 15, 90],
-        ['hip_adduction_machine', 2, 12, 16, 75],
-        ['hip_abduction_machine', 2, 12, 16, 75],
-      ],
-    },
-    {
-      code: 'UB',
-      name: 'Upper B · Rücken & Arme',
-      items: [
-        ['seated_cable_row_close', 3, 8, 12, 120, true],
-        ['shoulder_press_machine', 2, 8, 12, 120],
-        ['close_grip_pulldown', 3, 8, 12, 120],
-        ['reverse_pec_deck', 2, 12, 16, 75],
-        ['cable_triceps_pushdown_rope', 2, 10, 15, 60],
-        ['captain_chair_leg_raise', 3, 8, 16, 75],
-      ],
-    },
+    { code: 'LA', name: 'Lower A · Glutes & Form', items: [
+      ['hip_thrust_machine', 3, 8, 12, 150, true], ['leg_press_high', 3, 8, 12, 150, true],
+      ['seated_leg_curl', 3, 10, 15, 90], ['hip_abduction_machine', 3, 12, 16, 75], ['leg_press_calf_raise', 2, 10, 15, 75],
+    ] },
+    { code: 'UA', name: 'Upper A · V-Form & Schulter', items: [
+      ['lat_pulldown_wide', 3, 8, 12, 120, true], ['incline_chest_press', 2, 8, 12, 120, true],
+      ['chest_supported_machine_row', 3, 8, 12, 120], ['cable_lateral_raise', 3, 12, 16, 75], ['ab_crunch_machine', 3, 10, 15, 75],
+    ] },
+    { code: 'LB', name: 'Lower B · Beine & Stretch', items: [
+      ['db_rdl', 3, 8, 12, 120, true], ['bulgarian_split_squat', 3, 8, 12, 120],
+      ['glute_hyperextension', 3, 10, 15, 90], ['hip_adduction_machine', 2, 12, 16, 75], ['hip_abduction_machine', 2, 12, 16, 75],
+    ] },
+    { code: 'UB', name: 'Upper B · Rücken & Arme', items: [
+      ['seated_cable_row_close', 3, 8, 12, 120, true], ['incline_chest_press', 2, 8, 12, 120],
+      ['shoulder_press_machine', 2, 8, 12, 120], ['close_grip_pulldown', 3, 8, 12, 120],
+      ['cable_triceps_pushdown_rope', 2, 10, 15, 60], ['preacher_curl', 2, 10, 14, 60], ['captain_chair_leg_raise', 3, 8, 16, 75],
+    ] },
   ],
   ppl: [
-    {
-      code: 'PA',
-      name: 'Push A · Brust & Schulter',
-      items: [
-        ['horizontal_chest_press', 3, 6, 8, 150, true],
-        ['db_incline_press', 3, 8, 10, 120],
-        ['seated_db_shoulder_press', 2, 8, 12, 120],
-        ['cable_lateral_raise', 3, 12, 15, 75],
-        ['overhead_cable_triceps', 3, 10, 15, 60],
-      ],
-    },
-    {
-      code: 'RA',
-      name: 'Pull A · Vertikal & Bizeps',
-      items: [
-        ['lat_pulldown_wide', 3, 8, 10, 120, true],
-        ['chest_supported_machine_row', 3, 8, 10, 120, true],
-        ['one_arm_db_row', 2, 10, 12, 90],
-        ['face_pulls', 3, 15, 20, 75],
-        ['incline_db_curl', 3, 10, 12, 60],
-      ],
-    },
-    {
-      code: 'LA',
-      name: 'Legs A · Quad-Fokus',
-      items: [
-        ['smith_squat', 3, 6, 8, 150, true],
-        ['leg_press_mid', 3, 8, 12, 150],
-        ['seated_leg_curl', 3, 10, 15, 90],
-        ['standing_calf_raise', 3, 10, 15, 75],
-        ['kneeling_cable_crunch', 3, 12, 15, 75],
-      ],
-    },
-    {
-      code: 'PB',
-      name: 'Push B · Schrägbank & Trizeps',
-      items: [
-        ['incline_chest_press', 3, 6, 8, 150, true],
-        ['flat_db_press', 3, 8, 10, 120],
-        ['pec_deck_butterfly', 2, 12, 15, 75],
-        ['machine_lateral_raise', 3, 12, 15, 75],
-        ['cable_triceps_pushdown_rope', 3, 10, 15, 60],
-      ],
-    },
-    {
-      code: 'RB',
-      name: 'Pull B · Rudern & Bizeps',
-      items: [
-        ['seated_cable_row_close', 3, 8, 10, 120, true],
-        ['close_grip_pulldown', 3, 10, 12, 120],
-        ['chest_supported_db_row', 2, 10, 12, 90],
-        ['reverse_pec_deck', 3, 12, 15, 75],
-        ['preacher_curl', 3, 8, 12, 60],
-      ],
-    },
-    {
-      code: 'LB',
-      name: 'Legs B · Rückseite & Core',
-      items: [
-        ['db_rdl', 3, 8, 10, 150, true],
-        ['bulgarian_split_squat', 3, 10, 12, 120],
-        ['lying_leg_curl', 3, 10, 15, 90],
-        ['leg_press_calf_raise', 3, 12, 16, 75],
-        ['captain_chair_leg_raise', 3, 10, 15, 75],
-      ],
-    },
+    { code: 'PA', name: 'Push A · Brust & Schulter', items: [
+      ['horizontal_chest_press', 3, 6, 8, 150, true], ['db_incline_press', 3, 8, 10, 120],
+      ['seated_db_shoulder_press', 2, 8, 12, 120], ['cable_lateral_raise', 2, 12, 15, 75], ['overhead_cable_triceps', 3, 10, 15, 60],
+    ] },
+    { code: 'RA', name: 'Pull A · Vertikal & Bizeps', items: [
+      ['lat_pulldown_wide', 3, 8, 10, 120, true], ['chest_supported_machine_row', 3, 8, 10, 120, true],
+      ['one_arm_db_row', 2, 10, 12, 90], ['face_pulls', 3, 15, 20, 75], ['incline_db_curl', 3, 10, 12, 60],
+    ] },
+    { code: 'LA', name: 'Legs A · Quad-Fokus', items: [
+      ['smith_squat', 3, 6, 8, 150, true], ['leg_press_mid', 3, 8, 12, 150],
+      ['leg_extension', 2, 10, 15, 90], ['seated_leg_curl', 3, 10, 15, 90], ['standing_calf_raise', 3, 10, 15, 75], ['kneeling_cable_crunch', 3, 12, 15, 75],
+    ] },
+    { code: 'PB', name: 'Push B · Schrägbank & Trizeps', items: [
+      ['incline_chest_press', 3, 6, 8, 150, true], ['flat_db_press', 3, 8, 10, 120],
+      ['pec_deck_butterfly', 2, 12, 15, 75], ['machine_lateral_raise', 2, 12, 15, 75], ['cable_triceps_pushdown_rope', 3, 10, 15, 60],
+    ] },
+    { code: 'RB', name: 'Pull B · Rudern & Bizeps', items: [
+      ['seated_cable_row_close', 3, 8, 10, 120, true], ['close_grip_pulldown', 3, 10, 12, 120],
+      ['chest_supported_db_row', 2, 10, 12, 90], ['reverse_pec_deck', 3, 12, 15, 75], ['preacher_curl', 3, 8, 12, 60],
+    ] },
+    { code: 'LB', name: 'Legs B · Rückseite & Core', items: [
+      ['db_rdl', 3, 8, 10, 150, true], ['bulgarian_split_squat', 3, 10, 12, 120],
+      ['lying_leg_curl', 3, 10, 15, 90], ['leg_press_calf_raise', 3, 12, 16, 75], ['captain_chair_leg_raise', 3, 10, 15, 75],
+    ] },
   ],
   ppl_ul: [
-    {
-      code: 'P1',
-      name: 'Push',
-      items: [
-        ['incline_chest_press', 3, 8, 12, 150, true],
-        ['horizontal_chest_press', 2, 8, 12, 120],
-        ['shoulder_press_machine', 2, 8, 12, 120],
-        ['cable_lateral_raise', 3, 12, 16, 75],
-        ['overhead_cable_triceps', 3, 10, 15, 60],
-      ],
-    },
-    {
-      code: 'P2',
-      name: 'Pull',
-      items: [
-        ['lat_pulldown_wide', 3, 8, 12, 120, true],
-        ['chest_supported_machine_row', 3, 8, 12, 120, true],
-        ['reverse_pec_deck', 3, 12, 16, 75],
-        ['preacher_curl', 3, 10, 14, 60],
-        ['ab_crunch_machine', 3, 10, 15, 75],
-      ],
-    },
-    {
-      code: 'L1',
-      name: 'Legs',
-      items: [
-        ['leg_press_mid', 3, 8, 12, 150, true],
-        ['seated_leg_curl', 3, 10, 15, 90],
-        ['leg_extension', 2, 10, 15, 90],
-        ['leg_press_calf_raise', 3, 10, 15, 75],
-      ],
-    },
-    {
-      code: 'UP',
-      name: 'Upper',
-      items: [
-        ['low_to_high_cable_fly', 3, 10, 15, 90],
-        ['seated_cable_row_close', 3, 8, 12, 120, true],
-        ['close_grip_pulldown', 3, 8, 12, 120],
-        ['machine_lateral_raise', 3, 12, 16, 75],
-        ['cable_triceps_pushdown_rope', 2, 10, 15, 60],
-        ['bayesian_cable_curl', 2, 10, 15, 60],
-      ],
-    },
-    {
-      code: 'LO',
-      name: 'Lower',
-      items: [
-        ['db_rdl', 3, 8, 12, 120, true],
-        ['leg_press_high', 3, 8, 12, 150, true],
-        ['hip_adduction_machine', 2, 12, 16, 75],
-        ['standing_calf_raise', 3, 10, 15, 75],
-        ['captain_chair_leg_raise', 3, 8, 16, 75],
-      ],
-    },
+    { code: 'P1', name: 'Push', items: [
+      ['incline_chest_press', 3, 8, 12, 150, true], ['horizontal_chest_press', 2, 8, 12, 120],
+      ['shoulder_press_machine', 2, 8, 12, 120], ['cable_lateral_raise', 3, 12, 16, 75], ['overhead_cable_triceps', 3, 10, 15, 60],
+    ] },
+    { code: 'P2', name: 'Pull', items: [
+      ['lat_pulldown_wide', 3, 8, 12, 120, true], ['chest_supported_machine_row', 3, 8, 12, 120, true],
+      ['reverse_pec_deck', 3, 12, 16, 75], ['preacher_curl', 3, 10, 14, 60], ['ab_crunch_machine', 3, 10, 15, 75],
+    ] },
+    { code: 'L1', name: 'Legs', items: [
+      ['leg_press_mid', 3, 8, 12, 150, true], ['seated_leg_curl', 3, 10, 15, 90],
+      ['leg_extension', 2, 10, 15, 90], ['leg_press_calf_raise', 3, 10, 15, 75],
+    ] },
+    { code: 'UP', name: 'Upper', items: [
+      ['low_to_high_cable_fly', 3, 10, 15, 90], ['seated_cable_row_close', 3, 8, 12, 120, true],
+      ['close_grip_pulldown', 3, 8, 12, 120], ['machine_lateral_raise', 3, 12, 16, 75],
+      ['cable_triceps_pushdown_rope', 2, 10, 15, 60], ['bayesian_cable_curl', 2, 10, 15, 60],
+    ] },
+    { code: 'LO', name: 'Lower', items: [
+      ['db_rdl', 3, 8, 12, 120, true], ['leg_press_high', 3, 8, 12, 150, true],
+      ['hip_adduction_machine', 2, 12, 16, 75], ['standing_calf_raise', 3, 10, 15, 75], ['captain_chair_leg_raise', 3, 8, 16, 75],
+    ] },
   ],
 };
 
 export function estimateDuration(slots: Slot[], entry = false) {
-  const mid = estimateWorkoutMinutes(
-    slots,
-    'normal',
-    SEED_EXERCISES_MAP,
-  ) + (entry ? 5 : 0);
+  const mid = estimateWorkoutMinutes(slots, 'normal', SEED_EXERCISES_MAP) + (entry ? 5 : 0);
   const min = Math.max(5, Math.floor((mid * 0.85) / 5) * 5);
   const max = Math.max(min + 5, Math.ceil((mid * 1.15) / 5) * 5);
   return { min, max, mid, text: `${min}–${max} Min.` };
@@ -422,36 +228,26 @@ function buildStructured(kind: keyof typeof STRUCTURED_PLANS, level: Level): Onb
     days,
     level: level === 'Einstieg' ? 'Einstieg' : specs.length >= 5 ? 'Aufbau' : 'Basis',
     units: specs.map((spec) => {
-      const slots: Slot[] = spec.items.map(
-        ([id, targetSets, minReps, maxReps, restSeconds, warmupEnabled], idx) => ({
-          slotId: spec.code + (idx + 1),
-          primaryExerciseId: id,
-          alternativeExerciseIds: [...(alternatives[id] ?? [])],
-          targetSets: scaleSets(targetSets),
-          minReps,
-          maxReps,
-          restSeconds,
-          warmupEnabled,
-        }),
-      );
+      const slots: Slot[] = spec.items.map(([id, targetSets, minReps, maxReps, restSeconds, warmupEnabled], idx) => ({
+        slotId: spec.code + (idx + 1),
+        primaryExerciseId: id,
+        alternativeExerciseIds: [...(alternatives[id] ?? [])],
+        targetSets: scaleSets(targetSets),
+        minReps, maxReps, restSeconds, warmupEnabled,
+      }));
       const est = estimateDuration(slots, level === 'Einstieg');
-      return {
-        code: spec.code,
-        name: spec.name,
-        slots,
-        time: est.text,
-        estimatedMinutes: est.mid,
-      };
+      return { code: spec.code, name: spec.name, slots, time: est.text, estimatedMinutes: est.mid };
     }),
   };
 }
 
 export function buildTemplatePlan(kind: TemplateKey, level: Level = 'Basis'): OnboardingPlan {
   if (kind === 'split') {
+    const scaleSets = (s: number) => (level === 'Einstieg' ? Math.max(1, s - 1) : s);
     return {
       name: templates.split[0],
       days: [...examples[3]],
-      level: 'Standard',
+      level: level === 'Einstieg' ? 'Einstieg' : 'Standard',
       units: SEED_TEMPLATES.map((t, i) => ({
         code: ['TA', 'LA', 'TB', 'LB'][i],
         name: t.code,
@@ -459,29 +255,20 @@ export function buildTemplatePlan(kind: TemplateKey, level: Level = 'Basis'): On
         estimatedMinutes: t.estimatedMinutes,
         slots: t.slots.map((s) => ({
           ...s,
+          // TORSO B: seitliche Schulter von 4 auf 3 Sätze -> Fractional Delt-Volume unter ~11.
+          targetSets: s.slotId === 'tb_7' ? Math.max(2, scaleSets(3)) : scaleSets(s.targetSets),
           alternativeExerciseIds: [...s.alternativeExerciseIds],
         })),
       })),
     };
   }
-  if (kind in STRUCTURED_PLANS) {
-    return buildStructured(kind as keyof typeof STRUCTURED_PLANS, level);
-  }
+  if (kind in STRUCTURED_PLANS) return buildStructured(kind as keyof typeof STRUCTURED_PLANS, level);
   const count = kind === 'two' ? 2 : 3;
   const days = [...examples[count - 1]];
   const name = templates[kind][0];
-  const sets =
-    level === 'Einstieg'
-      ? [2, 2, 2, 1, 1]
-      : level === 'Basis'
-        ? [2, 2, 2, 2, 2]
-        : count === 2
-          ? [3, 3, 3, 2, 2]
-          : [3, 2, 2, 2, 2];
+  const sets = level === 'Einstieg' ? [2, 2, 2, 1, 1] : level === 'Basis' ? [2, 2, 2, 2, 2] : count === 2 ? [3, 3, 3, 2, 2] : [3, 2, 2, 2, 2];
   return {
-    name,
-    days,
-    level,
+    name, days, level,
     units: cycle.slice(0, count).map((ids, index) => {
       const code = 'ABC'[index];
       const slots: Slot[] = ids.map((id, i) => ({
@@ -495,117 +282,100 @@ export function buildTemplatePlan(kind: TemplateKey, level: Level = 'Basis'): On
         warmupEnabled: i < 3,
       }));
       const est = estimateDuration(slots, level === 'Einstieg');
-      return {
-        code,
-        name: `Ganzkörper ${code}`,
-        slots,
-        time: est.text,
-        estimatedMinutes: est.mid,
-      };
+      return { code, name: `Ganzkörper ${code}`, slots, time: est.text, estimatedMinutes: est.mid };
     }),
   };
 }
 
-// Equipment & personal options
+/** Volumen automatisch auf `duration` herunterskalieren: zuerst Isolationen,
+ *  dann sekundäre Grundübungen reduzieren; min. 1 Satz je verbleibender Übung. */
+export function scalePlanToDuration(plan: OnboardingPlan, duration: number): OnboardingPlan {
+  if (!duration || duration >= 90) return plan;
+  const units = plan.units.map((u) => ({ ...u, slots: u.slots.map((s) => ({ ...s })) }));
+
+  const isIsolation = (id: string): boolean => {
+    const ex = SEED_EXERCISES_MAP.get(id);
+    if (!ex) return false;
+    const prim = ex.primaryMuscle;
+    return ['side_delts', 'rear_delts', 'biceps', 'triceps', 'calves', 'abs', 'forearms'].includes(prim);
+  };
+
+  let changed = true;
+  let guard = 0;
+  while (changed && guard++ < 30) {
+    const allFit = units.every(
+      (u) => estimateWorkoutMinutes(u.slots, 'normal', SEED_EXERCISES_MAP) <= duration,
+    );
+    if (allFit) break;
+    changed = false;
+
+    for (const u of units) {
+      if (estimateWorkoutMinutes(u.slots, 'normal', SEED_EXERCISES_MAP) <= duration) continue;
+
+      // 1) Isolationen zuerst: Satz entfernen, dann Übung entfernen.
+      const isolationSlots = u.slots
+        .map((s, i) => ({ s, i, isolation: isIsolation(s.primaryExerciseId) }))
+        .filter((x) => x.isolation);
+      const reduceable = isolationSlots.find((x) => x.s.targetSets > 1);
+      if (reduceable) {
+        reduceable.s.targetSets -= 1;
+        changed = true;
+        continue;
+      }
+      const removable = isolationSlots.find(() => u.slots.length > 2);
+      if (removable) {
+        u.slots.splice(removable.i, 1);
+        changed = true;
+        continue;
+      }
+
+      // 2) Sekundäre Grundübungen: Satz reduzieren; als letztes Übung entfernen.
+      const compound = u.slots.find((s) => s.targetSets > 1);
+      if (compound) {
+        compound.targetSets -= 1;
+        changed = true;
+        continue;
+      }
+      if (u.slots.length > 1) {
+        u.slots.pop();
+        changed = true;
+      }
+    }
+  }
+
+  return {
+    ...plan,
+    units: units.map((u) => {
+      const est = estimateDuration(u.slots);
+      return { ...u, time: est.text, estimatedMinutes: est.mid };
+    }),
+  };
+}
+
+// ---- Ausstattung & Optionen ----
 export const gearGroupLabels = ['Beine', 'Oberkörper', 'Ergänzende Übungen'] as const;
 export const machine = (id: string) => (id === 'leg_press_high' ? 'leg_press_mid' : id);
 
 export const gear: Record<string, [string, number, string]> = {
-  leg_press_mid: [
-    'Beinpresse',
-    0,
-    'Du sitzt mit dem Rücken am Polster und drückst eine große Fußplatte weg. Die Füße stehen mittig oder etwas höher.',
-  ],
-  seated_leg_curl: [
-    'Beinbeuger im Sitzen',
-    0,
-    'Ein Polster hält die Oberschenkel. Mit den Fersen ziehst du eine Rolle unter den Sitz.',
-  ],
-  horizontal_chest_press: [
-    'Brustpresse',
-    1,
-    'Du sitzt aufrecht und drückst zwei Griffe auf Brusthöhe gerade nach vorn.',
-  ],
-  incline_chest_press: [
-    'Schrägbrustpresse',
-    1,
-    'Die Rückenlehne ist geneigt. Du drückst die Griffe schräg nach oben.',
-  ],
-  chest_supported_machine_row: [
-    'Rudermaschine',
-    1,
-    'Die Brust liegt am Polster. Du ziehst die breiten Griffe zu dir.',
-  ],
-  lat_machine: [
-    'Latzugmaschine',
-    1,
-    'Die Oberschenkel liegen unter den Polstern. Du ziehst zwei Hebel von oben zur Brust.',
-  ],
-  machine_lateral_raise: [
-    'Seithebemaschine',
-    2,
-    'Die Oberarme liegen seitlich an Polstern, die du nach außen anhebst.',
-  ],
-  ab_crunch_machine: [
-    'Bauchmaschine',
-    2,
-    'Im Sitzen rollst du den Oberkörper gegen ein Brust- oder Schulterpolster ein.',
-  ],
-  standing_calf_raise: [
-    'Wadenmaschine im Stehen',
-    2,
-    'Unter Schulterpolstern hebst du die Fersen auf einer erhöhten Standfläche.',
-  ],
-  hack_squat: [
-    'Hackenschmidt-Presse',
-    0,
-    'Rücken und Schultern liegen am geführten Schlitten. Beide Füße stehen auf der Plattform.',
-  ],
-  lying_leg_curl: [
-    'Beinbeuger im Liegen',
-    0,
-    'Auf dem Bauch liegend ziehst du die Rolle mit den Fersen nach oben.',
-  ],
-  seated_cable_row_close: [
-    'Ruderzug mit engem Griff',
-    1,
-    'Sitzender Kabelzug mit engem Griff. Die Bruststütze entfällt. Der breite Rückenmuskel arbeitet stärker.',
-  ],
-  lat_pulldown_wide: [
-    'Latzug mit Stange',
-    1,
-    'Hoher Kabelzug mit Sitz, Beinpolster und langer Stange für einen mittelweiten Griff.',
-  ],
-  close_grip_pulldown: [
-    'Latzug mit engem Griff',
-    1,
-    'Hoher Kabelzug mit Sitz, Beinpolster und engem Parallelgriff.',
-  ],
-  incline_db_lateral_raise: [
-    'Kurzhanteln und Schrägbank',
-    2,
-    'Verstellbare Bank und zwei Kurzhanteln. Das Gewicht gilt je Hand.',
-  ],
-  kneeling_cable_crunch: [
-    'Kabelzug mit Seil',
-    2,
-    'Hohe Rolle mit Seil. Du kannst dich davor hinknien und den Oberkörper einrollen.',
-  ],
-  leg_press_calf_raise: [
-    'Beinpresse für Wadenheben',
-    2,
-    'Die Fußplatte muss sich ausdrücklich für Wadenheben eignen.',
-  ],
-  hip_thrust_machine: [
-    'Hip-Thrust-Maschine / Bank',
-    0,
-    'Geführte Hip-Thrust-Maschine oder stabile Flachbank mit Langhantel & Polster.',
-  ],
-  hip_abduction_machine: [
-    'Abduktoren-Maschine',
-    0,
-    'Sitzmaschine für die äußere Hüft- und Gesäßmuskulatur.',
-  ],
+  leg_press_mid: ['Beinpresse', 0, 'Du sitzt mit dem Rücken am Polster und drückst eine große Fußplatte weg.'],
+  seated_leg_curl: ['Beinbeuger im Sitzen', 0, 'Ein Polster hält die Oberschenkel. Mit den Fersen ziehst du eine Rolle unter den Sitz.'],
+  horizontal_chest_press: ['Brustpresse', 1, 'Du sitzt aufrecht und drückst zwei Griffe auf Brusthöhe gerade nach vorn.'],
+  incline_chest_press: ['Schrägbrustpresse', 1, 'Die Rückenlehne ist geneigt. Du drückst die Griffe schräg nach oben.'],
+  chest_supported_machine_row: ['Rudermaschine', 1, 'Die Brust liegt am Polster. Du ziehst die breiten Griffe zu dir.'],
+  lat_machine: ['Latzugmaschine', 1, 'Die Oberschenkel liegen unter den Polstern. Du ziehst zwei Hebel von oben zur Brust.'],
+  machine_lateral_raise: ['Seithebemaschine', 2, 'Die Oberarme liegen seitlich an Polstern, die du nach außen anhebst.'],
+  ab_crunch_machine: ['Bauchmaschine', 2, 'Im Sitzen rollst du den Oberkörper gegen ein Brust- oder Schulterpolster ein.'],
+  standing_calf_raise: ['Wadenmaschine im Stehen', 2, 'Unter Schulterpolstern hebst du die Fersen auf einer erhöhten Standfläche.'],
+  hack_squat: ['Hackenschmidt-Presse', 0, 'Rücken und Schultern liegen am geführten Schlitten.'],
+  lying_leg_curl: ['Beinbeuger im Liegen', 0, 'Auf dem Bauch liegend ziehst du die Rolle mit den Fersen nach oben.'],
+  seated_cable_row_close: ['Ruderzug mit engem Griff', 1, 'Sitzender Kabelzug mit engem Griff.'],
+  lat_pulldown_wide: ['Latzug mit Stange', 1, 'Hoher Kabelzug mit Sitz, Beinpolster und langer Stange.'],
+  close_grip_pulldown: ['Latzug mit engem Griff', 1, 'Hoher Kabelzug mit Sitz, Beinpolster und engem Parallelgriff.'],
+  incline_db_lateral_raise: ['Kurzhanteln und Schrägbank', 2, 'Verstellbare Bank und zwei Kurzhanteln.'],
+  kneeling_cable_crunch: ['Kabelzug mit Seil', 2, 'Hohe Rolle mit Seil. Du kannst dich davor hinknien.'],
+  leg_press_calf_raise: ['Beinpresse für Wadenheben', 2, 'Die Fußplatte muss sich für Wadenheben eignen.'],
+  hip_thrust_machine: ['Hip-Thrust-Maschine / Bank', 0, 'Geführte Hip-Thrust-Maschine oder stabile Flachbank.'],
+  hip_abduction_machine: ['Abduktoren-Maschine', 0, 'Sitzmaschine für die äußere Hüft- und Gesäßmuskulatur.'],
 };
 
 const movement: Record<string, string> = {};
@@ -618,79 +388,35 @@ export const statuses = ['Vorhanden', 'Fehlt', 'Unsicher', 'Passt für mich nich
 export type EquipmentStatus = (typeof statuses)[number];
 
 export const extraGearGroups = [
-  {
-    title: 'Freihanteln',
-    items: { dumbbells: 'Kurzhanteln', barbell: 'Langhantel', rack: 'Rack', bench: 'Hantelbank' },
-  },
-  {
-    title: 'Kabelzüge',
-    items: {
-      high: 'Hohe Rolle',
-      low: 'Tiefe Rolle',
-      adjustable: 'Verstellbarer Kabelzug',
-      rope: 'Seil',
-      handle: 'Einzelgriff',
-      bar: 'Latzugstange',
-    },
-  },
-  {
-    title: 'Heimtraining',
-    items: {
-      body: 'Eigengewicht',
-      bands: 'Widerstandsbänder',
-      pullup: 'Klimmzugstange',
-      mat: 'Matte',
-      ball: 'Gymnastikball',
-    },
-  },
+  { title: 'Freihanteln', items: { dumbbells: 'Kurzhanteln', barbell: 'Langhantel', rack: 'Rack', bench: 'Hantelbank' } },
+  { title: 'Kabelzüge', items: { high: 'Hohe Rolle', low: 'Tiefe Rolle', adjustable: 'Verstellbarer Kabelzug', rope: 'Seil', handle: 'Einzelgriff', bar: 'Latzugstange' } },
+  { title: 'Heimtraining', items: { body: 'Eigengewicht', bands: 'Widerstandsbänder', pullup: 'Klimmzugstange', mat: 'Matte', ball: 'Gymnastikball' } },
 ] as const;
 
-export const kitLabels: Record<string, string> = Object.assign(
-  {},
-  ...extraGearGroups.map((g) => g.items),
-);
+export const kitLabels: Record<string, string> = Object.assign({}, ...extraGearGroups.map((g) => g.items));
 
 export const measureTypes = {
-  reps: 'Wiederholungen',
-  load: 'Gewicht und Wiederholungen',
-  time: 'Zeit',
-  band: 'Bandstufe und Wiederholungen',
-  assistance: 'Unterstützung und Wiederholungen',
+  reps: 'Wiederholungen', load: 'Gewicht und Wiederholungen', time: 'Zeit',
+  band: 'Bandstufe und Wiederholungen', assistance: 'Unterstützung und Wiederholungen',
 } as const;
-
 export type MeasureType = keyof typeof measureTypes;
 
 export const focusNotes: Record<string, string> = {
   horizontal_chest_press: 'Du drückst gerade nach vorne. Der Fokus auf der oberen Brust nimmt ab.',
   incline_chest_press: 'Du drückst schräg nach oben. Der Fokus verlagert sich auf die obere Brust.',
-  leg_press_mid:
-    'Die mittlere Fußposition verlagert den Schwerpunkt vom Gesäß auf die vorderen Oberschenkel.',
+  leg_press_mid: 'Die mittlere Fußposition verlagert den Schwerpunkt vom Gesäß auf die vorderen Oberschenkel.',
 };
 
-// Planning questionnaire constants
 export const places = ['Fitnessstudio', 'Zuhause', 'Beides'] as const;
-export const practice = [
-  'Ich fange gerade an.',
-  'Ich steige nach einer Pause wieder ein.',
-  'Ich trainiere regelmäßig.',
-  'Ich bin mir unsicher.',
-] as const;
-export const goals = [
-  'Allgemeine Kraft und Fitness',
-  'Ausgewogener Muskelaufbau',
-  'Fokus Oberkörper & V-Form',
-  'Fokus Unterkörper & Gesäß',
-] as const;
+export const practice = ['Ich fange gerade an.', 'Ich steige nach einer Pause wieder ein.', 'Ich trainiere regelmäßig.', 'Ich bin mir unsicher.'] as const;
+export const goals = ['Allgemeine Kraft und Fitness', 'Ausgewogener Muskelaufbau', 'Fokus Oberkörper & V-Form', 'Fokus Unterkörper & Gesäß'] as const;
 export const bodyForms = ['Männlich', 'Weiblich', 'Divers'] as const;
 export type BodyForm = (typeof bodyForms)[number];
 export const minutes = [30, 45, 60, 75, 90] as const;
 
-export type CustomExerciseDraft = {
-  name: string;
-  muscle?: MuscleGroup;
-  measure: MeasureType;
-  gear: string;
-};
+export type CustomExerciseDraft = { name: string; muscle?: MuscleGroup; measure: MeasureType; gear: string };
+export type CustomUnitSlot = { exerciseId: string; targetSets: number; minReps: number; maxReps: number; restSeconds: number };
+export type CustomUnitDraft = { id: string; name: string; shortCode?: string; slots: CustomUnitSlot[] };
 
 export type OnboardingDraft = {
   kind: TemplateKey | 'guided' | 'free';
@@ -711,31 +437,18 @@ export type OnboardingDraft = {
   avoid: string[];
   movements: string[];
   swaps: Record<string, string>;
-  exercises: string[];
+  exercises: string[]; // legacy, für Abwärtskompatibilität
+  customUnits: CustomUnitDraft[];
+  autoScaledForTime?: boolean;
 };
 
 export function blankDraft(kind: OnboardingDraft['kind'] = 'guided'): OnboardingDraft {
   const days = kind === 'guided' || kind === 'free' ? [] : buildTemplatePlan(kind).days;
   return {
-    kind,
-    days,
-    frequency: days.length,
-    place: '',
-    studio: '',
-    duration: 0,
-    experience: '',
-    goal: goals[0],
-    bodyForm: 'Divers',
-    basis: false,
-    kit: [],
-    custom: {},
-    available: {},
-    avoid: [],
-    movements: [],
-    swaps: {},
-    names: {},
-    shortCodes: {},
-    exercises: [],
+    kind, days, frequency: days.length, place: '', studio: '', duration: 0,
+    experience: '', goal: goals[0], bodyForm: 'Divers', basis: false, kit: [], custom: {},
+    available: {}, avoid: [], movements: [], swaps: {}, names: {}, shortCodes: {},
+    exercises: [], customUnits: [],
   };
 }
 
@@ -744,11 +457,8 @@ export function requiredGear(plan: OnboardingPlan): string[] {
 }
 
 export function allowedExercise(d: OnboardingDraft, id: string): boolean {
-  return (
-    !d.avoid.includes(id) &&
-    !d.movements.includes(family(id)) &&
-    (id !== 'leg_press_calf_raise' || d.available.leg_press_mid === 'Vorhanden')
-  );
+  return !d.avoid.includes(id) && !d.movements.includes(family(id)) &&
+    (id !== 'leg_press_calf_raise' || d.available.leg_press_mid === 'Vorhanden');
 }
 
 export function usableExercise(d: OnboardingDraft, id: string): boolean {
@@ -757,51 +467,76 @@ export function usableExercise(d: OnboardingDraft, id: string): boolean {
 
 export function describeExercise(d: OnboardingDraft, id: string) {
   const item = d.custom[id];
-  return item
-    ? { name: item.name, muscle: item.muscle ? MUSCLE_LABELS[item.muscle] : 'Eigene Übung' }
-    : exercise(id);
+  return item ? { name: item.name, muscle: item.muscle ? MUSCLE_LABELS[item.muscle] : 'Eigene Übung' } : exercise(id);
 }
 
 export function exerciseDetail(d: OnboardingDraft, id: string): string | undefined {
   const item = d.custom[id];
   if (!item) return undefined;
-  return [
-    measureTypes[item.measure],
-    Object.hasOwn(kitLabels, item.gear) ? kitLabels[item.gear] : item.gear,
-  ]
-    .filter(Boolean)
-    .join(' · ');
+  return [measureTypes[item.measure], Object.hasOwn(kitLabels, item.gear) ? kitLabels[item.gear] : item.gear].filter(Boolean).join(' · ');
 }
 
 export function slotPrescription(d: OnboardingDraft, slot: Slot): string {
   const item = d.custom[slot.primaryExerciseId];
   return item?.measure === 'time'
-    ? slot.targetSets === 1
-      ? '1 Satz'
-      : `${slot.targetSets} Sätze`
+    ? slot.targetSets === 1 ? '1 Satz' : `${slot.targetSets} Sätze`
     : `${slot.targetSets} × ${slot.minReps}–${slot.maxReps}`;
 }
 
-export function recoveryNotice(days: number[], kind: OnboardingDraft['kind']) {
-  const has = (n: number) => days.includes(n % 7);
-  const pairs = days.filter((n) => has(n + 1));
-  if (!pairs.length) return null;
-  const triple = pairs.some((n) => has(n + 2));
-  if (kind === 'split' || kind === 'upper_lower' || kind === 'glute_four' || kind === 'ppl_ul') {
+/** Studio-Guided: Standard-Geräte initial als vorhanden (Opt-Out statt Opt-In). */
+export function studioOptOutAvailable(plan: OnboardingPlan): Record<string, EquipmentStatus> {
+  const out: Record<string, EquipmentStatus> = {};
+  for (const k of requiredGear(plan)) {
+    if (Object.hasOwn(gear, k)) out[k] = 'Vorhanden';
+  }
+  return out;
+}
+
+export function recoveryNotice(
+  days: number[],
+  kind: OnboardingDraft['kind'],
+): { title: string; body: string; manual: boolean } | null {
+  const sorted = [...days].sort((a, b) => a - b);
+  let run = 1;
+  let maxRun = sorted.length ? 1 : 0;
+  for (let i = 1; i < sorted.length; i++) {
+    if (sorted[i] - sorted[i - 1] === 1) {
+      run += 1;
+      maxRun = Math.max(maxRun, run);
+    } else {
+      run = 1;
+    }
+  }
+
+  // Guided: erst ab >= 5 Folgetagen pauschal warnen (4× OK/UK ist Standard).
+  if (kind === 'guided' && maxRun < 5) return null;
+
+  const triple = maxRun >= 3;
+  if (
+    kind === 'split' ||
+    kind === 'upper_lower' ||
+    kind === 'glute_four' ||
+    kind === 'ppl_ul' ||
+    kind === 'ppl'
+  ) {
     return {
       title: 'Training an Folgetagen',
-      body: 'Ober- und Unterkörper wechseln sich ab. Plane bei Bedarf trotzdem genug Erholung ein.',
+      body:
+        kind === 'ppl' || kind === 'ppl_ul'
+          ? 'Ober- und Unterkörper sowie Push/Pull wechseln sich ab. Achte trotzdem auf genug Erholung.'
+          : 'Ober- und Unterkörper wechseln sich ab. Achte trotzdem auf genug Erholung.',
       manual: false,
     };
   }
+
   return {
     title: triple ? 'Drei Tage in Folge' : 'Training an Folgetagen',
     body:
       kind === 'free'
-        ? 'Du wiederholst dieselbe Einheit. Prüfe, ob du zwischen den Terminen genug Erholung hast.'
+        ? 'Du wiederholst dieselbe Einheit. Prüfe, ob genug Erholung dazwischen liegt.'
         : triple
-          ? 'Du trainierst dieselben Muskelgruppen an drei Tagen in Folge. Wenn möglich, verteile die Termine.'
-          : 'Beine, Brust und Rücken arbeiten an beiden Tagen. Ein Ruhetag dazwischen gibt dir mehr Erholung.',
+          ? 'Du trainierst dieselben Muskelgruppen an drei Tagen in Folge.'
+          : 'Beine, Brust und Rücken arbeiten an beiden Tagen.',
     manual: kind !== 'free',
   };
 }
@@ -812,29 +547,22 @@ export function weekProblem(d: OnboardingDraft): string {
     return 'Für zu Hause haben wir noch keinen geprüften Vorschlag.';
   if (d.place === places[2] && d.studio !== 'Ja') return 'Bestätige bitte die Termine im Studio.';
   if (!d.frequency) return 'Wie oft möchtest du trainieren?';
-  if (![2, 3, 4].includes(d.frequency))
-    return 'Wir können derzeit zwei, drei oder vier Studiotage empfehlen.';
-  if (
-    d.days.some((n, i) => !Number.isInteger(n) || n < 0 || n > 6 || (i > 0 && n <= d.days[i - 1]))
-  )
-    return 'Angaben prüfen';
-  if (d.days.length && d.days.length !== d.frequency)
-    return `Wähle genau ${d.frequency} Tage oder lass die Auswahl offen.`;
+  if (![2, 3, 4, 5, 6].includes(d.frequency)) return 'Wir können derzeit zwei bis sechs Studiotage empfehlen.';
+  if (d.days.some((n, i) => !Number.isInteger(n) || n < 0 || n > 6 || (i > 0 && n <= d.days[i - 1]))) return 'Angaben prüfen';
+  if (d.days.length && d.days.length !== d.frequency) return `Wähle genau ${d.frequency} Tage oder lass die Auswahl offen.`;
   if (!(minutes as readonly number[]).includes(d.duration)) return 'Wähle deine Zeit pro Einheit.';
-  if (d.duration < 45)
-    return 'Für unsere kürzeste Empfehlung solltest du bis zu 45 Minuten einplanen.';
   return '';
 }
 
 export function guidedTemplate(frequency: number, goal: string): TemplateKey {
+  if (frequency === 6) return 'ppl';
+  if (frequency === 5) return 'ppl_ul';
   if (frequency === 4) {
     if (goal === goals[3]) return 'glute_four';
     if (goal === goals[2]) return 'split';
     return 'upper_lower';
   }
-  if (frequency === 3) {
-    return goal === goals[3] ? 'glute_three' : 'three';
-  }
+  if (frequency === 3) return goal === goals[3] ? 'glute_three' : 'three';
   return 'two';
 }
 
@@ -842,39 +570,44 @@ export function evaluateDraft(d: OnboardingDraft) {
   const guided = d.kind === 'guided';
   const build = guided && d.experience === practice[2] && d.goal !== goals[0];
   const fallback = build && d.duration < (d.frequency >= 3 ? 50 : 55);
-  const level: Level =
-    guided && d.experience !== practice[2] ? 'Einstieg' : build && !fallback ? 'Aufbau' : 'Basis';
-  const resolvedKind: TemplateKey | 'free' =
-    d.kind === 'guided' ? guidedTemplate(d.frequency, d.goal) : d.kind;
+  const level: Level = guided && d.experience !== practice[2] ? 'Einstieg' : build && !fallback ? 'Aufbau' : 'Basis';
+  const resolvedKind: TemplateKey | 'free' = d.kind === 'guided' ? guidedTemplate(d.frequency, d.goal) : d.kind;
 
   let plan: OnboardingPlan;
   if (resolvedKind === 'free') {
-    const slots: Slot[] = d.exercises
-      .filter((id) => catalog.has(id) || Object.hasOwn(d.custom, id))
-      .map((id, i) => ({
-        primaryExerciseId: id,
-        slotId: 'F' + i,
-        alternativeExerciseIds: [],
-        targetSets: 2,
-        minReps: 8,
-        maxReps: 12,
-        restSeconds: 90,
-      }));
-    const est = estimateDuration(slots);
-    plan = {
-      name: '',
-      days: [...d.days],
-      level: 'Eigener Plan',
-      units: [
-        {
-          name: '',
-          code: 'A',
-          slots,
-          time: d.exercises.some((id) => d.custom[id]) ? 'Dauer offen' : est.text,
-          estimatedMinutes: Math.max(20, est.mid),
-        },
-      ],
-    };
+    const units: OnboardingUnit[] = (d.customUnits.length ? d.customUnits : [
+      d.exercises.length
+        ? { id: 'unit_1', name: '', shortCode: undefined, slots: d.exercises.map((id) => ({ exerciseId: id, targetSets: 2, minReps: 8, maxReps: 12, restSeconds: 90 })) }
+        : { id: 'unit_1', name: '', shortCode: undefined, slots: [] },
+    ]).map((u, i) => {
+      const est = estimateDuration(
+        u.slots.map((s, si) => ({
+          slotId: `F${i}_${si}`,
+          primaryExerciseId: s.exerciseId,
+          alternativeExerciseIds: [],
+          targetSets: s.targetSets,
+          minReps: s.minReps,
+          maxReps: s.maxReps,
+          restSeconds: s.restSeconds,
+        })),
+      );
+      return {
+        code: `U${i + 1}`,
+        name: u.name,
+        slots: u.slots.map((s, si) => ({
+          slotId: `F${i}_${si}`,
+          primaryExerciseId: s.exerciseId,
+          alternativeExerciseIds: [],
+          targetSets: s.targetSets,
+          minReps: s.minReps,
+          maxReps: s.maxReps,
+          restSeconds: s.restSeconds,
+        })),
+        time: est.text,
+        estimatedMinutes: Math.max(20, est.mid),
+      };
+    });
+    plan = { name: d.names.plan ?? '', days: [...d.days], level: 'Eigener Plan', units };
   } else {
     plan = buildTemplatePlan(resolvedKind, level);
   }
@@ -883,34 +616,26 @@ export function evaluateDraft(d: OnboardingDraft) {
   plan.name = d.names.plan ?? plan.name;
 
   let issue = guided ? weekProblem(d) : '';
-  if (
-    guided &&
-    (!(practice as readonly string[]).includes(d.experience) ||
-      !(goals as readonly string[]).includes(d.goal))
-  ) {
-    issue ||= 'Prüfe deine Erfahrung und dein Ziel.';
-  }
-  if (!d.days.length || d.days.length !== d.frequency) {
-    issue ||= 'Bestätige die Trainingstage deiner Woche.';
-  }
-  if (resolvedKind !== 'free' && plan.units.length !== d.frequency) {
-    issue ||= 'Die Häufigkeit passt nicht zur Vorlage.';
-  }
-  if (!plan.name.trim() || plan.units.some((u) => !(d.names[u.code] ?? u.name).trim())) {
-    issue ||= 'Gib deinem Plan und jeder Einheit einen Namen.';
-  }
-  if (
-    !plan.units[0].slots.length ||
-    (resolvedKind === 'free' && plan.units[0].slots.length !== d.exercises.length)
-  ) {
-    issue ||= 'Füge mindestens eine Übung hinzu.';
-  }
+  if (guided && (!(practice as readonly string[]).includes(d.experience) || !(goals as readonly string[]).includes(d.goal))) issue ||= 'Prüfe deine Erfahrung und dein Ziel.';
+  if (!d.days.length || d.days.length !== d.frequency) issue ||= 'Bestätige die Trainingstage deiner Woche.';
+  if (resolvedKind !== 'free' && plan.units.length !== d.frequency) issue ||= 'Die Häufigkeit passt nicht zur Vorlage.';
+  if (!plan.name.trim()) issue ||= 'Gib deinem Plan einen Namen.';
+  if (!plan.units.every((u) => u.slots.length > 0)) issue ||= 'Füge jeder Einheit mindestens eine Übung hinzu.';
 
   const changes: { key: string; from: string; to: string }[] = [];
   const conflicts: { key: string; id: string; options: string[]; unknown: boolean }[] = [];
 
+  // Studio-Opt-Out: Standard-Geräte sind vorhanden, Nutzer tippt nur Fehlendes ab.
+  if (
+    guided &&
+    (d.place === places[0] || (d.place === places[2] && d.studio === 'Ja')) &&
+    Object.keys(d.available).length === 0
+  ) {
+    d.available = studioOptOutAvailable(plan);
+  }
+
   for (const u of plan.units) {
-    u.name = d.names[u.code] ?? u.name;
+    if (u.name && resolvedKind === 'free') u.name = d.names[u.code] ?? u.name;
     for (const slot of u.slots) {
       const { slotId: key, primaryExerciseId: id, alternativeExerciseIds: alts } = slot;
       const swap = d.swaps[key];
@@ -924,11 +649,7 @@ export function evaluateDraft(d: OnboardingDraft) {
       if (!Object.hasOwn(gear, machine(id))) continue;
       const status = d.available[machine(id)];
       const unknown = !status || status === 'Unsicher';
-      const options = alts.filter(
-        (a) =>
-          allowedExercise(d, a) &&
-          !['Fehlt', 'Passt für mich nicht'].includes(d.available[machine(a)]),
-      );
+      const options = alts.filter((a) => allowedExercise(d, a) && !['Fehlt', 'Passt für mich nicht'].includes(d.available[machine(a)]));
       if (!unknown && options.includes(swap) && usableExercise(d, swap)) {
         changes.push({ key, from: id, to: swap });
         slot.primaryExerciseId = swap;
@@ -940,28 +661,27 @@ export function evaluateDraft(d: OnboardingDraft) {
       const est = estimateDuration(u.slots, level === 'Einstieg');
       u.time = est.text;
       u.estimatedMinutes = est.mid;
-      if (est.max > d.duration) {
-        issue ||= 'Die geschätzte Dauer überschreitet deine Zeit.';
-      }
+    }
+  }
+
+  // Zeit-Auto-Skalierung statt Blocker.
+  let autoScaledForTime = false;
+  if (guided && d.duration && d.duration < 90) {
+    const before = plan.units.map((u) => estimateWorkoutMinutes(u.slots, 'normal', SEED_EXERCISES_MAP));
+    if (before.some((m) => m > d.duration)) {
+      plan = scalePlanToDuration(plan, d.duration);
+      autoScaledForTime = true;
     }
   }
 
   const caution = recoveryNotice(d.days, resolvedKind);
   const ready = !issue && !conflicts.length && (!fallback || d.basis);
   return {
-    plan,
-    resolvedKind,
-    issue,
-    conflicts,
-    changes,
-    ready,
-    fallback,
-    caution,
-    recommended: guided && ready && !caution,
+    plan, resolvedKind, issue, conflicts, changes, ready, fallback, caution, autoScaledForTime,
+    recommended: guided && ready, // informative Hinweise setzen `recommended` nicht mehr auf false.
   };
 }
 
-/** Next N upcoming dates for previewing a plan's weekly schedule */
 export function upcomingPreviewDates(days: number[], count: number): string[] {
   if (!days.length) return [];
   const out: string[] = [];
@@ -970,36 +690,21 @@ export function upcomingPreviewDates(days: number[], count: number): string[] {
   for (let i = 0; i < 28 && out.length < count; i++) {
     const d = new Date(cursor);
     d.setDate(cursor.getDate() + i);
-    const monIdx = (d.getDay() + 6) % 7; // 0=Mo .. 6=So
-    if (days.includes(monIdx)) {
-      out.push(
-        d.toLocaleDateString('de-DE', {
-          weekday: 'short',
-          day: 'numeric',
-          month: 'short',
-        }),
-      );
-    }
+    const monIdx = (d.getDay() + 6) % 7;
+    if (days.includes(monIdx)) out.push(d.toLocaleDateString('de-DE', { weekday: 'short', day: 'numeric', month: 'short' }));
   }
   return out;
 }
 
 const DRAFT_STORAGE_KEY = 'training-onboarding-drafts-v1';
-
 export type DraftMap = Record<OnboardingDraft['kind'], OnboardingDraft>;
 
 export function createInitialDrafts(): DraftMap {
   return {
-    guided: blankDraft('guided'),
-    two: blankDraft('two'),
-    three: blankDraft('three'),
-    glute_three: blankDraft('glute_three'),
-    upper_lower: blankDraft('upper_lower'),
-    glute_four: blankDraft('glute_four'),
-    split: blankDraft('split'),
-    ppl: blankDraft('ppl'),
-    ppl_ul: blankDraft('ppl_ul'),
-    free: blankDraft('free'),
+    guided: blankDraft('guided'), two: blankDraft('two'), three: blankDraft('three'),
+    glute_three: blankDraft('glute_three'), upper_lower: blankDraft('upper_lower'),
+    glute_four: blankDraft('glute_four'), split: blankDraft('split'),
+    ppl: blankDraft('ppl'), ppl_ul: blankDraft('ppl_ul'), free: blankDraft('free'),
   };
 }
 
@@ -1011,27 +716,24 @@ export function loadSavedDrafts(): DraftMap {
     const parsed = JSON.parse(raw) as Partial<DraftMap>;
     for (const k of Object.keys(base) as Array<keyof DraftMap>) {
       if (parsed[k] && typeof parsed[k] === 'object') {
-        base[k] = { ...base[k], ...parsed[k], kind: k };
+        const merged: OnboardingDraft = { ...base[k], ...parsed[k], kind: k };
+        // Abwärtskompatibilität: legacy `exercises` -> customUnits migrieren.
+        if (!Array.isArray(merged.customUnits) || merged.customUnits.length === 0) {
+          merged.customUnits = merged.exercises?.length
+            ? [{ id: 'unit_1', name: '', slots: merged.exercises.map((id) => ({ exerciseId: id, targetSets: 2, minReps: 8, maxReps: 12, restSeconds: 90 })) }]
+            : [];
+        }
+        base[k] = merged;
       }
     }
-  } catch {
-    /* ignore */
-  }
+  } catch { /* ignore */ }
   return base;
 }
 
 export function saveDrafts(drafts: DraftMap): void {
-  try {
-    localStorage.setItem(DRAFT_STORAGE_KEY, JSON.stringify(drafts));
-  } catch {
-    /* ignore */
-  }
+  try { localStorage.setItem(DRAFT_STORAGE_KEY, JSON.stringify(drafts)); } catch { /* ignore */ }
 }
 
 export function clearSavedDrafts(): void {
-  try {
-    localStorage.removeItem(DRAFT_STORAGE_KEY);
-  } catch {
-    /* ignore */
-  }
+  try { localStorage.removeItem(DRAFT_STORAGE_KEY); } catch { /* ignore */ }
 }
