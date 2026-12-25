@@ -47,6 +47,10 @@ function mapSourceTemplateKey(
       return 'glute_three';
     case 'glute_four':
       return 'glute_four';
+    case 'home_full_body':
+      return 'home_full_body';
+    case 'home_glute_core':
+      return 'home_glute_core';
     case 'ppl':
       return 'ppl';
     case 'ppl_ul':

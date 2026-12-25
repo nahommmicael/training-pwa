@@ -2,8 +2,11 @@ import { describe, expect, it } from 'vitest';
 import {
   blankDraft,
   buildTemplatePlan,
+  defaultSlotForExercise,
   evaluateDraft,
   guidedTemplate,
+  planNeedsStudioGear,
+  requiredStudioGear,
   scalePlanToDuration,
   studioOptOutAvailable,
   weekProblem,
@@ -140,5 +143,62 @@ describe('onboardingEngine', () => {
     // „Unsicher“ erzeugt keinen Konflikt für dieses Gerät.
     expect(res.conflicts.some((c) => c.id === 'lat_machine')).toBe(false);
     expect(res.ready).toBe(true);
+  });
+
+  it('Zuhause-Vorlagen benötigen keine Studio-Geräte und überspringen GearStep', () => {
+    const fullBody = buildTemplatePlan('home_full_body');
+    const gluteCore = buildTemplatePlan('home_glute_core');
+
+    expect(fullBody.units).toHaveLength(3);
+    expect(gluteCore.units).toHaveLength(3);
+    expect(requiredStudioGear(fullBody)).toEqual([]);
+    expect(requiredStudioGear(gluteCore)).toEqual([]);
+    expect(planNeedsStudioGear(fullBody)).toBe(false);
+    expect(planNeedsStudioGear(gluteCore)).toBe(false);
+
+    // Alle Übungs-IDs der Zuhause-Vorlagen existieren in SEED_EXERCISES
+    const seedIds = new Set(SEED_EXERCISES.map((e) => e.id));
+    for (const plan of [fullBody, gluteCore]) {
+      for (const unit of plan.units) {
+        for (const slot of unit.slots) {
+          expect(seedIds.has(slot.primaryExerciseId)).toBe(true);
+        }
+      }
+    }
+  });
+
+  it('routet Zuhause-Onboarding mit 3 Tagen auf home_full_body / home_glute_core', () => {
+    expect(guidedTemplate(3, 'Allgemeine Kraft und Fitness', 'Zuhause')).toBe('home_full_body');
+    expect(guidedTemplate(3, 'Fokus Unterkörper & Gesäß', 'Zuhause')).toBe('home_glute_core');
+
+    const homeDraft = makeGuided({
+      place: 'Zuhause',
+      studio: '',
+      frequency: 3,
+      days: [0, 2, 4],
+      goal: 'Fokus Unterkörper & Gesäß',
+    });
+    expect(weekProblem(homeDraft)).toBe('');
+    const res = evaluateDraft(homeDraft);
+    expect(res.resolvedKind).toBe('home_glute_core');
+    expect(res.conflicts).toEqual([]);
+    expect(res.ready).toBe(true);
+  });
+
+  it('liefert sinnvolle Smart-Defaults für Grundübungen, Isolationen und Zeitübungen', () => {
+    const compound = defaultSlotForExercise('db_bent_over_row');
+    expect(compound.targetSets).toBe(3);
+    expect(compound.minReps).toBe(6);
+    expect(compound.maxReps).toBe(10);
+
+    const isolation = defaultSlotForExercise('db_lateral_raise');
+    expect(isolation.targetSets).toBe(3);
+    expect(isolation.minReps).toBe(10);
+    expect(isolation.maxReps).toBe(15);
+
+    const timed = defaultSlotForExercise('plank');
+    expect(timed.targetSets).toBe(3);
+    expect(timed.minReps).toBe(30);
+    expect(timed.maxReps).toBe(60);
   });
 });

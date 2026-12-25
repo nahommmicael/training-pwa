@@ -155,22 +155,30 @@ export async function seedDatabase(db: GymDatabase): Promise<void> {
       db.bodyMetrics,
     ],
     async () => {
-      // Merge system biomechanical metadata into built-in exercises while keeping user's saved setup!
+      // Non-destructively sync built-in seed exercises on fresh & existing devices:
+      // - Missing seed exercises are added automatically.
+      // - Saved user setup is preserved.
+      // - Existing user-created custom exercises are never modified or deleted.
       const existingExercises = await db.exercises.toArray();
       const existingMap = new Map(existingExercises.map((e) => [e.id, e]));
 
-      const mergedSeed = SEED_EXERCISES.map((seedEx) => {
+      const mergedSeed = SEED_EXERCISES.flatMap((seedEx) => {
         const prev = existingMap.get(seedEx.id);
-        if (!prev) return seedEx;
-        return {
-          ...seedEx,
-          setup: {
-            ...seedEx.setup,
-            ...prev.setup,
+        if (!prev) return [seedEx];
+        if (prev.isCustom) return [];
+        return [
+          {
+            ...seedEx,
+            setup: {
+              ...seedEx.setup,
+              ...prev.setup,
+            },
           },
-        };
+        ];
       });
-      await db.exercises.bulkPut(mergedSeed);
+      if (mergedSeed.length > 0) {
+        await db.exercises.bulkPut(mergedSeed);
+      }
 
       const existingSettings = await db.settings.get('app');
       const existingTemplates = await db.templates.toArray();

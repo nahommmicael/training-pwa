@@ -1,3 +1,4 @@
+import { MotionDetails } from '../ui/MotionDetails';
 import { MotionDisclosure } from '../ui/MotionDisclosure';
 import { SlidingSegmentedControl } from '../ui/SlidingSegmentedControl';
 import React, { useEffect, useMemo, useState } from 'react';
@@ -112,7 +113,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
   const [comebackEnabled, setComebackEnabled] = useState<boolean | null>(null);
   const [pickerOpen, setPickerOpen] = useState(false);
   const [weekPlannerOpen, setWeekPlannerOpen] = useState(false);
-  const [padTarget, setPadTarget] = useState<'weight' | 'waist' | null>(null);
+  const [padTarget, setPadTarget] = useState<'weight' | CircumferenceKey | null>(null);
   const [checkInOpen, setCheckInOpen] = useState(false);
   const [undoShiftSnapshot, setUndoShiftSnapshot] = useState<{
     weeklyOverride: AppSettings['weeklyOverride'];
@@ -536,16 +537,20 @@ export const HomeView: React.FC<HomeViewProps> = ({
     setForcePullForward(false);
   };
 
-  const focusMeasure: CircumferenceKey = settings.trackedMeasures?.[0] ?? 'waist';
-  const focusMeasureMeta = CIRCUMFERENCE_META[focusMeasure];
-  const latestFocusMeasureVal = useMemo(() => {
+  const latestMeasureValue = (key: CircumferenceKey): number | null => {
     const sorted = [...bodyMetrics].sort((a, b) => b.date.localeCompare(a.date));
-    for (const m of sorted) {
-      const v = focusMeasure === 'waist' ? m.waistCm : m.extraMeasures?.[focusMeasure];
+    for (const entry of sorted) {
+      const v = key === 'waist' ? entry.waistCm : entry.extraMeasures?.[key];
       if (typeof v === 'number' && v > 0) return v;
     }
     return null;
-  }, [bodyMetrics, focusMeasure]);
+  };
+  const focusMeasure: CircumferenceKey = settings.trackedMeasures?.[0] ?? 'waist';
+  const latestFocusMeasureVal = useMemo(() => latestMeasureValue(focusMeasure), [bodyMetrics, focusMeasure]);
+  const optionalCheckInMeasures: CircumferenceKey[] = ['thigh', 'arm'].filter(
+    (k): k is CircumferenceKey => k !== focusMeasure,
+  );
+  const showDedicatedHipRow = focusMeasure !== 'hip';
 
   const handleSaveBodyMetric = async (field: 'weight' | CircumferenceKey, val: number) => {
     if (val <= 0) return;
@@ -1205,53 +1210,104 @@ export const HomeView: React.FC<HomeViewProps> = ({
         onClose={() => setCheckInOpen(false)}
         title={m.home.bodyCheckIn}
       >
-        <div className="divide-y divide-white/[0.06] pb-2">
-          <button
-            type="button"
-            onClick={() => setPadTarget('weight')}
-            className="w-full min-h-11 flex items-center justify-between text-left active:opacity-75"
-          >
-            <span className="text-[14px] text-ink-secondary">
-              {language === 'en' ? 'Weight today' : 'Gewicht heute'}
-            </span>
-            <span className="text-[16px] font-semibold text-white tabular-nums">
-              {todayMetric?.weightKg
-                ? `${formatWeight(todayMetric.weightKg)} kg`
-                : weightSummary.latestRawKg
-                  ? `${formatWeight(weightSummary.latestRawKg)} kg`
-                  : language === 'en'
-                    ? 'Log'
-                    : 'Eintragen'}
-            </span>
-          </button>
+        <div className="space-y-3 pb-2">
+          <div className="divide-y divide-white/[0.06]">
+            <button
+              type="button"
+              onClick={() => setPadTarget('weight')}
+              className="w-full min-h-11 flex items-center justify-between text-left active:opacity-75"
+            >
+              <span className="text-[14px] text-ink-secondary">{m.home.weightToday}</span>
+              <span className="text-[16px] font-semibold text-white tabular-nums">
+                {todayMetric?.weightKg
+                  ? `${formatWeight(todayMetric.weightKg)} kg`
+                  : weightSummary.latestRawKg
+                    ? `${formatWeight(weightSummary.latestRawKg)} kg`
+                    : m.home.logValue}
+              </span>
+            </button>
 
-          <button
-            type="button"
-            onClick={() => setPadTarget('waist')}
-            className="w-full min-h-11 flex items-center justify-between text-left active:opacity-75"
+            <button
+              type="button"
+              onClick={() => setPadTarget(focusMeasure)}
+              className="w-full min-h-11 flex items-center justify-between text-left active:opacity-75"
+            >
+              <span className="text-[14px] text-ink-secondary">
+                {getMeasureLabel(focusMeasure, language)} ({m.home.everyTwoToFourWeeks})
+              </span>
+              <span className="text-[16px] font-semibold text-white tabular-nums">
+                {(focusMeasure === 'waist'
+                  ? todayMetric?.waistCm
+                  : todayMetric?.extraMeasures?.[focusMeasure])
+                  ? `${formatWeight(
+                      (focusMeasure === 'waist'
+                        ? todayMetric?.waistCm
+                        : todayMetric?.extraMeasures?.[focusMeasure])!,
+                    )} cm`
+                  : latestFocusMeasureVal
+                    ? `${formatWeight(latestFocusMeasureVal)} cm`
+                    : focusMeasure === 'waist' && waistSummary.latestWaistCm
+                      ? `${formatWeight(waistSummary.latestWaistCm)} cm`
+                      : m.home.logValue}
+              </span>
+            </button>
+
+            {showDedicatedHipRow && (
+              <button
+                type="button"
+                onClick={() => setPadTarget('hip')}
+                className="w-full min-h-11 flex items-center justify-between text-left active:opacity-75"
+              >
+                <span className="text-[14px] text-ink-secondary">
+                  {getMeasureLabel('hip', language)}{' '}
+                  <span className="text-ink-tertiary">({m.common.optional})</span>
+                </span>
+                <span className="text-[16px] font-semibold text-white tabular-nums">
+                  {todayMetric?.extraMeasures?.hip
+                    ? `${formatWeight(todayMetric.extraMeasures.hip)} cm`
+                    : latestMeasureValue('hip')
+                      ? `${formatWeight(latestMeasureValue('hip')!)} cm`
+                      : m.home.logValue}
+                </span>
+              </button>
+            )}
+          </div>
+
+          <MotionDetails
+            className="rounded-2xl bg-white/[0.03] border border-white/[0.07]"
+            summaryClassName="flex items-center justify-between w-full cursor-pointer list-none px-3.5 py-2.5 text-[13.5px] font-medium text-ink-secondary hover:text-white transition"
+            summary={<>
+              <span>{m.home.moreMeasuresOptional}</span>
+              <ChevronDown className="h-4 w-4 text-ink-tertiary motion-details-chevron" />
+            </>}
           >
-            <span className="text-[14px] text-ink-secondary">
-              {getMeasureLabel(focusMeasure, language)}{' '}
-              {language === 'en' ? '(every 2–4 wks)' : '(alle 2–4 Wo.)'}
-            </span>
-            <span className="text-[16px] font-semibold text-white tabular-nums">
-              {(focusMeasure === 'waist'
-                ? todayMetric?.waistCm
-                : todayMetric?.extraMeasures?.[focusMeasure])
-                ? `${formatWeight(
-                    (focusMeasure === 'waist'
-                      ? todayMetric?.waistCm
-                      : todayMetric?.extraMeasures?.[focusMeasure])!,
-                  )} cm`
-                : latestFocusMeasureVal
-                  ? `${formatWeight(latestFocusMeasureVal)} cm`
-                  : focusMeasure === 'waist' && waistSummary.latestWaistCm
-                    ? `${formatWeight(waistSummary.latestWaistCm)} cm`
-                    : language === 'en'
-                      ? 'Log'
-                      : 'Eintragen'}
-            </span>
-          </button>
+            <div className="px-3.5 pb-1 divide-y divide-white/[0.06]">
+              {optionalCheckInMeasures.map((mKey) => {
+                const todayVal =
+                  mKey === 'waist' ? todayMetric?.waistCm : todayMetric?.extraMeasures?.[mKey];
+                const latestVal = latestMeasureValue(mKey);
+                return (
+                  <button
+                    key={mKey}
+                    type="button"
+                    onClick={() => setPadTarget(mKey)}
+                    className="w-full min-h-11 flex items-center justify-between text-left active:opacity-75"
+                  >
+                    <span className="text-[14px] text-ink-secondary">
+                      {getMeasureLabel(mKey, language)}
+                    </span>
+                    <span className="text-[15px] font-semibold text-white tabular-nums">
+                      {todayVal
+                        ? `${formatWeight(todayVal)} cm`
+                        : latestVal
+                          ? `${formatWeight(latestVal)} cm`
+                          : m.home.logValue}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          </MotionDetails>
         </div>
       </ModalSheet>
 
@@ -1530,25 +1586,29 @@ export const HomeView: React.FC<HomeViewProps> = ({
         open={padTarget !== null}
         title={
           padTarget === 'weight'
-            ? 'Morgengewicht (nüchtern)'
-            : `${focusMeasureMeta.label} (${focusMeasureMeta.tip})`
+            ? m.home.morningWeightTitle
+            : padTarget
+              ? language === 'en'
+                ? getMeasureLabel(padTarget, 'en')
+                : `${CIRCUMFERENCE_META[padTarget].label} (${CIRCUMFERENCE_META[padTarget].tip})`
+              : ''
         }
         unitLabel={padTarget === 'weight' ? 'kg' : 'cm'}
         initialValue={
           padTarget === 'weight'
             ? todayMetric?.weightKg ?? weightSummary.latestRawKg ?? 80
-            : (focusMeasure === 'waist'
-                ? todayMetric?.waistCm ?? waistSummary.latestWaistCm
-                : todayMetric?.extraMeasures?.[focusMeasure]) ??
-              latestFocusMeasureVal ??
-              85
+            : padTarget
+              ? (padTarget === 'waist'
+                  ? todayMetric?.waistCm ?? waistSummary.latestWaistCm
+                  : todayMetric?.extraMeasures?.[padTarget]) ??
+                latestMeasureValue(padTarget) ??
+                (padTarget === 'hip' ? 95 : padTarget === 'thigh' ? 56 : padTarget === 'arm' ? 32 : 85)
+              : 85
         }
         quickAdds={padTarget === 'weight' ? [0.1, 0.5, 1] : [0.5, 1, 2]}
         onConfirm={(val) => {
-          if (padTarget === 'weight') {
-            void handleSaveBodyMetric('weight', val);
-          } else if (padTarget === 'waist') {
-            void handleSaveBodyMetric(focusMeasure, val);
+          if (padTarget) {
+            void handleSaveBodyMetric(padTarget, val);
           }
         }}
         onClose={() => setPadTarget(null)}

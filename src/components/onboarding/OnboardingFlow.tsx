@@ -9,9 +9,11 @@ import {
   ChevronDown,
   ChevronLeft,
   ChevronRight,
+  ChevronUp,
   Layers,
   Minus,
   Plus,
+  Trash2,
   X,
 } from 'lucide-react';
 import { ModalSheet } from '../ui/ModalSheet';
@@ -36,6 +38,7 @@ import {
   catalog,
   clearSavedDrafts,
   dayText,
+  defaultSlotForExercise,
   describeExercise,
   evaluateDraft,
   examples,
@@ -54,9 +57,11 @@ import {
   measureTypes,
   minutes,
   places,
+  planNeedsStudioGear,
   practice,
   recoveryNotice,
   requiredGear,
+  requiredStudioGear,
   saveDrafts,
   slotPrescription,
   splitGear,
@@ -69,6 +74,7 @@ import {
   weekdays,
   weekProblem,
   type BodyForm,
+  type CustomUnitDraft,
   type DraftMap,
   type EquipmentStatus,
   type MeasureType,
@@ -105,8 +111,8 @@ type ActiveSheet =
   | null
   | { type: 'device'; id: string }
   | { type: 'swap'; slotId: string }
-  | { type: 'catalog' }
-  | { type: 'custom'; forSlotId?: string };
+  | { type: 'catalog'; unitIndex?: number }
+  | { type: 'custom'; forSlotId?: string; unitIndex?: number };
 
 function toggleItem<T>(list: T[], item: T): T[] {
   return list.includes(item) ? list.filter((x) => x !== item) : [...list, item];
@@ -643,8 +649,8 @@ export const OnboardingFlow: React.FC<OnboardingFlowProps> = ({
                     </span>
                     <span className="block text-[12px] text-ink-secondary">
                       {isEn
-                        ? '8 proven splits · incl. Torso/Limbs, PPL & Glutes'
-                        : '8 geprüfte Pläne · inkl. Torso/Limbs, PPL & Glutes'}
+                        ? '10 proven splits · studio & home plans'
+                        : '10 geprüfte Pläne · Studio & Zuhause'}
                     </span>
                   </span>
                   <ArrowRight className="h-4 w-4 text-ink-tertiary shrink-0" />
@@ -698,7 +704,7 @@ export const OnboardingFlow: React.FC<OnboardingFlowProps> = ({
             correction={isCorrection}
             onNext={() => {
               const home = d.place === places[1] || d.studio === 'Nein';
-              if (home) {
+              if (home && d.frequency !== 3) {
                 goFreeFromHome();
               } else if (isCorrection) {
                 back();
@@ -718,8 +724,20 @@ export const OnboardingFlow: React.FC<OnboardingFlowProps> = ({
             patch={patch}
             correction={isCorrection}
             onNext={() => {
-              if (isCorrection) back();
-              else go('gear');
+              if (isCorrection) {
+                back();
+                return;
+              }
+              const effectivePlace =
+                d.place === places[2] && d.studio === 'Nein' ? places[1] : d.place;
+              const nextPlan = buildTemplatePlan(
+                guidedTemplate(d.frequency, d.goal, effectivePlace),
+              );
+              if (planNeedsStudioGear(nextPlan)) {
+                go('gear');
+              } else {
+                go('summary');
+              }
             }}
             onTemplates={() => go('templates')}
             onFree={() => go('edit', 'free')}
@@ -789,6 +807,8 @@ export const OnboardingFlow: React.FC<OnboardingFlowProps> = ({
                 ? ([
                     'glute_three',
                     'glute_four',
+                    'home_glute_core',
+                    'home_full_body',
                     'upper_lower',
                     'two',
                     'three',
@@ -874,8 +894,8 @@ export const OnboardingFlow: React.FC<OnboardingFlowProps> = ({
             d={d}
             evaluated={evaluated}
             patch={patch}
-            onOpenCatalog={() => setSheet({ type: 'catalog' })}
-            onOpenCustom={() => setSheet({ type: 'custom' })}
+            onOpenCatalog={(unitIndex) => setSheet({ type: 'catalog', unitIndex })}
+            onOpenCustom={(unitIndex) => setSheet({ type: 'custom', unitIndex })}
             onOpenSwap={(slotId) => setSheet({ type: 'swap', slotId })}
             onOpenSummary={() => go('summary')}
             onPreview={() => go('result')}
@@ -913,6 +933,7 @@ export const OnboardingFlow: React.FC<OnboardingFlowProps> = ({
       {sheet?.type === 'catalog' && (
         <CatalogPickerSheet
           d={d}
+          unitIndex={sheet.unitIndex}
           patch={patch}
           onClose={() => setSheet(null)}
         />
@@ -922,6 +943,7 @@ export const OnboardingFlow: React.FC<OnboardingFlowProps> = ({
         <CustomExerciseSheet
           d={d}
           forSlotId={sheet.forSlotId}
+          unitIndex={sheet.unitIndex}
           patch={patch}
           onClose={() => setSheet(null)}
         />
@@ -1217,15 +1239,18 @@ function WeekStep({
 }) {
   const issue = weekProblem(d);
   const home = d.place === places[1] || d.studio === 'Nein';
+  const homeGuidedReady = home && d.frequency === 3 && !issue;
   const unsupported =
-    home || (d.frequency > 0 && ![2, 3, 4].includes(d.frequency)) || d.duration === 30;
+    (home && d.frequency !== 3) ||
+    (!home && d.frequency > 0 && ![2, 3, 4].includes(d.frequency)) ||
+    d.duration === 30;
 
   return (
     <div className="space-y-5 pb-6">
       <div>
         <h1 className="text-[28px] font-bold tracking-tight text-white">Deine Woche</h1>
         <p className="text-[14px] text-ink-secondary mt-1">
-          Für zwei bis vier Studiotage ab 45 Minuten. Zu Hause kannst du frei planen.
+          Studio: 2–6 Tage. Zuhause: 3 Tage mit geprüfter Matte-/Kurzhantel-Vorlage oder frei planen.
         </p>
       </div>
 
@@ -1270,14 +1295,23 @@ function WeekStep({
         <WeekdayPicker d={d} patch={patch} />
       </div>
 
-      {home ? (
+      {home && d.frequency !== 3 ? (
         <div className="apple-surface rounded-[22px] p-4 space-y-4">
           <p className="text-[13px] leading-relaxed text-ink-secondary">
-            Für zu Hause gibt es noch keine geprüfte Vorlage. Wähle deine Ausstattung und erstelle
-            einen freien Plan.
+            Für zu Hause haben wir geprüfte 3-Tage-Vorlagen — oder wähle deine Ausstattung und
+            erstelle einen eigenen Plan.
           </p>
           <ExtraKitSection d={d} patch={patch} />
         </div>
+      ) : home && issue ? (
+        <p className="rounded-2xl border border-white/[0.08] bg-white/[0.04] px-3.5 py-2.5 text-[13px] text-status-warn/90">
+          {issue}
+        </p>
+      ) : homeGuidedReady ? (
+        <p className="rounded-2xl border border-white/[0.08] bg-white/[0.04] px-3.5 py-2.5 text-[13px] text-ink-secondary">
+          Für zu Hause haben wir 2 geprüfte Vorlagen (Ganzkörper &amp; Glutes/Core) — ohne
+          Studio-Geräte.
+        </p>
       ) : (
         (unsupported || d.days.length > 0) &&
         issue && (
@@ -1289,14 +1323,18 @@ function WeekStep({
 
       <button
         type="button"
-        disabled={!home && Boolean(issue)}
+        disabled={home && d.frequency === 3 ? Boolean(issue) : !home && Boolean(issue)}
         onClick={onNext}
         className="w-full h-[52px] rounded-full bg-white text-black text-[16px] font-semibold disabled:opacity-35 active:scale-[0.985] transition"
       >
-        {home ? 'Frei planen' : correction ? 'Fertig' : 'Weiter'}
+        {home && d.frequency !== 3
+          ? 'Frei planen'
+          : correction
+            ? 'Fertig'
+            : 'Weiter'}
       </button>
 
-      {!home && <AltPathLinks onTemplates={onTemplates} onFree={onFree} />}
+      {(!home || d.frequency === 3) && <AltPathLinks onTemplates={onTemplates} onFree={onFree} />}
     </div>
   );
 }
@@ -1381,9 +1419,29 @@ function GearStep({
   onFree: () => void;
 }) {
   const { plan, conflicts } = evaluateDraft(d);
-  const templateKeysForGear = requiredGear(
-    buildTemplatePlan(guidedTemplate(d.frequency, d.goal)),
-  ).filter((k) => Object.hasOwn(gear, k));
+  const effectivePlace = d.place === places[2] && d.studio === 'Nein' ? places[1] : d.place;
+  const templateKeysForGear = requiredStudioGear(
+    buildTemplatePlan(guidedTemplate(d.frequency, d.goal, effectivePlace)),
+  );
+  if (templateKeysForGear.length === 0) {
+    return (
+      <div className="space-y-4 pb-6">
+        <div>
+          <h1 className="text-[28px] font-bold tracking-tight text-white">Keine Studio-Geräte nötig</h1>
+          <p className="text-[14px] text-ink-secondary mt-1">
+            Dein gewählter Plan funktioniert komplett mit Matte, Körpergewicht oder Kurzhanteln.
+          </p>
+        </div>
+        <button
+          type="button"
+          onClick={onNext}
+          className="w-full h-[52px] rounded-full bg-white text-black text-[16px] font-semibold active:scale-[0.985] transition"
+        >
+          {correction ? 'Fertig' : 'Angaben prüfen'}
+        </button>
+      </div>
+    );
+  }
   const pending = templateKeysForGear.filter((k) => !d.available[k]);
   const extra = [
     ...new Set([
@@ -1687,8 +1745,9 @@ function SummaryStep({
 }) {
   const { conflicts } = evaluated;
   const problem = weekProblem(d);
-  const devices = requiredGear(buildTemplatePlan(guidedTemplate(d.frequency, d.goal))).filter((k) =>
-    Object.hasOwn(gear, k),
+  const effectivePlace = d.place === places[2] && d.studio === 'Nein' ? places[1] : d.place;
+  const devices = requiredStudioGear(
+    buildTemplatePlan(guidedTemplate(d.frequency, d.goal, effectivePlace)),
   );
   const openDevices = devices.filter((k) => !d.available[k]);
   const proposed = d.frequency > 0 ? examples[Math.min(6, d.frequency - 1)] : undefined;
@@ -1715,7 +1774,7 @@ function SummaryStep({
     { title: '3D-Körperform', info: d.bodyForm, onClick: onEditStyle },
   ];
 
-  if (!problem) {
+  if (!problem && devices.length > 0) {
     summaryRows.push({
       title: 'Ausstattung',
       info: openDevices.length
@@ -2144,6 +2203,99 @@ function ResultStep({
   );
 }
 
+const REP_RANGE_PRESETS: Array<[number, number]> = [
+  [6, 10],
+  [8, 12],
+  [10, 15],
+  [12, 16],
+];
+
+const TIME_RANGE_PRESETS: Array<[number, number]> = [
+  [20, 40],
+  [30, 60],
+  [45, 90],
+];
+
+const MUSCLE_FILTER_CHIPS: Array<{ id: string; label: string }> = [
+  { id: 'all', label: 'Alle' },
+  { id: 'chest', label: 'Brust' },
+  { id: 'back', label: 'Rücken' },
+  { id: 'shoulders', label: 'Schultern' },
+  { id: 'arms', label: 'Arme' },
+  { id: 'legs', label: 'Beine' },
+  { id: 'glutes', label: 'Gesäß' },
+  { id: 'core', label: 'Core' },
+  { id: 'home', label: 'Zuhause' },
+];
+
+const HOME_EXERCISE_IDS = new Set([
+  'glute_bridge_floor',
+  'single_leg_glute_bridge',
+  'dead_bug',
+  'db_floor_press',
+  'db_bent_over_row',
+  'bulgarian_split_squat',
+  'push_up',
+  'plank',
+  'goblet_squat',
+  'db_rdl',
+  'db_lunges',
+  'one_arm_db_row',
+  'db_lateral_raise',
+  'db_hammer_curl',
+  'arnold_press',
+  'step_up_db',
+  'reverse_crunch',
+  'chest_fly_db',
+  'flat_db_press',
+  'db_incline_press',
+  'seated_db_shoulder_press',
+  'incline_db_curl',
+  'incline_db_lateral_raise',
+  'incline_skullcrusher',
+  'shrugs_db',
+]);
+
+function matchesMuscleFilter(id: string, primaryMuscle: MuscleGroup | undefined, filter: string): boolean {
+  if (filter === 'all') return true;
+  if (filter === 'home') return HOME_EXERCISE_IDS.has(id);
+  if (!primaryMuscle) return false;
+  switch (filter) {
+    case 'chest':
+      return primaryMuscle === 'chest' || primaryMuscle === 'chest_upper';
+    case 'back':
+      return primaryMuscle === 'lats' || primaryMuscle === 'upper_back';
+    case 'shoulders':
+      return primaryMuscle === 'front_delts' || primaryMuscle === 'side_delts' || primaryMuscle === 'rear_delts';
+    case 'arms':
+      return primaryMuscle === 'biceps' || primaryMuscle === 'triceps';
+    case 'legs':
+      return primaryMuscle === 'quads' || primaryMuscle === 'hamstrings' || primaryMuscle === 'adductors' || primaryMuscle === 'calves';
+    case 'glutes':
+      return primaryMuscle === 'glutes';
+    case 'core':
+      return primaryMuscle === 'abs';
+    default:
+      return true;
+  }
+}
+
+function getNormalizedCustomUnits(d: OnboardingDraft): CustomUnitDraft[] {
+  if (d.customUnits && d.customUnits.length > 0) return d.customUnits;
+  return [
+    {
+      id: 'unit_1',
+      name: d.names.U1 ?? 'Tag A',
+      shortCode: d.shortCodes?.U1,
+      slots: (d.exercises ?? []).map((id) => defaultSlotForExercise(id, d.custom[id]?.measure)),
+    },
+  ];
+}
+
+function unitLabelAt(idx: number): string {
+  return `Tag ${String.fromCharCode(65 + idx)}`;
+}
+
 function EditorStep({
   d,
   evaluated,
@@ -2157,8 +2309,8 @@ function EditorStep({
   d: OnboardingDraft;
   evaluated: ReturnType<typeof evaluateDraft>;
   patch: (u: Partial<OnboardingDraft>) => void;
-  onOpenCatalog: () => void;
-  onOpenCustom: () => void;
+  onOpenCatalog: (unitIndex?: number) => void;
+  onOpenCustom: (unitIndex?: number) => void;
   onOpenSwap: (slotId: string) => void;
   onOpenSummary: () => void;
   onPreview: () => void;
@@ -2166,6 +2318,111 @@ function EditorStep({
   const { m } = useI18n();
   const { plan, issue } = evaluated;
   const free = d.kind === 'free';
+
+  const customUnits = free ? getNormalizedCustomUnits(d) : [];
+
+  const updateCustomUnits = (nextUnits: CustomUnitDraft[]) => {
+    const nextNames = { ...d.names };
+    const nextShortCodes = { ...d.shortCodes };
+    nextUnits.forEach((u, i) => {
+      nextNames[`U${i + 1}`] = u.name;
+      if (u.shortCode) nextShortCodes[`U${i + 1}`] = u.shortCode;
+      else delete nextShortCodes[`U${i + 1}`];
+    });
+    const firstSlots = nextUnits[0]?.slots ?? [];
+    patch({
+      customUnits: nextUnits,
+      names: nextNames,
+      shortCodes: nextShortCodes,
+      exercises: firstSlots.map((s) => s.exerciseId),
+    });
+  };
+
+  const handleAddUnit = () => {
+    if (customUnits.length >= 6) return;
+    hapticSelection();
+    const nextIdx = customUnits.length;
+    const nextUnits: CustomUnitDraft[] = [
+      ...customUnits,
+      {
+        id: `unit_${Date.now()}_${nextIdx}`,
+        name: unitLabelAt(nextIdx),
+        slots: [],
+      },
+    ];
+    updateCustomUnits(nextUnits);
+  };
+
+  const handleMoveUnit = (idx: number, dir: -1 | 1) => {
+    const target = idx + dir;
+    if (target < 0 || target >= customUnits.length) return;
+    hapticSelection();
+    const copy = [...customUnits];
+    const [item] = copy.splice(idx, 1);
+    copy.splice(target, 0, item);
+    updateCustomUnits(copy);
+  };
+
+  const handleRemoveUnit = (idx: number) => {
+    if (customUnits.length <= 1) return;
+    hapticSelection();
+    const copy = customUnits.filter((_, i) => i !== idx);
+    updateCustomUnits(copy);
+  };
+
+  const handleCycleRepRange = (unitIdx: number, slotIdx: number) => {
+    hapticSelection();
+    const unit = customUnits[unitIdx];
+    const slot = unit?.slots[slotIdx];
+    if (!unit || !slot) return;
+    const isTime = slot.exerciseId === 'plank' || d.custom[slot.exerciseId]?.measure === 'time';
+    const presets = isTime ? TIME_RANGE_PRESETS : REP_RANGE_PRESETS;
+    const currentIdx = presets.findIndex(
+      ([min, max]) => min === slot.minReps && max === slot.maxReps,
+    );
+    const [nextMin, nextMax] = presets[(currentIdx + 1) % presets.length];
+    const nextUnits = customUnits.map((u, ui) =>
+      ui !== unitIdx
+        ? u
+        : {
+            ...u,
+            slots: u.slots.map((s, si) =>
+              si !== slotIdx ? s : { ...s, minReps: nextMin, maxReps: nextMax },
+            ),
+          },
+    );
+    updateCustomUnits(nextUnits);
+  };
+
+  const handleStepSets = (unitIdx: number, slotIdx: number, delta: number) => {
+    hapticSelection();
+    const nextUnits = customUnits.map((u, ui) =>
+      ui !== unitIdx
+        ? u
+        : {
+            ...u,
+            slots: u.slots.map((s, si) =>
+              si !== slotIdx
+                ? s
+                : { ...s, targetSets: Math.min(8, Math.max(1, s.targetSets + delta)) },
+            ),
+          },
+    );
+    updateCustomUnits(nextUnits);
+  };
+
+  const handleRemoveSlot = (unitIdx: number, slotIdx: number) => {
+    hapticSelection();
+    const nextUnits = customUnits.map((u, ui) =>
+      ui !== unitIdx
+        ? u
+        : {
+            ...u,
+            slots: u.slots.filter((_, si) => si !== slotIdx),
+          },
+    );
+    updateCustomUnits(nextUnits);
+  };
 
   return (
     <div className="space-y-4 pb-8">
@@ -2182,7 +2439,7 @@ function EditorStep({
             type="text"
             value={plan.name}
             onChange={(e) => patch({ names: { ...d.names, plan: e.target.value } })}
-            placeholder="z. B. Mein Ganzkörper-Plan"
+            placeholder="z. B. Mein Trainingsplan"
             className="w-full rounded-xl bg-white/[0.055] px-3.5 py-2.5 text-[16px] text-white placeholder:text-ink-tertiary focus:outline-none focus:ring-1 focus:ring-white/25"
           />
         </label>
@@ -2201,118 +2458,260 @@ function EditorStep({
         )}
       </div>
 
-      {plan.units.map((u) => {
-        const autoBadge = getTemplateShortCode(u.name || u.code);
-        return (
-          <section key={u.code} className="apple-surface rounded-[22px] p-4 space-y-2.5">
-            <div className="grid grid-cols-[1fr_76px] gap-2 items-end">
-              <label className="block space-y-1.5 min-w-0">
-                <span className="text-[11px] font-semibold uppercase tracking-wider text-ink-tertiary">
-                  {free ? 'Name der Einheit' : `Einheit ${u.code}`}
-                </span>
-                <input
-                  type="text"
-                  value={u.name}
-                  onChange={(e) => patch({ names: { ...d.names, [u.code]: e.target.value } })}
-                  placeholder="z. B. Ganzkörper A"
-                  className="w-full rounded-xl bg-white/[0.055] px-3.5 py-2.5 text-[16px] text-white placeholder:text-ink-tertiary focus:outline-none focus:ring-1 focus:ring-white/25"
-                />
-              </label>
-
-              <label className="block space-y-1.5">
-                <span className="text-[11px] font-semibold uppercase tracking-wider text-ink-tertiary">
-                  Kürzel
-                </span>
-                <input
-                  type="text"
-                  maxLength={3}
-                  value={d.shortCodes?.[u.code] ?? ''}
-                  onChange={(e) =>
-                    patch({
-                      shortCodes: {
-                        ...d.shortCodes,
-                        [u.code]: e.target.value.toUpperCase().replace(/\s+/g, ''),
-                      },
-                    })
-                  }
-                  placeholder={autoBadge}
-                  aria-label={`Kürzel für ${u.name || u.code}`}
-                  className="w-full rounded-xl bg-white/[0.055] px-2 py-2.5 text-center text-[16px] font-semibold uppercase text-white placeholder:text-ink-tertiary tabular-nums focus:outline-none focus:ring-1 focus:ring-white/25"
-                />
-              </label>
-            </div>
-            <p className="text-[11.5px] text-ink-tertiary">
-              Für den Wochenkalender (leer = „{autoBadge}“).
-              {free ? ' Wiederholt sich an allen gewählten Tagen · Start mit 2 Sätzen, 90 s Pause.' : ''}
-            </p>
-            {!free && (
-              <div className="-mx-4 -mb-4 border-t border-white/[0.06]">
-                <UnitAccordion unit={u} d={d} editable onOpenSwap={onOpenSwap} />
-              </div>
-            )}
-          </section>
-        );
-      })}
-
-      {free && (
+      {free ? (
         <>
-          <MotionDetails className="apple-surface rounded-[20px] p-4" summaryClassName="flex items-center justify-between cursor-pointer list-none text-[14px] font-semibold text-white w-full" summary={<>
+          <div className="space-y-3">
+            {customUnits.map((unit, uIdx) => {
+              const autoBadge = getTemplateShortCode(unit.name || unitLabelAt(uIdx));
+              return (
+                <section key={unit.id} className="apple-surface rounded-[22px] p-4 space-y-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[11px] font-semibold uppercase tracking-wider text-ink-tertiary">
+                      Einheit {uIdx + 1} von {customUnits.length}
+                    </span>
+                    <div className="flex items-center gap-1">
+                      <button
+                        type="button"
+                        disabled={uIdx === 0}
+                        aria-label="Einheit nach oben verschieben"
+                        onClick={() => handleMoveUnit(uIdx, -1)}
+                        className="h-7 w-7 rounded-full bg-white/[0.06] flex items-center justify-center text-white/80 disabled:opacity-25 active:scale-90 transition"
+                      >
+                        <ChevronUp className="h-3.5 w-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        disabled={uIdx === customUnits.length - 1}
+                        aria-label="Einheit nach unten verschieben"
+                        onClick={() => handleMoveUnit(uIdx, 1)}
+                        className="h-7 w-7 rounded-full bg-white/[0.06] flex items-center justify-center text-white/80 disabled:opacity-25 active:scale-90 transition"
+                      >
+                        <ChevronDown className="h-3.5 w-3.5" />
+                      </button>
+                      {customUnits.length > 1 && (
+                        <button
+                          type="button"
+                          aria-label="Einheit löschen"
+                          onClick={() => handleRemoveUnit(uIdx)}
+                          className="h-7 w-7 rounded-full bg-white/[0.06] flex items-center justify-center text-ink-secondary hover:text-accent-red active:scale-90 transition"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
+                      )}
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-[1fr_76px] gap-2 items-end">
+                    <label className="block space-y-1 min-w-0">
+                      <span className="text-[11px] font-semibold uppercase tracking-wider text-ink-tertiary">
+                        Name der Einheit
+                      </span>
+                      <input
+                        type="text"
+                        value={unit.name}
+                        onChange={(e) => {
+                          const nextUnits = customUnits.map((u, i) =>
+                            i === uIdx ? { ...u, name: e.target.value } : u,
+                          );
+                          updateCustomUnits(nextUnits);
+                        }}
+                        placeholder={unitLabelAt(uIdx)}
+                        className="w-full rounded-xl bg-white/[0.055] px-3.5 py-2.5 text-[16px] text-white placeholder:text-ink-tertiary focus:outline-none focus:ring-1 focus:ring-white/25"
+                      />
+                    </label>
+
+                    <label className="block space-y-1">
+                      <span className="text-[11px] font-semibold uppercase tracking-wider text-ink-tertiary">
+                        Kürzel
+                      </span>
+                      <input
+                        type="text"
+                        maxLength={3}
+                        value={unit.shortCode ?? ''}
+                        onChange={(e) => {
+                          const val = e.target.value.toUpperCase().replace(/\s+/g, '');
+                          const nextUnits = customUnits.map((u, i) =>
+                            i === uIdx ? { ...u, shortCode: val || undefined } : u,
+                          );
+                          updateCustomUnits(nextUnits);
+                        }}
+                        placeholder={autoBadge}
+                        aria-label={`Kürzel für ${unit.name || unitLabelAt(uIdx)}`}
+                        className="w-full rounded-xl bg-white/[0.055] px-2 py-2.5 text-center text-[16px] font-semibold uppercase text-white placeholder:text-ink-tertiary tabular-nums focus:outline-none focus:ring-1 focus:ring-white/25"
+                      />
+                    </label>
+                  </div>
+
+                  {unit.slots.length > 0 && (
+                    <div className="-mx-4 border-t border-white/[0.06] divide-y divide-white/[0.05]">
+                      {unit.slots.map((slot, sIdx) => {
+                        const info = describeExercise(d, slot.exerciseId);
+                        const isTime =
+                          slot.exerciseId === 'plank' ||
+                          d.custom[slot.exerciseId]?.measure === 'time';
+                        return (
+                          <div
+                            key={`${slot.exerciseId}_${sIdx}`}
+                            className="px-4 py-2.5 flex items-center justify-between gap-2"
+                          >
+                            <div className="min-w-0 flex-1">
+                              <span className="block text-[13.5px] font-medium text-white truncate">
+                                {info.name}
+                              </span>
+                              <span className="block text-[11.5px] text-ink-secondary truncate">
+                                {exerciseDetail(d, slot.exerciseId) ?? info.muscle}
+                              </span>
+                            </div>
+
+                            <div className="flex items-center gap-1.5 shrink-0">
+                              <div className="inline-flex items-center rounded-full bg-white/[0.06] border border-white/[0.08]">
+                                <button
+                                  type="button"
+                                  aria-label="Weniger Sätze"
+                                  onClick={() => handleStepSets(uIdx, sIdx, -1)}
+                                  className="h-7 w-6 flex items-center justify-center text-white/80 active:scale-90"
+                                >
+                                  <Minus className="h-3 w-3" />
+                                </button>
+                                <span className="text-[12px] font-semibold text-white tabular-nums min-w-[14px] text-center">
+                                  {slot.targetSets}
+                                </span>
+                                <button
+                                  type="button"
+                                  aria-label="Mehr Sätze"
+                                  onClick={() => handleStepSets(uIdx, sIdx, 1)}
+                                  className="h-7 w-6 flex items-center justify-center text-white/80 active:scale-90"
+                                >
+                                  <Plus className="h-3 w-3" />
+                                </button>
+                              </div>
+
+                              <button
+                                type="button"
+                                onClick={() => handleCycleRepRange(uIdx, sIdx)}
+                                aria-label="Wiederholungsbereich ändern"
+                                className="h-7 px-2 rounded-full bg-white/[0.06] border border-white/[0.08] text-[11.5px] font-semibold text-white tabular-nums active:scale-95 transition"
+                              >
+                                {slot.minReps}–{slot.maxReps}
+                                {isTime ? ' s' : ''}
+                              </button>
+
+                              <button
+                                type="button"
+                                aria-label={`${info.name} entfernen`}
+                                onClick={() => handleRemoveSlot(uIdx, sIdx)}
+                                className="h-7 w-7 rounded-full flex items-center justify-center text-ink-tertiary hover:text-white active:scale-90"
+                              >
+                                <X className="h-3.5 w-3.5" />
+                              </button>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+
+                  <div className="flex items-center gap-2 pt-0.5">
+                    <button
+                      type="button"
+                      onClick={() => onOpenCatalog(uIdx)}
+                      className="flex-1 h-10 rounded-full text-[13.5px] font-semibold flex items-center justify-center gap-1.5 active:scale-[0.985] transition"
+                      style={{
+                        backgroundColor: 'rgba(var(--app-action-rgb, 126, 178, 232), 0.16)',
+                        border: '1px solid rgba(var(--app-action-rgb, 126, 178, 232), 0.4)',
+                        color: '#ffffff',
+                      }}
+                    >
+                      <Plus className="h-3.5 w-3.5" style={{ color: 'var(--app-action)' }} />
+                      Übung wählen{unit.slots.length > 0 ? ` (${unit.slots.length})` : ''}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onOpenCustom(uIdx)}
+                      className="h-10 px-3.5 rounded-full bg-white/[0.06] border border-white/[0.09] text-[12.5px] font-medium text-white/85 active:scale-[0.985] transition"
+                    >
+                      + Eigene
+                    </button>
+                  </div>
+                </section>
+              );
+            })}
+
+            {customUnits.length < 6 && (
+              <button
+                type="button"
+                onClick={handleAddUnit}
+                className="w-full h-11 rounded-full border border-dashed border-white/[0.18] bg-white/[0.03] text-[13.5px] font-semibold text-white/90 flex items-center justify-center gap-1.5 active:scale-[0.985] transition"
+              >
+                <Plus className="h-4 w-4" />
+                Einheit hinzufügen ({customUnits.length}/6)
+              </button>
+            )}
+          </div>
+
+          <MotionDetails
+            className="apple-surface rounded-[20px] p-4"
+            summaryClassName="flex items-center justify-between cursor-pointer list-none text-[14px] font-semibold text-white w-full"
+            summary={<>
               <span>Ausstattung · {d.kit.length}</span>
               <ChevronDown className="h-4 w-4 text-ink-secondary" />
-             </>}>
+            </>}
+          >
             <div className="pt-3">
               <ExtraKitSection d={d} patch={patch} />
             </div>
           </MotionDetails>
-
-          {d.exercises.length > 0 && (
-            <div className="apple-surface rounded-[20px] divide-y divide-white/[0.06]">
-              {d.exercises.map((id) => (
-                <button
-                  key={id}
-                  type="button"
-                  aria-label={`${describeExercise(d, id).name} entfernen`}
-                  onClick={() => patch({ exercises: toggleItem(d.exercises, id) })}
-                  className="w-full px-4 py-3 flex items-center justify-between gap-2 text-left"
-                >
-                  <span className="min-w-0">
-                    <span className="block text-[14px] font-medium text-white truncate">
-                      {describeExercise(d, id).name}
-                    </span>
-                    <span className="block text-[12px] text-ink-secondary">
-                      {exerciseDetail(d, id) ?? describeExercise(d, id).muscle}
-                    </span>
-                  </span>
-                  <Minus className="h-4 w-4 text-ink-tertiary shrink-0" />
-                </button>
-              ))}
-            </div>
-          )}
-
-          <div className="space-y-2">
-            <button
-              type="button"
-              onClick={onOpenCatalog}
-              className="w-full h-12 rounded-full text-[15px] font-semibold flex items-center justify-center gap-1.5 active:scale-[0.985] transition"
-              style={{
-                backgroundColor: 'rgba(var(--app-action-rgb, 126, 178, 232), 0.16)',
-                border: '1px solid rgba(var(--app-action-rgb, 126, 178, 232), 0.4)',
-                color: '#ffffff',
-              }}
-            >
-              <Plus className="h-4 w-4" style={{ color: 'var(--app-action)' }} />
-              Übungen wählen{d.exercises.length > 0 ? ` (${d.exercises.length})` : ''}
-            </button>
-            <button
-              type="button"
-              onClick={onOpenCustom}
-              className="w-full py-2 text-[13px] font-medium text-ink-secondary hover:text-white flex items-center justify-center gap-1 transition"
-            >
-              <Plus className="h-3.5 w-3.5" />
-              Eigene Übung anlegen
-            </button>
-          </div>
         </>
+      ) : (
+        plan.units.map((u) => {
+          const autoBadge = getTemplateShortCode(u.name || u.code);
+          return (
+            <section key={u.code} className="apple-surface rounded-[22px] p-4 space-y-2.5">
+              <div className="grid grid-cols-[1fr_76px] gap-2 items-end">
+                <label className="block space-y-1.5 min-w-0">
+                  <span className="text-[11px] font-semibold uppercase tracking-wider text-ink-tertiary">
+                    Einheit {u.code}
+                  </span>
+                  <input
+                    type="text"
+                    value={u.name}
+                    onChange={(e) => patch({ names: { ...d.names, [u.code]: e.target.value } })}
+                    placeholder="z. B. Ganzkörper A"
+                    className="w-full rounded-xl bg-white/[0.055] px-3.5 py-2.5 text-[16px] text-white placeholder:text-ink-tertiary focus:outline-none focus:ring-1 focus:ring-white/25"
+                  />
+                </label>
+
+                <label className="block space-y-1.5">
+                  <span className="text-[11px] font-semibold uppercase tracking-wider text-ink-tertiary">
+                    Kürzel
+                  </span>
+                  <input
+                    type="text"
+                    maxLength={3}
+                    value={d.shortCodes?.[u.code] ?? ''}
+                    onChange={(e) =>
+                      patch({
+                        shortCodes: {
+                          ...d.shortCodes,
+                          [u.code]: e.target.value.toUpperCase().replace(/\s+/g, ''),
+                        },
+                      })
+                    }
+                    placeholder={autoBadge}
+                    aria-label={`Kürzel für ${u.name || u.code}`}
+                    className="w-full rounded-xl bg-white/[0.055] px-2 py-2.5 text-center text-[16px] font-semibold uppercase text-white placeholder:text-ink-tertiary tabular-nums focus:outline-none focus:ring-1 focus:ring-white/25"
+                  />
+                </label>
+              </div>
+              <p className="text-[11.5px] text-ink-tertiary">
+                Für den Wochenkalender (leer = „{autoBadge}“).
+              </p>
+              <div className="-mx-4 -mb-4 border-t border-white/[0.06]">
+                <UnitAccordion unit={u} d={d} editable onOpenSwap={onOpenSwap} />
+              </div>
+            </section>
+          );
+        })
       )}
 
       {issue && (
@@ -2778,25 +3177,68 @@ function SwapAlternativeSheet({
 
 function CatalogPickerSheet({
   d,
+  unitIndex = 0,
   patch,
   onClose,
 }: {
   d: OnboardingDraft;
+  unitIndex?: number;
   patch: (u: Partial<OnboardingDraft>) => void;
   onClose: () => void;
 }) {
   const [mode, setMode] = useState<'list' | 'custom'>('list');
   const [query, setQuery] = useState('');
+  const [muscleFilter, setMuscleFilter] = useState<string>('all');
   const q = query.trim().toLowerCase();
+
+  const customUnits = getNormalizedCustomUnits(d);
+  const safeIdx = Math.min(Math.max(0, unitIndex), Math.max(0, customUnits.length - 1));
+  const activeUnit = customUnits[safeIdx];
+  const selectedIds = activeUnit ? activeUnit.slots.map((s) => s.exerciseId) : d.exercises;
+
   const entries = [
-    ...Object.keys(d.custom).map((id) => [id, describeExercise(d, id)] as const),
-    ...catalog.entries(),
-  ].filter(([, e]) => `${e.name} ${e.muscle}`.toLowerCase().includes(q));
+    ...Object.keys(d.custom).map((id) => ({
+      id,
+      entry: describeExercise(d, id),
+      primaryMuscle: d.custom[id]?.muscle,
+    })),
+    ...[...catalog.entries()].map(([id, entry]) => ({
+      id,
+      entry,
+      primaryMuscle: entry.primaryMuscle,
+    })),
+  ].filter(
+    ({ id, entry, primaryMuscle }) =>
+      matchesMuscleFilter(id, primaryMuscle, muscleFilter) &&
+      `${entry.name} ${entry.muscle}`.toLowerCase().includes(q),
+  );
+
+  const handleToggleExercise = (id: string) => {
+    hapticSelection();
+    const isSelected = selectedIds.includes(id);
+    const nextUnits = customUnits.map((u, i) => {
+      if (i !== safeIdx) return u;
+      return {
+        ...u,
+        slots: isSelected
+          ? u.slots.filter((s) => s.exerciseId !== id)
+          : [...u.slots, defaultSlotForExercise(id, d.custom[id]?.measure)],
+      };
+    });
+    patch({
+      customUnits: nextUnits,
+      exercises: nextUnits[0]?.slots.map((s) => s.exerciseId) ?? [],
+    });
+  };
 
   return (
     <ModalSheet
       open
-      title={mode === 'custom' ? 'Eigene Übung erstellen' : 'Übungen auswählen'}
+      title={
+        mode === 'custom'
+          ? 'Eigene Übung erstellen'
+          : `Übungen · ${activeUnit?.name || unitLabelAt(safeIdx)}`
+      }
       onClose={onClose}
     >
       {mode === 'custom' ? (
@@ -2811,6 +3253,7 @@ function CatalogPickerSheet({
           </button>
           <CustomExerciseForm
             d={d}
+            unitIndex={safeIdx}
             initialName={query.trim()}
             patch={patch}
             onDone={() => {
@@ -2830,12 +3273,42 @@ function CatalogPickerSheet({
             className="w-full rounded-xl bg-white/[0.06] px-3 py-2.5 text-[16px] text-white placeholder:text-ink-tertiary"
           />
 
+          <div
+            className="flex gap-1.5 overflow-x-auto pb-1 -mx-1 px-1 no-scrollbar"
+            role="group"
+            aria-label="Muskelgruppen-Filter"
+          >
+            {MUSCLE_FILTER_CHIPS.map((chip) => {
+              const active = muscleFilter === chip.id;
+              return (
+                <button
+                  key={chip.id}
+                  type="button"
+                  aria-pressed={active}
+                  onClick={() => {
+                    hapticSelection();
+                    setMuscleFilter(chip.id);
+                  }}
+                  className="shrink-0 h-8 px-3 rounded-full text-[12.5px] font-medium transition active:scale-95"
+                  style={{
+                    backgroundColor: active
+                      ? 'var(--app-action)'
+                      : 'rgba(255, 255, 255, 0.06)',
+                    color: active ? '#0b0c0f' : 'rgba(255, 255, 255, 0.78)',
+                  }}
+                >
+                  {chip.label}
+                </button>
+              );
+            })}
+          </div>
+
           <button
             type="button"
             onClick={onClose}
             className="w-full h-11 rounded-full bg-white text-black text-[15px] font-semibold"
           >
-            Fertig · {d.exercises.length} ausgewählt
+            Fertig · {selectedIds.length} ausgewählt
           </button>
 
           <div className="max-h-[40dvh] overflow-y-auto rounded-2xl bg-white/[0.03] border border-white/[0.07] divide-y divide-white/[0.06]">
@@ -2852,22 +3325,23 @@ function CatalogPickerSheet({
                 </button>
               </div>
             ) : (
-              entries.map(([id, e]) => {
-                const selected = d.exercises.includes(id);
+              entries.map(({ id, entry }) => {
+                const selected = selectedIds.includes(id);
+                const def = defaultSlotForExercise(id, d.custom[id]?.measure);
                 return (
                   <button
                     key={id}
                     type="button"
                     aria-pressed={selected}
-                    onClick={() => patch({ exercises: toggleItem(d.exercises, id) })}
+                    onClick={() => handleToggleExercise(id)}
                     className="w-full px-3.5 py-3 flex items-center justify-between gap-2 text-left"
                   >
                     <span className="min-w-0">
                       <span className="block text-[14px] font-medium text-white truncate">
-                        {e.name}
+                        {entry.name}
                       </span>
-                      <span className="block text-[12px] text-ink-secondary">
-                        {exerciseDetail(d, id) ?? e.muscle}
+                      <span className="block text-[12px] text-ink-secondary tabular-nums">
+                        {exerciseDetail(d, id) ?? entry.muscle} · {def.targetSets} × {def.minReps}–{def.maxReps}
                       </span>
                     </span>
                     {selected ? (
@@ -2898,12 +3372,14 @@ function CatalogPickerSheet({
 function CustomExerciseForm({
   d,
   forSlotId,
+  unitIndex = 0,
   initialName = '',
   patch,
   onDone,
 }: {
   d: OnboardingDraft;
   forSlotId?: string;
+  unitIndex?: number;
   initialName?: string;
   patch: (u: Partial<OnboardingDraft>) => void;
   onDone: () => void;
@@ -2933,9 +3409,20 @@ function CustomExerciseForm({
             swaps: { ...d.swaps, [forSlotId]: id },
           });
         } else {
+          const customUnits = getNormalizedCustomUnits(d);
+          const safeIdx = Math.min(Math.max(0, unitIndex), Math.max(0, customUnits.length - 1));
+          const nextUnits = customUnits.map((u, i) =>
+            i !== safeIdx
+              ? u
+              : {
+                  ...u,
+                  slots: [...u.slots, defaultSlotForExercise(id, measure)],
+                },
+          );
           patch({
             custom: nextCustom,
-            exercises: [...d.exercises, id],
+            customUnits: nextUnits,
+            exercises: nextUnits[0]?.slots.map((s) => s.exerciseId) ?? [...d.exercises, id],
           });
         }
         onDone();
@@ -3042,18 +3529,26 @@ function CustomExerciseForm({
 function CustomExerciseSheet({
   d,
   forSlotId,
+  unitIndex,
   patch,
   onClose,
 }: {
   d: OnboardingDraft;
   forSlotId?: string;
+  unitIndex?: number;
   patch: (u: Partial<OnboardingDraft>) => void;
   onClose: () => void;
 }) {
   return (
     <ModalSheet open title="Eigene Übung erstellen" onClose={onClose}>
       <div className="pb-2">
-        <CustomExerciseForm d={d} forSlotId={forSlotId} patch={patch} onDone={onClose} />
+        <CustomExerciseForm
+          d={d}
+          forSlotId={forSlotId}
+          unitIndex={unitIndex}
+          patch={patch}
+          onDone={onClose}
+        />
       </div>
     </ModalSheet>
   );

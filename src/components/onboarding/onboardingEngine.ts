@@ -57,8 +57,10 @@ export const templates = {
   two: ['Ganzkörper A/B', 'Für alle, die zweimal pro Woche den ganzen Körper ausgewogen trainieren möchten.'],
   three: ['Ganzkörper A/B/C', 'Für regelmäßig Trainierende mit drei kürzeren, ausgewogenen Einheiten pro Woche.'],
   glute_three: ['Unterkörper & Glutes (3×)', 'Zwei starke Bein-/Gesäß-Tage plus ein kompakter Oberkörper-Tag.'],
-  upper_lower: ['Upper / Lower (Ausgewogen)', 'Der 4-Tage-Klassiker für gleichmäßigen Muskelaufbau mit je 2× Frequenz.'],
   glute_four: ['Lower / Upper (Glute & Beine)', 'Vier Einheiten mit Fokus auf Gesäß, Beinform und Core plus ausgewogenem Oberkörper.'],
+  home_glute_core: ['Zuhause Glutes & Core', 'Drei Matte- & Kurzhantel-Einheiten mit Fokus auf Gesäß, Beinform und Rumpfstabilität — ganz ohne Studio-Geräte.'],
+  home_full_body: ['Zuhause Ganzkörper', 'Drei kompakte Einheiten für den ganzen Körper mit Matte, Körpergewicht oder Kurzhanteln.'],
+  upper_lower: ['Upper / Lower (Ausgewogen)', 'Der 4-Tage-Klassiker für gleichmäßigen Muskelaufbau mit je 2× Frequenz.'],
   split: ['Aesthetic Torso/Limbs', 'Vier Einheiten mit Schwerpunkt auf oberer Brust, V-Form und Schulterbreite.'],
   ppl: ['Push / Pull / Legs (6×)', 'Der bewährte 6-Tage-Klassiker (SBS/RP-Prinzip).'],
   ppl_ul: ['Push / Pull / Legs · Upper / Lower', 'Fünf Tage für Fortgeschrittene mit hoher Erholungskapazität.'],
@@ -82,7 +84,15 @@ export const alternatives: Record<string, string[]> = {
   hip_thrust_machine: ['glute_hyperextension', 'leg_press_high'],
   glute_hyperextension: ['hip_thrust_machine'],
   hip_abduction_machine: ['bulgarian_split_squat'],
-  bulgarian_split_squat: ['hip_abduction_machine'],
+  bulgarian_split_squat: ['hip_abduction_machine', 'db_lunges'],
+  glute_bridge_floor: ['single_leg_glute_bridge', 'db_rdl'],
+  single_leg_glute_bridge: ['glute_bridge_floor', 'db_lunges'],
+  dead_bug: ['plank', 'reverse_crunch'],
+  db_floor_press: ['push_up', 'flat_db_press'],
+  db_bent_over_row: ['one_arm_db_row', 'chest_supported_db_row'],
+  push_up: ['db_floor_press'],
+  plank: ['dead_bug'],
+  db_lunges: ['bulgarian_split_squat', 'goblet_squat'],
   horizontal_chest_press: ['incline_chest_press'],
   incline_chest_press: ['horizontal_chest_press'],
   chest_supported_machine_row: ['seated_cable_row_close'],
@@ -121,7 +131,38 @@ type UnitSpec = {
   items: [id: string, sets: number, min: number, max: number, rest: number, warmup?: boolean][];
 };
 
-const STRUCTURED_PLANS: Record<'glute_three' | 'upper_lower' | 'glute_four' | 'ppl' | 'ppl_ul', UnitSpec[]> = {
+const STRUCTURED_PLANS: Record<
+  'glute_three' | 'upper_lower' | 'glute_four' | 'home_full_body' | 'home_glute_core' | 'ppl' | 'ppl_ul',
+  UnitSpec[]
+> = {
+  home_full_body: [
+    { code: 'HA', name: 'Zuhause A · Ganzkörper', items: [
+      ['goblet_squat', 3, 8, 12, 90], ['push_up', 3, 8, 15, 75],
+      ['db_bent_over_row', 3, 8, 12, 90], ['glute_bridge_floor', 3, 12, 16, 75], ['plank', 2, 30, 60, 60],
+    ] },
+    { code: 'HB', name: 'Zuhause B · Kraft & Haltung', items: [
+      ['db_rdl', 3, 8, 12, 90], ['db_floor_press', 3, 8, 12, 90],
+      ['one_arm_db_row', 3, 10, 12, 75], ['db_lateral_raise', 2, 12, 16, 60], ['dead_bug', 3, 10, 14, 60],
+    ] },
+    { code: 'HC', name: 'Zuhause C · Beine & Core', items: [
+      ['bulgarian_split_squat', 3, 8, 12, 90], ['push_up', 2, 8, 15, 75],
+      ['db_bent_over_row', 3, 10, 12, 75], ['single_leg_glute_bridge', 2, 10, 14, 75], ['plank', 2, 30, 60, 60],
+    ] },
+  ],
+  home_glute_core: [
+    { code: 'GA', name: 'Glutes & Core A', items: [
+      ['glute_bridge_floor', 3, 12, 16, 75], ['bulgarian_split_squat', 3, 8, 12, 90],
+      ['db_rdl', 3, 8, 12, 90], ['dead_bug', 3, 10, 14, 60], ['plank', 2, 30, 60, 60],
+    ] },
+    { code: 'GC', name: 'Oberkörper & Rumpf', items: [
+      ['db_bent_over_row', 3, 8, 12, 90], ['db_floor_press', 3, 8, 12, 90],
+      ['push_up', 2, 8, 15, 75], ['db_lateral_raise', 2, 12, 16, 60], ['dead_bug', 2, 10, 14, 60],
+    ] },
+    { code: 'GB', name: 'Glutes & Core B', items: [
+      ['single_leg_glute_bridge', 3, 10, 14, 75], ['db_lunges', 3, 10, 12, 90],
+      ['goblet_squat', 3, 10, 14, 90], ['glute_bridge_floor', 2, 12, 18, 60], ['plank', 3, 30, 60, 60],
+    ] },
+  ],
   glute_three: [
     { code: 'LA', name: 'Unterkörper A · Glutes', items: [
       ['hip_thrust_machine', 3, 8, 12, 150, true], ['leg_press_high', 3, 8, 12, 150, true],
@@ -470,6 +511,43 @@ export function requiredGear(plan: OnboardingPlan): string[] {
   return [...new Set(plan.units.flatMap((u) => u.slots.map((s) => machine(s.primaryExerciseId))))];
 }
 
+/** Studio-Geräte, die in der Ausstattungsliste (`gear`) geprüft werden müssen. */
+export function requiredStudioGear(plan: OnboardingPlan): string[] {
+  return requiredGear(plan).filter((k) => Object.hasOwn(gear, k));
+}
+
+export function planNeedsStudioGear(plan: OnboardingPlan): boolean {
+  return requiredStudioGear(plan).length > 0;
+}
+
+/** Smart-Defaults beim Hinzufügen einer Übung im Eigenen Plan 2.0. */
+export function defaultSlotForExercise(
+  exerciseId: string,
+  customMeasure?: MeasureType,
+): CustomUnitSlot {
+  const seed = SEED_EXERCISES_MAP.get(exerciseId);
+  if (seed?.isTimeBased || customMeasure === 'time') {
+    return { exerciseId, targetSets: 3, minReps: 30, maxReps: 60, restSeconds: 60 };
+  }
+  const isCompound = seed
+    ? seed.secondaryMuscles.length > 0 ||
+      ['quads', 'hamstrings', 'glutes', 'chest', 'chest_upper', 'lats', 'upper_back'].includes(
+        seed.primaryMuscle,
+      ) &&
+        seed.equipment !== 'cable' &&
+        !seed.id.includes('fly') &&
+        !seed.id.includes('adduction') &&
+        !seed.id.includes('abduction') &&
+        !seed.id.includes('leg_extension') &&
+        !seed.id.includes('leg_curl')
+    : false;
+
+  if (isCompound) {
+    return { exerciseId, targetSets: 3, minReps: 6, maxReps: 10, restSeconds: 120 };
+  }
+  return { exerciseId, targetSets: 3, minReps: 10, maxReps: 15, restSeconds: 75 };
+}
+
 export function allowedExercise(d: OnboardingDraft, id: string): boolean {
   return !d.avoid.includes(id) && !d.movements.includes(family(id)) &&
     (id !== 'leg_press_calf_raise' || d.available.leg_press_mid === 'Vorhanden');
@@ -557,18 +635,24 @@ export function recoveryNotice(
 
 export function weekProblem(d: OnboardingDraft): string {
   if (!(places as readonly string[]).includes(d.place)) return 'Wähle deinen Trainingsort.';
-  if (d.place === places[1] || (d.place === places[2] && d.studio === 'Nein'))
-    return 'Für zu Hause haben wir noch keinen geprüften Vorschlag.';
-  if (d.place === places[2] && d.studio !== 'Ja') return 'Bestätige bitte die Termine im Studio.';
+  const isHome = d.place === places[1] || (d.place === places[2] && d.studio === 'Nein');
+  if (d.place === places[2] && d.studio !== 'Ja' && d.studio !== 'Nein') return 'Bestätige bitte die Termine im Studio.';
   if (!d.frequency) return 'Wie oft möchtest du trainieren?';
-  if (![2, 3, 4, 5, 6].includes(d.frequency)) return 'Wir können derzeit zwei bis sechs Studiotage empfehlen.';
+  if (isHome) {
+    if (d.frequency !== 3) return 'Für Zuhause-Vorlagen empfehlen wir aktuell 3 Tage — oder erstelle einen eigenen Plan.';
+  } else if (![2, 3, 4, 5, 6].includes(d.frequency)) {
+    return 'Wir können derzeit zwei bis sechs Studiotage empfehlen.';
+  }
   if (d.days.some((n, i) => !Number.isInteger(n) || n < 0 || n > 6 || (i > 0 && n <= d.days[i - 1]))) return 'Angaben prüfen';
   if (d.days.length && d.days.length !== d.frequency) return `Wähle genau ${d.frequency} Tage oder lass die Auswahl offen.`;
   if (!(minutes as readonly number[]).includes(d.duration)) return 'Wähle deine Zeit pro Einheit.';
   return '';
 }
 
-export function guidedTemplate(frequency: number, goal: string): TemplateKey {
+export function guidedTemplate(frequency: number, goal: string, place?: string): TemplateKey {
+  if (place === places[1]) {
+    return goal === goals[3] ? 'home_glute_core' : 'home_full_body';
+  }
   if (frequency === 6) return 'ppl';
   if (frequency === 5) return 'ppl_ul';
   if (frequency === 4) {
@@ -585,7 +669,9 @@ export function evaluateDraft(d: OnboardingDraft) {
   const build = guided && d.experience === practice[2] && d.goal !== goals[0];
   const fallback = build && d.duration < (d.frequency >= 3 ? 50 : 55);
   const level: Level = guided && d.experience !== practice[2] ? 'Einstieg' : build && !fallback ? 'Aufbau' : 'Basis';
-  const resolvedKind: TemplateKey | 'free' = d.kind === 'guided' ? guidedTemplate(d.frequency, d.goal) : d.kind;
+  const effectivePlace = d.place === places[2] && d.studio === 'Nein' ? places[1] : d.place;
+  const resolvedKind: TemplateKey | 'free' =
+    d.kind === 'guided' ? guidedTemplate(d.frequency, d.goal, effectivePlace) : d.kind;
 
   let plan: OnboardingPlan;
   if (resolvedKind === 'free') {
@@ -719,7 +805,8 @@ export function createInitialDrafts(): DraftMap {
   return {
     guided: blankDraft('guided'), two: blankDraft('two'), three: blankDraft('three'),
     glute_three: blankDraft('glute_three'), upper_lower: blankDraft('upper_lower'),
-    glute_four: blankDraft('glute_four'), split: blankDraft('split'),
+    glute_four: blankDraft('glute_four'), home_full_body: blankDraft('home_full_body'),
+    home_glute_core: blankDraft('home_glute_core'), split: blankDraft('split'),
     ppl: blankDraft('ppl'), ppl_ul: blankDraft('ppl_ul'), free: blankDraft('free'),
   };
 }

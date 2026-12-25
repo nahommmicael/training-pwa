@@ -333,6 +333,8 @@ export interface TrainingPlan {
     | 'upper_lower'
     | 'glute_three'
     | 'glute_four'
+    | 'home_full_body'
+    | 'home_glute_core'
     | 'ppl'
     | 'ppl_ul'
     | 'custom';
