@@ -1106,6 +1106,44 @@
   border-radius: 50%;
   pointer-events: none;
 }
+/* Präzisions-Sockelring unter der Skulptur (Stufe 1..4: Quarz, Silber, Bronze, Champagner-Gold) */
+.progress-modern .atlas-stage[data-live='true'][data-tier='1']::after,
+.progress-modern .atlas-stage[data-live='true'][data-tier='2']::after,
+.progress-modern .atlas-stage[data-live='true'][data-tier='3']::after,
+.progress-modern .atlas-stage[data-live='true'][data-tier='4']::after {
+  content: '';
+  position: absolute;
+  bottom: 1.1%;
+  left: 22%;
+  width: 56%;
+  height: 5.2%;
+  border-radius: 50%;
+  pointer-events: none;
+  border: 1px solid var(--pedestal-ring, transparent);
+  box-shadow:
+    0 0 12px var(--pedestal-glow, transparent),
+    inset 0 0 8px var(--pedestal-glow, transparent);
+  opacity: 0.9;
+  transition:
+    border-color 320ms ease,
+    box-shadow 320ms ease;
+}
+.progress-modern .atlas-stage[data-live='true'][data-tier='1']::after {
+  --pedestal-ring: rgba(196, 210, 232, 0.24);
+  --pedestal-glow: rgba(196, 210, 232, 0.08);
+}
+.progress-modern .atlas-stage[data-live='true'][data-tier='2']::after {
+  --pedestal-ring: rgba(212, 222, 238, 0.34);
+  --pedestal-glow: rgba(212, 222, 238, 0.12);
+}
+.progress-modern .atlas-stage[data-live='true'][data-tier='3']::after {
+  --pedestal-ring: rgba(214, 170, 126, 0.38);
+  --pedestal-glow: rgba(214, 170, 126, 0.14);
+}
+.progress-modern .atlas-stage[data-live='true'][data-tier='4']::after {
+  --pedestal-ring: rgba(236, 204, 132, 0.48);
+  --pedestal-glow: rgba(236, 204, 132, 0.18);
+}
 .progress-modern .atlas-stage .turn {
   position: absolute;
   top: 44%;

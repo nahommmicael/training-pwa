@@ -28,6 +28,7 @@ type Props = {
   readiness?: Record<Region, { readiness: number; lastLoadHours: number | null }>;
   prestigeTier?: number;
   prestigeWaveKey?: number;
+  veinIntensity?: number;
 };
 export function AtlasView({
   summary,
@@ -39,6 +40,7 @@ export function AtlasView({
   readiness,
   prestigeTier = 0,
   prestigeWaveKey = 0,
+  veinIntensity = 0.55,
 }: Props) {
   const { female } = useAtlas();
   const canvas = useRef<HTMLCanvasElement>(null);
@@ -104,9 +106,13 @@ export function AtlasView({
     lastWaveKey.current = prestigeWaveKey;
     engine.setPrestige(prestigeTier, shouldWave);
   }, [engine, prestigeTier, prestigeWaveKey]);
+  useEffect(() => {
+    engine?.setVeinIntensity(veinIntensity);
+  }, [engine, veinIntensity]);
+  const tierLevel = Math.min(4, Math.max(0, Math.round(prestigeTier)));
   return (
     <>
-      <div className="atlas-stage" data-live={!!engine && !failed}>
+      <div className="atlas-stage" data-live={!!engine && !failed} data-tier={tierLevel}>
         {failed ? (
           <div className="atlas-fallback" role="status">
             <small>

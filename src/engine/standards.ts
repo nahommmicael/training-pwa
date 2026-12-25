@@ -834,3 +834,32 @@ export function compareWithPreviousTemplateSession(params: {
 
   return { volumeDeltaKg, volumeDeltaPct, newlyGreenMuscles };
 }
+
+/**
+ * Motivierende, ehrliche Einordnung je Kraftstufe (angelehnt an Kraftstandard-Perzentile
+ * nach Körpergewicht & Geschlecht). Single Source of Truth für Overlay & Summary.
+ */
+export function getStrengthTierFact(
+  tierIndex: number,
+  lang: 'de' | 'en' = 'de',
+): { headline: string; badge: string } {
+  const idx = Math.max(0, Math.min(4, Math.round(tierIndex)));
+  if (lang === 'en') {
+    const facts: Array<{ headline: string; badge: string }> = [
+      { headline: 'Your foundation is set. Every session builds from here.', badge: 'Foundation' },
+      { headline: 'Solidly above beginner level in the strength standard.', badge: 'Top 60 %' },
+      { headline: 'Stronger than roughly 65 % of gym lifters.', badge: 'Top 35 %' },
+      { headline: 'Stronger than roughly 85 % of gym lifters.', badge: 'Top 15 %' },
+      { headline: 'Stronger than roughly 95 % of gym lifters.', badge: 'Top 5 %' },
+    ];
+    return facts[idx];
+  }
+  const facts: Array<{ headline: string; badge: string }> = [
+    { headline: 'Deine Basis steht. Jede Einheit bringt dich weiter.', badge: 'Basis' },
+    { headline: 'Solide über dem Einsteiger-Niveau im Kraftvergleich.', badge: 'Top 60 %' },
+    { headline: 'Stärker als rund 65 % der Trainierenden.', badge: 'Top 35 %' },
+    { headline: 'Stärker als rund 85 % der Trainierenden.', badge: 'Top 15 %' },
+    { headline: 'Stärker als rund 95 % der Trainierenden.', badge: 'Top 5 %' },
+  ];
+  return facts[idx];
+}

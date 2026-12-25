@@ -71,6 +71,7 @@ interface ProgressViewProps {
   templates: WorkoutTemplate[];
   forcedPrestigeTier?: number | null;
   prestigeWaveTrigger?: number;
+  veinIntensity?: number;
   demoMode?: DemoProfileKind;
   onChangeDemoMode?: (mode: DemoProfileKind) => void;
   forcedBodyModel?: 'male' | 'female';
@@ -96,6 +97,7 @@ export const ProgressView: React.FC<ProgressViewProps> = ({
   templates,
   forcedPrestigeTier = null,
   prestigeWaveTrigger = 0,
+  veinIntensity = 0.55,
   demoMode: controlledDemoMode,
   onChangeDemoMode,
   forcedBodyModel,
@@ -474,6 +476,7 @@ export const ProgressView: React.FC<ProgressViewProps> = ({
             female={isFemaleScale}
             forcedPrestigeTier={forcedPrestigeTier}
             prestigeWaveTrigger={prestigeWaveTrigger}
+            veinIntensity={veinIntensity}
             forcedAtlasMode={forcedAtlasMode}
             showStrength={(id) => {
               setSelectedExerciseId(id);

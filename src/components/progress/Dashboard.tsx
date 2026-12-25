@@ -98,6 +98,7 @@ type Props = {
   forcedPrestigeTier?: number | null;
   prestigeWaveTrigger?: number;
   forcedAtlasMode?: 'volume' | 'recovery';
+  veinIntensity?: number;
 };
 
 const periods = [7, 28, 90, 'all'] as const;
@@ -300,6 +301,7 @@ export default function Dashboard({
   forcedPrestigeTier = null,
   prestigeWaveTrigger = 0,
   forcedAtlasMode,
+  veinIntensity = 0.55,
 }: Props) {
   const { m, language, locale } = useI18n();
   const isEn = language === 'en';
@@ -671,6 +673,7 @@ export default function Dashboard({
           readiness={readiness}
           prestigeTier={effectivePrestigeTier}
           prestigeWaveKey={effectivePrestigeWaveKey}
+          veinIntensity={veinIntensity}
           formatExerciseName={(name) => localizeExerciseByName(name, language)}
         />
       </AtlasContext.Provider>

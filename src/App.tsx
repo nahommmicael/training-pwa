@@ -24,6 +24,7 @@ import { ProgressView } from './components/progress/ProgressView';
 import { PlanAndDataView } from './components/plan/PlanAndDataView';
 import { DesignLabV3View } from './components/lab/DesignLabV3View';
 import { OnboardingFlow, OnboardingRevealOverlay } from './components/onboarding/OnboardingFlow';
+import { TierUpgradeOverlay } from './components/ui/TierUpgradeOverlay';
 import {
   buildAtlasPresetLogs,
   buildDemoProfile,
@@ -86,7 +87,22 @@ function AppInner() {
   });
   const [devPrestigeWaveKey, setDevPrestigeWaveKey] = useState(0);
   const [devDemoMode, setDevDemoMode] = useState<DemoProfileKind>('real');
+  const [devVeinIntensity, setDevVeinIntensityState] = useState<number>(() => {
+    try {
+      const raw = sessionStorage.getItem('dev-vein-intensity');
+      const n = raw != null ? Number(raw) : NaN;
+      return Number.isFinite(n) ? Math.max(0, Math.min(1, n)) : 0.55;
+    } catch {
+      return 0.55;
+    }
+  });
   const [devRevealOpen, setDevRevealOpen] = useState(false);
+  const [tierUpgradeAnim, setTierUpgradeAnim] = useState<{
+    fromTier: number;
+    toTier: number;
+    fromLabel: string;
+    toLabel: string;
+  } | null>(null);
   const [previewBodyModel, setPreviewBodyModel] = useState<PreviewBodyModel>('auto');
   const [previewAtlasMode, setPreviewAtlasMode] = useState<PreviewAtlasMode>('auto');
   const [previewLoadPreset, setPreviewLoadPreset] = useState<PreviewLoadPreset>('auto');
@@ -110,6 +126,22 @@ function AppInner() {
     setPreviewBodyModel('auto');
     setPreviewAtlasMode('auto');
     setPreviewLoadPreset('auto');
+    setDevVeinIntensityState(0.55);
+    try {
+      sessionStorage.removeItem('dev-vein-intensity');
+    } catch {
+      /* ignore */
+    }
+  }, []);
+
+  const setDevVeinIntensity = useCallback((value: number) => {
+    const clamped = Math.max(0, Math.min(1, value));
+    setDevVeinIntensityState(clamped);
+    try {
+      sessionStorage.setItem('dev-vein-intensity', String(clamped));
+    } catch {
+      /* ignore */
+    }
   }, []);
 
   const setDevPrestigeTier = useCallback((tier: number | null) => {
@@ -395,14 +427,16 @@ function AppInner() {
       const nextLogs = [...logs, res.log];
       const weekStats = calculateWeeklyStreak(nextLogs);
       const afterLevels = calculateMuscleGroupLevels(nextLogs, exercises, userBodyweightKg, female);
-      const prevTierIdx = beforeLevels.ratedGroupsCount > 0 ? beforeLevels.overallTier.index : 0;
+      // Nur bei bereits eingestuften Nutzern einen echten Aufstieg auslösen (Tag-1-Einstufung ohne künstliches "Einsteiger → ...").
       const tierUp =
-        afterLevels.ratedGroupsCount > 0 && afterLevels.overallTier.index > prevTierIdx
+        beforeLevels.ratedGroupsCount > 0 &&
+        afterLevels.ratedGroupsCount > 0 &&
+        afterLevels.overallTier.index > beforeLevels.overallTier.index
           ? {
-              fromLabel:
-                beforeLevels.ratedGroupsCount > 0 ? beforeLevels.overallTier.label : 'Einsteiger',
+              fromLabel: beforeLevels.overallTier.label,
               toLabel: afterLevels.overallTier.label,
               tierIndex: afterLevels.overallTier.index,
+              fromTierIndex: beforeLevels.overallTier.index,
             }
           : undefined;
 
@@ -412,7 +446,13 @@ function AppInner() {
         comparison,
         weekCompletedCount: weekStats.currentWeekCount,
         ghostWinsCount,
-        tierUp,
+        tierUp: tierUp
+          ? {
+              fromLabel: tierUp.fromLabel,
+              toLabel: tierUp.toLabel,
+              tierIndex: tierUp.tierIndex,
+            }
+          : undefined,
       });
       if (res.prs.length > 0 || tierUp) hapticNotification('success');
       else hapticImpact('medium');
@@ -466,6 +506,28 @@ function AppInner() {
       <div
         className={`relative z-10 ${isActiveWorkoutScreen && !showOnboarding ? 'workout-glass-context' : 'app-glass-context'}`}
       >
+        {!showOnboarding && hasAnyPreviewOverride && (
+          <div className="sticky top-0 z-40 pt-safe bg-[#0b0c10]/90 backdrop-blur-md border-b border-white/[0.08]">
+            <div className="mx-auto max-w-md px-4 h-9 flex items-center justify-between gap-2">
+              <span className="inline-flex items-center gap-2 text-[12px] font-medium text-white/90">
+                <span
+                  className="h-1.5 w-1.5 rounded-full shrink-0"
+                  style={{ backgroundColor: 'var(--app-action)' }}
+                />
+                {settings.language === 'en' ? 'Preview active' : 'Vorschau aktiv'}
+              </span>
+              <button
+                type="button"
+                onClick={handleResetPreview}
+                className="text-[12px] font-semibold active:opacity-70"
+                style={{ color: 'var(--app-action)' }}
+              >
+                {settings.language === 'en' ? 'Reset' : 'Zurücksetzen'}
+              </button>
+            </div>
+          </div>
+        )}
+
         {showOnboarding ? (
           <OnboardingFlow
             stone={stone}
@@ -523,6 +585,7 @@ function AppInner() {
                 templates={templates}
                 forcedPrestigeTier={PREVIEW_SANDBOX_ENABLED ? devPrestigeTier : null}
                 prestigeWaveTrigger={PREVIEW_SANDBOX_ENABLED ? devPrestigeWaveKey : 0}
+                veinIntensity={devVeinIntensity}
                 demoMode={PREVIEW_SANDBOX_ENABLED ? devDemoMode : 'real'}
                 onChangeDemoMode={PREVIEW_SANDBOX_ENABLED ? setDevDemoMode : undefined}
                 forcedBodyModel={
@@ -551,6 +614,8 @@ function AppInner() {
                 onChangeBodyForm={handleChangeBodyForm}
                 devPrestigeTier={PREVIEW_SANDBOX_ENABLED ? devPrestigeTier : null}
                 onChangeDevPrestigeTier={PREVIEW_SANDBOX_ENABLED ? setDevPrestigeTier : undefined}
+                devVeinIntensity={devVeinIntensity}
+                onChangeDevVeinIntensity={setDevVeinIntensity}
                 onPlayPrestigeWave={
                   PREVIEW_SANDBOX_ENABLED
                     ? () => {
@@ -561,6 +626,23 @@ function AppInner() {
                 }
                 onPlayOnboardingReveal={
                   PREVIEW_SANDBOX_ENABLED ? () => setDevRevealOpen(true) : undefined
+                }
+                onPlayTierUpgrade={
+                  PREVIEW_SANDBOX_ENABLED
+                    ? () => {
+                        const target = devPrestigeTier !== null && devPrestigeTier >= 1 ? devPrestigeTier : 4;
+                        const prev = Math.max(0, target - 1);
+                        const labelsDe = ['Einsteiger', 'Durchschnitt', 'Fortgeschritten', 'Athletisch', 'Elite'];
+                        const labelsEn = ['Beginner', 'Average', 'Intermediate', 'Athletic', 'Elite'];
+                        const labels = settings.language === 'en' ? labelsEn : labelsDe;
+                        setTierUpgradeAnim({
+                          fromTier: prev,
+                          toTier: target,
+                          fromLabel: labels[prev],
+                          toLabel: labels[target],
+                        });
+                      }
+                    : undefined
                 }
                 demoMode={PREVIEW_SANDBOX_ENABLED ? devDemoMode : 'real'}
                 onChangeDemoMode={PREVIEW_SANDBOX_ENABLED ? setDevDemoMode : undefined}
@@ -580,28 +662,6 @@ function AppInner() {
           </>
         )}
       </div>
-
-      {!showOnboarding && hasAnyPreviewOverride && (
-        <div className="fixed inset-x-0 top-0 z-40 pt-safe flex justify-center pointer-events-none px-4">
-          <div className="pointer-events-auto mt-1.5 inline-flex items-center gap-2 rounded-full bg-[#14161c]/90 backdrop-blur-md border border-white/[0.14] px-3 py-1 shadow-[0_8px_24px_rgba(0,0,0,0.45)]">
-            <span
-              className="h-1.5 w-1.5 rounded-full"
-              style={{ backgroundColor: 'var(--app-action)' }}
-            />
-            <span className="text-[11.5px] font-medium text-white/90">
-              {settings.language === 'en' ? 'Preview active' : 'Vorschau aktiv'}
-            </span>
-            <button
-              type="button"
-              onClick={handleResetPreview}
-              className="text-[11.5px] font-semibold pl-1 border-l border-white/[0.15] active:opacity-70"
-              style={{ color: 'var(--app-action)' }}
-            >
-              {settings.language === 'en' ? 'Reset' : 'Zurücksetzen'}
-            </button>
-          </div>
-        </div>
-      )}
 
       {!showOnboarding && (
         <>
@@ -625,7 +685,21 @@ function AppInner() {
         </>
       )}
 
-      <WorkoutSummaryModal summary={summary} onClose={() => setSummary(null)} />
+      <WorkoutSummaryModal
+        summary={summary}
+        onClose={() => {
+          const pendingTierUp = summary?.tierUp;
+          setSummary(null);
+          if (pendingTierUp) {
+            setTierUpgradeAnim({
+              fromTier: Math.max(0, pendingTierUp.tierIndex - 1),
+              toTier: pendingTierUp.tierIndex,
+              fromLabel: pendingTierUp.fromLabel,
+              toLabel: pendingTierUp.toLabel,
+            });
+          }
+        }}
+      />
 
       <StoneThemeSheet
         open={lookOpen}
@@ -633,6 +707,31 @@ function AppInner() {
         onSelect={setStone}
         onClose={() => setLookOpen(false)}
       />
+
+      {tierUpgradeAnim && (
+        <TierUpgradeOverlay
+          female={
+            previewBodyModel === 'female'
+              ? true
+              : previewBodyModel === 'male'
+                ? false
+                : devDemoMode === 'female'
+                  ? true
+                  : devDemoMode === 'male'
+                    ? false
+                    : female
+          }
+          fromTier={tierUpgradeAnim.fromTier}
+          toTier={tierUpgradeAnim.toTier}
+          fromLabel={tierUpgradeAnim.fromLabel}
+          toLabel={tierUpgradeAnim.toLabel}
+          isEn={settings.language === 'en'}
+          onDone={() => {
+            setTierUpgradeAnim(null);
+            setActiveTab('progress');
+          }}
+        />
+      )}
 
       {devRevealOpen && (
         <OnboardingRevealOverlay

@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { Award, CheckCircle2, Flame, TrendingUp } from 'lucide-react';
 import { formatWeight } from '../../engine/progression';
+import { getStrengthTierFact } from '../../engine/standards';
 import type { WorkoutLog } from '../../types/training';
 import { useI18n } from '../../i18n';
 import { ActivityRing } from '../ui/ActivityRing';
@@ -52,8 +53,8 @@ export const WorkoutSummaryModal: React.FC<WorkoutSummaryModalProps> = ({
   const tierMaterial =
     tierUp &&
     (language === 'en'
-      ? ['Basalt', 'Quartz', 'Silver', 'Bronze', 'Kintsugi Gold'][Math.min(4, Math.max(0, tierUp.tierIndex))]
-      : ['Basalt', 'Quarz', 'Silber', 'Bronze', 'Kintsugi-Gold'][Math.min(4, Math.max(0, tierUp.tierIndex))]);
+      ? ['Basalt', 'Quartz', 'Silver', 'Bronze', 'Gold'][Math.min(4, Math.max(0, tierUp.tierIndex))]
+      : ['Basalt', 'Quarz', 'Silber', 'Bronze', 'Gold'][Math.min(4, Math.max(0, tierUp.tierIndex))]);
   const tierAccent =
     tierUp && tierUp.tierIndex >= 4
       ? { bg: 'rgba(242, 196, 92, 0.13)', border: 'rgba(242, 196, 92, 0.34)', text: '#f2cb72' }
@@ -109,6 +110,9 @@ export const WorkoutSummaryModal: React.FC<WorkoutSummaryModalProps> = ({
               </p>
               <p className="text-[14px] font-semibold text-white mt-0.5 truncate">
                 {tierUp.fromLabel} → {tierUp.toLabel}
+              </p>
+              <p className="text-[12px] text-white/70 mt-0.5">
+                {getStrengthTierFact(tierUp.tierIndex, language).headline}
               </p>
             </div>
             <Award className="h-5 w-5 shrink-0" style={{ color: tierAccent.text }} />

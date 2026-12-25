@@ -98,6 +98,165 @@ float vnoise3(vec3 x) {
   return mix(nxy0, nxy1, f.z);
 }
 
+vec3 hash33(vec3 p) {
+  p = vec3(
+    dot(p, vec3(127.1, 311.7, 74.7)),
+    dot(p, vec3(269.5, 183.3, 246.1)),
+    dot(p, vec3(113.5, 271.9, 124.6))
+  );
+  return fract(sin(p) * 43758.5453123);
+}
+
+// Fast 2x2x2 3D Voronoi edge distance (F2 - F1): angular, brittle stone fissures (zero round rings!)
+float voronoiEdge3(vec3 x) {
+  vec3 n = floor(x);
+  vec3 f = fract(x);
+  float f1 = 8.0;
+  float f2 = 8.0;
+  for (int k = 0; k <= 1; k++) {
+    for (int j = 0; j <= 1; j++) {
+      for (int i = 0; i <= 1; i++) {
+        vec3 g = vec3(float(i), float(j), float(k));
+        vec3 o = hash33(n + g) * 0.82 + 0.09;
+        vec3 r = g + o - f;
+        float d = dot(r, r);
+        if (d < f1) {
+          f2 = f1;
+          f1 = d;
+        } else if (d < f2) {
+          f2 = d;
+        }
+      }
+    }
+  }
+  return sqrt(f2) - sqrt(f1);
+}
+
+// Shared prestige material finish: Atelier Sculpture (Option A)
+// Refined stone substance (Basalt -> Obsidian) + fwidth-normalized hair-thin mineral inclusions
+// that stay understated at rest and catch metallic glints on grazing light / 360° rotation.
+vec3 applyPrestigeFinish(
+  vec3 surface,
+  vec3 vObjPos,
+  vec3 grainN,
+  vec3 keyDir,
+  vec3 rimDir,
+  float stoneFine,
+  float keyWrap,
+  float facing,
+  float fresnel,
+  float roughSpec,
+  float backRim,
+  float activeTier,
+  float heatDamp,
+  float veinIntensity
+) {
+  if (activeTier <= 0.5) return surface;
+
+  // 1. Progressive stone refinement: matte raw basalt -> deeper, richer satin obsidian
+  float tierDepth = smoothstep(0.8, 4.0, activeTier) * heatDamp;
+  vec3 refinedStone = pow(max(surface, vec3(0.0)), vec3(1.14)) * mix(0.94, 0.80, tierDepth);
+  surface = mix(surface, refinedStone, tierDepth * 0.72);
+
+  // 2. Calm anatomical zones: keep face/head, hands/wrists, and feet completely clean
+  float headClear = 1.0 - smoothstep(0.55, 0.66, vObjPos.y);
+  float footClear = smoothstep(-0.82, -0.68, vObjPos.y);
+  float handClear = 1.0 - smoothstep(0.30, 0.39, abs(vObjPos.x)) * smoothstep(0.22, 0.06, vObjPos.y);
+  float calmZone = headClear * footClear * handClear;
+
+  // 3. Domain-warped 3D Voronoi fissures, screen-space fwidth-normalized to ~1.2px hairlines
+  vec3 warp = vec3(
+    vnoise3(vObjPos * 6.0 + vec3(1.3, 4.7, 2.9)) - 0.5,
+    vnoise3(vObjPos * 6.0 + vec3(5.8, 1.2, 6.4)) - 0.5,
+    vnoise3(vObjPos * 6.0 + vec3(9.1, 3.6, 0.8)) - 0.5
+  ) * 0.26;
+  float crackPrimary = voronoiEdge3(vObjPos * 4.2 + warp);
+  float crackFine = voronoiEdge3(vObjPos * 9.2 + warp * 1.35 + vec3(3.7, 1.9, 5.2));
+
+  // Sparse, curated fracture pockets so most of the stone remains calm and architectural
+  float zoneA = smoothstep(0.36, 0.68, vnoise3(vObjPos * 2.15 + vec3(2.4, 7.1, 1.3)));
+  float zoneB = smoothstep(0.46, 0.76, vnoise3(vObjPos * 3.1 + vec3(6.8, 2.2, 4.5)));
+
+  float fw1 = max(fwidth(crackPrimary), 0.004);
+  float hairPrimary =
+    smoothstep(2.35, 0.55, crackPrimary / fw1) *
+    smoothstep(0.058, 0.015, crackPrimary) *
+    zoneA;
+  float fw2 = max(fwidth(crackFine), 0.005);
+  float hairMicro =
+    smoothstep(1.85, 0.40, crackFine / fw2) *
+    smoothstep(0.040, 0.011, crackFine) *
+    zoneB *
+    smoothstep(0.20, 0.03, crackPrimary) *
+    0.65;
+  float crackMask = clamp(hairPrimary + hairMicro, 0.0, 1.0) * calmZone;
+
+  // Ultra-fine recessed engraving lip (~3.2px) so inclusions feel embedded in the stone
+  float bevel = smoothstep(3.5, 1.5, crackPrimary / fw1) * smoothstep(0.092, 0.026, crackPrimary) * zoneA * calmZone;
+  float recessedLip = bevel * (1.0 - crackMask);
+
+  // 4. Light-dependent metallic glint (clearly readable at rest, gleams crisply when rotated)
+  vec3 halfKey = normalize(keyDir + vec3(0.0, 0.0, 1.0));
+  vec3 halfRim = normalize(rimDir + vec3(0.0, 0.0, 1.0));
+  float specKey = pow(max(0.0, dot(grainN, halfKey)), 20.0);
+  float specRim = pow(max(0.0, dot(grainN, halfRim)), 12.0);
+  float glint = clamp(specKey * 0.95 + specRim * 0.60 + fresnel * 0.52, 0.0, 1.3);
+  float veinTone = (0.62 + 0.36 * keyWrap + 0.88 * glint) * mix(0.86, 1.16, stoneFine);
+  float sharpRim = pow(max(0.0, 1.0 - facing), 3.1);
+
+  // Subtle upward bounce light from the precision pedestal ring onto lower calves/ankles
+  float pedestalBounce = smoothstep(-0.56, -0.94, vObjPos.y) * smoothstep(0.15, -0.55, grainN.y) * 0.16;
+
+  // Under active heatmap muscles, veins recede almost completely so data stays 100% legible
+  float veinDamp = heatDamp * heatDamp;
+  float veinGain = clamp(veinIntensity, 0.0, 1.0) * 1.35;
+  float vMask = crackMask * veinGain;
+  float vLip = recessedLip * min(veinGain, 1.0);
+
+  // Stufe 1 (Durchschnitt · Quarz): kühler Quarz-Mikroschimmer + feine Haarlinien
+  float w1 = smoothstep(0.5, 1.0, activeTier) * (1.0 - smoothstep(1.5, 2.0, activeTier));
+  vec3 quartzCol = vec3(0.84, 0.89, 0.96);
+  surface = mix(surface, surface * 0.72, vLip * 0.36 * w1 * veinDamp);
+  surface += quartzCol * (
+    vMask * veinTone * 0.38 * veinDamp +
+    pow(max(0.0, stoneFine), 6.0) * keyWrap * 0.06 * heatDamp +
+    sharpRim * 0.07 * heatDamp +
+    pedestalBounce * 0.24 * heatDamp
+  ) * w1;
+
+  // Stufe 2 (Fortg. · Silber): tieferes Anthrazit, kühles Platin-Streiflicht, klare feine Silberadern
+  float w2 = smoothstep(1.5, 2.0, activeTier) * (1.0 - smoothstep(2.5, 3.0, activeTier));
+  vec3 silverBright = vec3(0.92, 0.95, 1.00);
+  vec3 silverDeep = vec3(0.62, 0.68, 0.76);
+  surface = mix(surface, surface * 0.62, vLip * 0.52 * w2 * veinDamp);
+  vec3 silverVein = mix(silverDeep, silverBright, clamp(0.25 + glint * 0.75, 0.0, 1.0)) * veinTone;
+  surface = mix(surface, silverVein, clamp(vMask * (0.48 + 0.34 * clamp(glint, 0.0, 1.0)), 0.0, 1.0) * w2 * veinDamp);
+  surface += silverBright * vMask * (0.08 + 0.22 * glint) * w2 * veinDamp;
+  surface += silverBright * (sharpRim * 0.12 + roughSpec * 0.045 + pedestalBounce * 0.32) * w2 * heatDamp;
+
+  // Stufe 3 (Athletisch · Bronze): seidiger dunkler Basalt, Champagner-Bronze-Kante & feine Bronzeadern
+  float w3 = smoothstep(2.5, 3.0, activeTier) * (1.0 - smoothstep(3.5, 4.0, activeTier));
+  vec3 bronzeBright = vec3(0.94, 0.73, 0.48);
+  vec3 bronzeDeep = vec3(0.64, 0.46, 0.28);
+  surface = mix(surface, surface * 0.56, vLip * 0.58 * w3 * veinDamp);
+  vec3 bronzeVein = mix(bronzeDeep, bronzeBright, clamp(0.25 + glint * 0.75, 0.0, 1.0)) * veinTone;
+  surface = mix(surface, bronzeVein, clamp(vMask * (0.54 + 0.34 * clamp(glint, 0.0, 1.0)), 0.0, 1.0) * w3 * veinDamp);
+  surface += bronzeBright * vMask * (0.11 + 0.28 * glint) * w3 * veinDamp;
+  surface += bronzeBright * (sharpRim * 0.14 + backRim * 0.055 + roughSpec * 0.055 + pedestalBounce * 0.38) * w3 * heatDamp;
+
+  // Stufe 4 (Elite · Gold): samtiger Obsidian, fein herausstechende Champagner-Goldadern mit Glanz
+  float w4 = smoothstep(3.5, 4.0, activeTier);
+  vec3 goldBright = vec3(1.00, 0.86, 0.46);
+  vec3 goldDeep = vec3(0.76, 0.58, 0.26);
+  surface = mix(surface, surface * 0.50, vLip * 0.66 * w4 * veinDamp);
+  vec3 goldVein = mix(goldDeep, goldBright, clamp(0.28 + glint * 0.72, 0.0, 1.0)) * (veinTone * 1.12);
+  surface = mix(surface, goldVein, clamp(vMask * (0.62 + 0.32 * clamp(glint, 0.0, 1.0)), 0.0, 1.0) * w4 * veinDamp);
+  surface += goldBright * vMask * (0.16 + 0.38 * glint) * w4 * veinDamp;
+  surface += goldBright * (sharpRim * 0.16 + backRim * 0.075 + specKey * 0.07 + pedestalBounce * 0.46) * w4 * heatDamp;
+
+  return surface;
+}
+
 // Smooth physical blackbody / thermal heatmap ramp:
 // Cool stone -> Deep Ember Red -> Vibrant Thermal Orange -> Solar Amber -> White-Hot Gold Peak
 vec3 thermalColor(float h) {
@@ -444,6 +603,224 @@ export function renderOnboardingReveal(
   };
 }
 
+export function renderTierUpgradeReveal(
+  canvas: HTMLCanvasElement,
+  female: boolean,
+  fromTier: number,
+  toTier: number,
+  onDone: () => void,
+): { dispose(): void } {
+  const reduced =
+    typeof window !== 'undefined' &&
+    window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const gl = acquireWebGLContext(canvas);
+  if (!gl) {
+    onDone();
+    return { dispose() {} };
+  }
+  let renderer: T.WebGLRenderer;
+  try {
+    renderer = new T.WebGLRenderer({ canvas, context: gl, alpha: true });
+  } catch {
+    onDone();
+    return { dispose() {} };
+  }
+
+  const scene = new T.Scene();
+  const camera = new T.PerspectiveCamera(22, 1, 10, 1600);
+  camera.position.set(0, 0, 720);
+  camera.lookAt(0, -4, 0);
+
+  const initialTint = readStoneTint(canvas);
+  const clampedFrom = Math.max(0, Math.min(4, Math.round(fromTier)));
+  const clampedTo = Math.max(0, Math.min(4, Math.round(toTier)));
+
+  const mat = new T.ShaderMaterial({
+    uniforms: {
+      baseTint: { value: new T.Vector3(...initialTint) },
+      recBlue: { value: readRecBlue(canvas) },
+      prevPrestige: { value: clampedFrom },
+      prestige: { value: clampedTo },
+      prestigeWave: { value: reduced ? 1.0 : 0.0 },
+    },
+    vertexShader: `
+ varying vec3 normalV;
+ varying vec3 vObjPos;
+ void main(){
+  normalV = normalMatrix * normal;
+  vObjPos = position;
+  gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+ }`,
+    fragmentShader: `
+ uniform vec3 baseTint;
+ uniform float recBlue;
+ uniform float prevPrestige;
+ uniform float prestige;
+ uniform float prestigeWave;
+ varying vec3 normalV;
+ varying vec3 vObjPos;
+ ${HEATMAP_GLSL_HELPERS}
+ vec3 waveColor(float tier) {
+  if (tier >= 3.5) return vec3(1.00, 0.84, 0.38);
+  if (tier >= 2.5) return vec3(0.92, 0.70, 0.44);
+  if (tier >= 1.5) return vec3(0.86, 0.90, 0.96);
+  return vec3(0.82, 0.87, 0.94);
+ }
+ void main(){
+  vec3 n = normalize(normalV);
+  float stoneMacro = vnoise3(vObjPos * 16.0);
+  float stoneMid = vnoise3(vObjPos * 42.0 + vec3(4.1, 1.7, 2.9));
+  float stoneFine = vnoise3(vObjPos * 115.0 + vec3(9.3, 5.2, 7.1));
+  float mineralGrain = stoneMacro * 0.42 + stoneMid * 0.34 + stoneFine * 0.24;
+  vec3 grainN = normalize(n + vec3(stoneFine - 0.5, stoneMid - 0.5, 0.0) * 0.09);
+
+  vec3 keyDir = normalize(vec3(-0.46, 0.68, 0.56));
+  vec3 fillDir = normalize(vec3(0.72, 0.16, 0.38));
+  vec3 rimDir = normalize(vec3(0.22, 0.54, -0.81));
+  float keyWrap = clamp((dot(grainN, keyDir) + 0.12) / 1.12, 0.0, 1.0);
+  float fillWrap = clamp((dot(grainN, fillDir) + 0.08) / 1.08, 0.0, 1.0);
+  float hemi = 0.5 + 0.5 * grainN.y;
+  float facing = clamp(grainN.z, 0.0, 1.0);
+  float fresnel = pow(max(0.0, 1.0 - facing), 2.75);
+  float edgeDepth = mix(0.38, 1.0, pow(max(0.0, facing), 0.52));
+  float sculptLight = (0.07 + 0.88 * pow(keyWrap, 1.28) + 0.11 * fillWrap + 0.06 * hemi) * edgeDepth;
+  float grainShade = mix(0.84, 1.14, mineralGrain);
+  vec3 surface = baseTint * 0.86 * grainShade * sculptLight;
+
+  vec3 halfVec = normalize(keyDir + vec3(0.0, 0.0, 1.0));
+  float roughSpec = pow(max(0.0, dot(grainN, halfVec)), 46.0);
+  float micaFlecks = pow(max(0.0, stoneFine), 6.0) * keyWrap * 0.04;
+  surface += mix(vec3(0.58, 0.62, 0.68), baseTint * 2.1, 0.4) * (roughSpec * 0.035 + micaFlecks);
+  float backRim = pow(max(0.0, dot(grainN, rimDir)), 2.2);
+  surface += mix(vec3(0.46, 0.50, 0.56), baseTint * 1.9, 0.48) * (fresnel * 0.22 + backRim * 0.11);
+
+  float waveY = mix(-1.08, 1.08, clamp(prestigeWave, 0.0, 1.0));
+  float activeTier = mix(prevPrestige, prestige, smoothstep(waveY + 0.12, waveY - 0.10, vObjPos.y));
+  surface = applyPrestigeFinish(
+    surface, vObjPos, grainN, keyDir, rimDir,
+    stoneFine, keyWrap, facing, fresnel, roughSpec, backRim,
+    activeTier, 1.0, 0.62
+  );
+
+  // Subtle metallic ascending wave where the new cracks ignite
+  float dy = (vObjPos.y - waveY) / 0.11;
+  float waveBand = exp(-(dy * dy));
+  float waveEnv = smoothstep(0.0, 0.12, prestigeWave) * (1.0 - smoothstep(0.84, 1.0, prestigeWave));
+  surface += waveColor(prestige) * waveBand * waveEnv * (0.28 + 0.48 * fresnel + 0.24 * keyWrap);
+
+  surface = surface / (1.0 + surface * 0.24);
+  gl_FragColor = vec4(surface, 1.0);
+  #include <colorspace_fragment>
+ }`,
+  });
+
+  const DURATION_MS = 3800;
+  let model: T.Mesh | null = null;
+  let disposed = false;
+  let finished = false;
+  let frame = 0;
+  let startTs = 0;
+  let reducedTimer = 0;
+
+  const finishOnce = () => {
+    if (finished || disposed) return;
+    finished = true;
+    onDone();
+  };
+
+  const resize = () => {
+    const w = canvas.clientWidth;
+    const h = canvas.clientHeight;
+    if (!w || !h) return;
+    renderer.setPixelRatio(Math.min(2, window.devicePixelRatio || 1));
+    renderer.setSize(w, h, false);
+    camera.aspect = w / h;
+    camera.updateProjectionMatrix();
+    if (reduced && model) {
+      try {
+        renderer.render(scene, camera);
+      } catch {
+        finishOnce();
+      }
+    }
+  };
+
+  const observer = new ResizeObserver(resize);
+  observer.observe(canvas);
+  resize();
+
+  const onContextLost = (e: Event) => {
+    e.preventDefault();
+    finishOnce();
+  };
+  canvas.addEventListener('webglcontextlost', onContextLost);
+
+  const draw = (now: number) => {
+    if (disposed) return;
+    if (!startTs) startTs = now;
+    const t = Math.min(1, Math.max(0, (now - startTs) / DURATION_MS));
+    const smooth = t * t * t * (t * (t * 6 - 15) + 10);
+    // Wave finishes ascending at t=0.68 so the viewer admires the newly cracked sculpture
+    const waveT = Math.min(1, t / 0.68);
+    mat.uniforms.prestigeWave.value = waveT;
+    if (model) {
+      model.rotation.y = -0.22 + (0.20 - -0.22) * smooth;
+    }
+    try {
+      renderer.render(scene, camera);
+    } catch {
+      finishOnce();
+      return;
+    }
+    if (t >= 1) {
+      finishOnce();
+      return;
+    }
+    frame = requestAnimationFrame(draw);
+  };
+
+  loadAtlasBuffer(female)
+    .then((buf) => {
+      if (disposed) return;
+      const geo = decodeAtlasMesh(buf, female);
+      const mesh = new T.Mesh(geo, mat);
+      mesh.scale.setScalar(ATLAS_SCALE);
+      mesh.rotation.y = reduced ? 0.08 : -0.22;
+      model = mesh;
+      scene.add(mesh);
+      if (hasShaderCompileFailure(renderer, scene, camera)) {
+        finishOnce();
+        return;
+      }
+      if (reduced) {
+        try {
+          renderer.render(scene, camera);
+        } catch {
+          finishOnce();
+          return;
+        }
+        reducedTimer = window.setTimeout(finishOnce, 2200);
+        return;
+      }
+      startTs = 0;
+      frame = requestAnimationFrame(draw);
+    })
+    .catch(() => finishOnce());
+
+  return {
+    dispose() {
+      disposed = true;
+      observer.disconnect();
+      canvas.removeEventListener('webglcontextlost', onContextLost);
+      window.clearTimeout(reducedTimer);
+      cancelAnimationFrame(frame);
+      model?.geometry.dispose();
+      mat.dispose();
+      renderer.dispose();
+    },
+  };
+}
+
 export function renderAtlas(canvas: HTMLCanvasElement, female: boolean, fallback: () => void) {
   const gl = acquireWebGLContext(canvas);
   if (!gl) throw Error('WebGL unavailable');
@@ -471,6 +848,7 @@ export function renderAtlas(canvas: HTMLCanvasElement, female: boolean, fallback
       prestige: { value: 0 },
       prevPrestige: { value: 0 },
       prestigeWave: { value: -1.0 },
+      veinIntensity: { value: 0.55 },
     },
     vertexShader: `
  attribute vec3 muscleIdx;
@@ -517,6 +895,7 @@ export function renderAtlas(canvas: HTMLCanvasElement, female: boolean, fallback
  uniform float prestige;
  uniform float prevPrestige;
  uniform float prestigeWave;
+ uniform float veinIntensity;
  varying vec3 normalV;
  varying vec3 vObjPos;
  varying float vVolHeat;
@@ -553,10 +932,10 @@ export function renderAtlas(canvas: HTMLCanvasElement, female: boolean, fallback
  }
 
  vec3 prestigeWaveTint(float tier) {
-  if (tier >= 3.5) return vec3(0.95, 0.79, 0.42); // Kintsugi Gold
-  if (tier >= 2.5) return vec3(0.84, 0.66, 0.48); // Bronze / Champagner
-  if (tier >= 1.5) return vec3(0.76, 0.82, 0.90); // Silber / Platin
-  return vec3(0.78, 0.82, 0.88);                  // Quarz
+  if (tier >= 3.5) return vec3(0.98, 0.80, 0.36); // Gold
+  if (tier >= 2.5) return vec3(0.86, 0.66, 0.44); // Bronze
+  if (tier >= 1.5) return vec3(0.80, 0.85, 0.92); // Silber
+  return vec3(0.80, 0.84, 0.90);                  // Quarz
  }
 
  void main(){
@@ -601,70 +980,18 @@ export function renderAtlas(canvas: HTMLCanvasElement, female: boolean, fallback
   float backRim = pow(max(0.0, dot(grainN, rimDir)), 2.2);
   surface += mix(vec3(0.46, 0.50, 0.56), baseTint * 1.9, 0.48) * (fresnel * 0.22 + backRim * 0.11);
 
-  // 5-Stufen-Skulptur-Prestige (dezent, matt-mineralisch, unter Heatmap gedämpft)
+  // 5-Stufen-Skulptur: echte brüchige Voronoi-Risse, aus denen Quarz/Silber/Bronze/Gold schimmert
   float waveY = mix(-1.05, 1.05, clamp(prestigeWave, 0.0, 1.0));
   float activeTier = prestigeWave >= 0.0
     ? mix(prevPrestige, prestige, smoothstep(waveY + 0.09, waveY - 0.09, vObjPos.y))
     : prestige;
-  float heatDamp = 1.0 - smoothstep(0.04, 0.55, mix(vVolCoverage, vRecCoverage, mode)) * 0.78;
+  float heatDamp = 1.0 - smoothstep(0.04, 0.55, mix(vVolCoverage, vRecCoverage, mode)) * 0.80;
 
-  if (activeTier > 0.5) {
-    // Stufe 1+: feiner kühler Quarz-Mikroschimmer auf Lichtkanten
-    float qMask = smoothstep(0.5, 1.0, activeTier) * heatDamp;
-    float qFlecks = pow(max(0.0, stoneFine), 5.2) * (0.45 + 0.55 * keyWrap);
-    surface += vec3(0.76, 0.82, 0.90) * (qFlecks * 0.075 + fresnel * roughSpec * 0.09) * qMask;
-  }
-
-  if (activeTier > 1.5) {
-    // Anisotrope, domain-gewarpte Marmor-/Kintsugi-Adern (keine geschlossenen Ringe / Netz-Optik)
-    vec3 pFrac = vec3(
-      vObjPos.x * 0.85 + vObjPos.y * 0.36,
-      vObjPos.y * 0.34 - vObjPos.x * 0.16,
-      vObjPos.z * 0.78
-    );
-    float fbmA =
-      vnoise3(pFrac * 3.1 + vec3(1.4, 2.7, 0.9)) * 0.55 +
-      vnoise3(pFrac * 6.8 + vec3(5.2, 1.3, 4.1)) * 0.30 +
-      vnoise3(pFrac * 14.2 + vec3(2.8, 6.4, 7.3)) * 0.15;
-    float fbmB =
-      vnoise3(pFrac * 4.7 + vec3(8.3, 3.2, 2.5)) * 0.62 +
-      vnoise3(pFrac * 11.4 + vec3(3.1, 7.6, 5.4)) * 0.38;
-
-    // Gebrochene, schräg laufende Gesteinsrisse mit sanfter Organik-Maske (Adern laufen aus statt Ringe)
-    float seamA = abs(sin((pFrac.x * 3.2 + pFrac.y * 1.9 + pFrac.z * 1.1) + fbmA * 4.6));
-    float seamB = abs(sin((pFrac.x * -2.4 + pFrac.y * 3.6 - pFrac.z * 1.5) + fbmB * 5.2));
-    float maskA = smoothstep(0.40, 0.74, vnoise3(vObjPos * 2.2 + vec3(3.7, 1.1, 5.3)));
-    float maskB = smoothstep(0.46, 0.82, vnoise3(vObjPos * 2.9 + vec3(9.1, 4.2, 2.6)));
-
-    float primaryCrack = smoothstep(0.055, 0.008, seamA) * maskA;
-    float fineCrack = smoothstep(0.036, 0.005, seamB) * maskB * 0.62;
-    float veinMask = clamp(primaryCrack + fineCrack, 0.0, 1.0);
-
-    // Feine, richtungsabhängige Metallreflexion (wirkt gebürstet/eingelegt statt aufgemalt)
-    float microBreak = mix(0.68, 1.18, stoneFine);
-    float metalGlint = (0.34 + 0.56 * keyWrap + 0.38 * fresnel + pow(max(0.0, dot(grainN, halfVec)), 36.0) * 0.65) * microBreak;
-
-    // Stufe 2: kühle, hauchfeine Silber-/Platin-Adern
-    float w2 = smoothstep(1.5, 2.0, activeTier) * (1.0 - smoothstep(2.5, 3.0, activeTier));
-    vec3 silverCol = vec3(0.78, 0.82, 0.88);
-    surface += silverCol * veinMask * metalGlint * 0.22 * w2 * heatDamp;
-    surface += silverCol * (fresnel * 0.06 + roughSpec * 0.04) * w2 * heatDamp;
-
-    // Stufe 3: warme Bronze-/Champagner-Adern + satinierter Kantenreflex
-    float w3 = smoothstep(2.5, 3.0, activeTier) * (1.0 - smoothstep(3.5, 4.0, activeTier));
-    vec3 bronzeCol = vec3(0.84, 0.64, 0.44);
-    surface += bronzeCol * veinMask * metalGlint * 0.30 * w3 * heatDamp;
-    surface += bronzeCol * (fresnel * 0.09 + roughSpec * 0.06) * w3 * heatDamp;
-
-    // Stufe 4: präzises Kintsugi-Gold (nur die edelsten Haarlinien + feiner goldener Rim-Schimmer)
-    float w4 = smoothstep(3.5, 4.0, activeTier);
-    vec3 goldCol = vec3(0.95, 0.78, 0.38);
-    float goldCore = smoothstep(0.048, 0.005, seamA) * maskA + smoothstep(0.030, 0.004, seamB) * maskB * 0.55;
-    float goldHalo = smoothstep(0.11, 0.015, seamA) * maskA * 0.22;
-    surface += goldCol * clamp(goldCore, 0.0, 1.0) * (metalGlint * 0.42 + 0.08) * w4 * heatDamp;
-    surface += vec3(0.72, 0.54, 0.24) * goldHalo * keyWrap * w4 * heatDamp;
-    surface += goldCol * (fresnel * 0.13 + backRim * 0.07 + roughSpec * 0.07) * w4 * heatDamp;
-  }
+  surface = applyPrestigeFinish(
+    surface, vObjPos, grainN, keyDir, rimDir,
+    stoneFine, keyWrap, facing, fresnel, roughSpec, backRim,
+    activeTier, heatDamp, veinIntensity
+  );
 
   // Soft contrast curve on the dark basalt base (keeps sculpted stone identical)
   surface = surface / (1.0 + surface * 0.24);
@@ -932,6 +1259,10 @@ export function renderAtlas(canvas: HTMLCanvasElement, female: boolean, fallback
         mat.uniforms.prestigeWave.value = -1.0;
         prestigeWaveStart = -1;
       }
+      request();
+    },
+    setVeinIntensity(intensity: number) {
+      mat.uniforms.veinIntensity.value = Math.max(0, Math.min(1, intensity));
       request();
     },
     rotate(dx: number) {

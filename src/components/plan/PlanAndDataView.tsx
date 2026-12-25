@@ -79,8 +79,11 @@ interface PlanAndDataViewProps {
   onChangeBodyForm?: (form: 'male' | 'female' | 'neutral') => void;
   devPrestigeTier?: number | null;
   onChangeDevPrestigeTier?: (tier: number | null) => void;
+  devVeinIntensity?: number;
+  onChangeDevVeinIntensity?: (value: number) => void;
   onPlayPrestigeWave?: () => void;
   onPlayOnboardingReveal?: () => void;
+  onPlayTierUpgrade?: () => void;
   demoMode?: DemoProfileKind;
   onChangeDemoMode?: (mode: DemoProfileKind) => void;
   previewBodyModel?: PreviewBodyModel;
@@ -111,8 +114,11 @@ export const PlanAndDataView: React.FC<PlanAndDataViewProps> = ({
   onChangeBodyForm,
   devPrestigeTier = null,
   onChangeDevPrestigeTier,
+  devVeinIntensity = 0.55,
+  onChangeDevVeinIntensity,
   onPlayPrestigeWave,
   onPlayOnboardingReveal,
+  onPlayTierUpgrade,
   demoMode = 'real',
   onChangeDemoMode,
   previewBodyModel = 'auto',
@@ -544,7 +550,10 @@ export const PlanAndDataView: React.FC<PlanAndDataViewProps> = ({
       {/* ——— PLAN ——— */}
       {section === 'plan' && (
       <>
-      <div className="flex justify-end">
+      <div className="flex items-center justify-between gap-3 px-1 pt-1 cascade-2">
+        <h2 className="text-[14px] font-semibold tracking-[-0.01em] text-white/80">
+          {language === 'en' ? 'Your workouts' : 'Deine Einheiten'}
+        </h2>
         <button
           type="button"
           onClick={() => {
@@ -555,14 +564,14 @@ export const PlanAndDataView: React.FC<PlanAndDataViewProps> = ({
             );
             setNewExOpen(true);
           }}
-          className="rounded-full bg-[#1C1C1E] px-3.5 py-2 text-[13px] font-semibold text-white flex items-center gap-1 active:bg-surface-3"
+          className="rounded-full bg-white/[0.08] border border-white/[0.1] px-3.5 py-1.5 text-[12.5px] font-semibold text-white inline-flex items-center gap-1 active:bg-white/[0.14] transition-colors shrink-0"
         >
-          <Plus className="h-4 w-4" style={{ color: 'var(--app-action)' }} />
+          <Plus className="h-3.5 w-3.5" style={{ color: 'var(--app-action)' }} />
           {language === 'en' ? 'Exercise' : 'Übung'}
         </button>
       </div>
 
-      {/* Apple Inset-Grouped 4-Day Plan V2 Accordion (no boxes inside boxes!) */}
+      {/* Apple Inset-Grouped Plan Accordion */}
       <section className="space-y-2.5 cascade-2">
         {sortedTemplates.map((tpl) => {
           const isOpen = expandedId === tpl.id;
@@ -574,23 +583,21 @@ export const PlanAndDataView: React.FC<PlanAndDataViewProps> = ({
               <button
                 type="button"
                 onClick={() => setExpandedId(isOpen ? '' : tpl.id)}
-                className="w-full p-4 flex items-center justify-between text-left active:bg-white/[0.03]"
+                className="w-full px-4 py-3.5 flex items-center justify-between gap-3 text-left active:bg-white/[0.03]"
               >
-                <div>
-                  <div className="flex items-center gap-2">
-                    <span className="text-[16px] font-bold text-white">
-                      {localizeTemplateText(tpl.code, language)}
-                    </span>
-                    <span className="text-[12px] text-ink-secondary tabular-nums">
-                      {tpl.slots.length} {m.common.exercises} · ~
-                      {estimateWorkoutMinutes(tpl.slots, 'normal')} {m.common.minShort}
-                    </span>
-                  </div>
+                <div className="min-w-0 space-y-0.5">
+                  <p className="text-[16px] font-bold text-white leading-snug">
+                    {localizeTemplateText(tpl.code, language)}
+                  </p>
                   {tpl.title && tpl.title.trim() !== tpl.code.trim() && (
-                    <p className="text-[13px] text-ink-secondary mt-0.5">
+                    <p className="text-[13px] text-ink-secondary leading-snug">
                       {localizeTemplateText(tpl.title, language)}
                     </p>
                   )}
+                  <p className="text-[12px] text-ink-tertiary tabular-nums whitespace-nowrap pt-0.5">
+                    {tpl.slots.length} {m.common.exercises} · ~
+                    {estimateWorkoutMinutes(tpl.slots, 'normal')} {m.common.minShort}
+                  </p>
                 </div>
                 {isOpen ? (
                   <ChevronUp className="h-4 w-4 text-ink-secondary shrink-0" />
@@ -907,6 +914,33 @@ export const PlanAndDataView: React.FC<PlanAndDataViewProps> = ({
                   </div>
                 )}
 
+                {onChangeDevVeinIntensity && (
+                  <div className="space-y-1.5">
+                    <div className="flex items-center justify-between">
+                      <label
+                        htmlFor="vein-intensity-slider"
+                        className="text-[11px] font-semibold uppercase tracking-wider text-ink-tertiary"
+                      >
+                        {language === 'en' ? 'Vein intensity' : 'Adern-Intensität'}
+                      </label>
+                      <span className="text-[11px] font-semibold tabular-nums text-white/80">
+                        {Math.round(devVeinIntensity * 100)} %
+                      </span>
+                    </div>
+                    <input
+                      id="vein-intensity-slider"
+                      type="range"
+                      min={0}
+                      max={100}
+                      step={5}
+                      value={Math.round(devVeinIntensity * 100)}
+                      onChange={(e) => onChangeDevVeinIntensity(Number(e.target.value) / 100)}
+                      className="w-full h-1.5 rounded-full bg-white/10 cursor-pointer"
+                      style={{ accentColor: 'var(--app-action)' }}
+                    />
+                  </div>
+                )}
+
                 {onChangePreviewBodyModel && (
                   <div className="space-y-1.5">
                     <span className="block text-[11px] font-semibold uppercase tracking-wider text-ink-tertiary">
@@ -1049,6 +1083,15 @@ export const PlanAndDataView: React.FC<PlanAndDataViewProps> = ({
                 )}
 
                 <div className="flex flex-col gap-1.5 pt-1">
+                  {onPlayTierUpgrade && (
+                    <button
+                      type="button"
+                      onClick={onPlayTierUpgrade}
+                      className="w-full h-9 rounded-full bg-white text-black text-[12.5px] font-semibold active:scale-[0.985] transition"
+                    >
+                      {language === 'en' ? 'Play level-up animation' : 'Level-Up-Animation testen'}
+                    </button>
+                  )}
                   {onPlayOnboardingReveal && (
                     <button
                       type="button"

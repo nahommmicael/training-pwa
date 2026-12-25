@@ -272,6 +272,7 @@ export function MuscleAtlas({
   prestigeTier = 0,
   prestigeLabel,
   prestigeWaveKey = 0,
+  veinIntensity = 0.55,
 }: {
   summary: Summary;
   previous?: Summary;
@@ -285,10 +286,11 @@ export function MuscleAtlas({
   prestigeTier?: number;
   prestigeLabel?: string;
   prestigeWaveKey?: number;
+  veinIntensity?: number;
 }) {
   const isEn = lang === 'en';
   const [list, setList] = useState(false);
-  const [selected, select] = useState<Region | 'info'>();
+  const [selected, select] = useState<Region | 'info' | 'tier'>();
   const panel = useRef<HTMLElement>(null);
   const plate = useRef<HTMLDivElement>(null);
   const [play, setPlay] = useState<'waiting' | 'playing' | 'still'>(() =>
@@ -372,40 +374,65 @@ export function MuscleAtlas({
             : isEn
               ? 'No workout data yet'
               : 'Noch keine Trainingsdaten'}
-        {prestigeTier >= 1 && (
-          <span
-            style={{
-              marginLeft: 8,
-              padding: '2px 8px',
-              borderRadius: 999,
-              fontSize: 11,
-              fontWeight: 600,
-              letterSpacing: '0.01em',
-              background:
-                prestigeTier >= 4
-                  ? 'rgba(242, 196, 92, 0.14)'
-                  : prestigeTier >= 3
-                    ? 'rgba(214, 162, 115, 0.14)'
-                    : 'rgba(255, 255, 255, 0.08)',
-              color:
-                prestigeTier >= 4
-                  ? '#f2cb72'
-                  : prestigeTier >= 3
-                    ? '#d9ae84'
-                    : 'rgba(255, 255, 255, 0.82)',
-              border: '1px solid rgba(255, 255, 255, 0.09)',
-            }}
-          >
-            {prestigeLabel ??
-              (isEn
-                ? ['Basalt', 'Average (Quartz)', 'Interm. (Silver)', 'Athletic (Bronze)', 'Elite (Kintsugi)'][
-                    Math.min(4, Math.max(0, Math.round(prestigeTier)))
-                  ]
-                : ['Basalt', 'Durchschnitt (Quarz)', 'Fortg. (Silber)', 'Athletisch (Bronze)', 'Elite (Kintsugi)'][
-                    Math.min(4, Math.max(0, Math.round(prestigeTier)))
-                  ])}
-          </span>
-        )}
+        {prestigeTier >= 1 && (() => {
+          const t = Math.min(4, Math.max(1, Math.round(prestigeTier)));
+          const dotColor =
+            t >= 4
+              ? '#e8c97a'
+              : t === 3
+                ? '#cf9f72'
+                : t === 2
+                  ? '#cfd9e8'
+                  : '#b6c2d4';
+          const borderColor =
+            t >= 4
+              ? 'rgba(232, 201, 122, 0.28)'
+              : t === 3
+                ? 'rgba(207, 159, 114, 0.26)'
+                : t === 2
+                  ? 'rgba(207, 217, 232, 0.22)'
+                  : 'rgba(182, 194, 212, 0.18)';
+          return (
+            <button
+              type="button"
+              onClick={() => select('tier')}
+              aria-label={isEn ? 'Show strength tier details' : 'Details zum Kraftlevel anzeigen'}
+              style={{
+                marginLeft: 8,
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: 5,
+                minHeight: 'auto',
+                padding: '2px 8px 2px 7px',
+                borderRadius: 999,
+                fontSize: 11,
+                fontWeight: 560,
+                letterSpacing: '0.01em',
+                verticalAlign: 'middle',
+                background: 'rgba(255, 255, 255, 0.045)',
+                color: 'rgba(255, 255, 255, 0.84)',
+                border: `1px solid ${borderColor}`,
+                cursor: 'pointer',
+              }}
+            >
+              <i
+                aria-hidden="true"
+                style={{
+                  width: 5,
+                  height: 5,
+                  borderRadius: '50%',
+                  background: dotColor,
+                  boxShadow: `0 0 6px ${dotColor}80`,
+                  flexShrink: 0,
+                }}
+              />
+              {prestigeLabel ??
+                (isEn
+                  ? ['Basalt', 'Average (Quartz)', 'Interm. (Silver)', 'Athletic (Bronze)', 'Elite (Gold)'][t]
+                  : ['Basalt', 'Durchschnitt (Quarz)', 'Fortg. (Silber)', 'Athletisch (Bronze)', 'Elite (Gold)'][t])}
+            </button>
+          );
+        })()}
       </small>
       {gaps && (
         <p className="dash-note">
@@ -466,6 +493,7 @@ export function MuscleAtlas({
               readiness={readiness}
               prestigeTier={prestigeTier}
               prestigeWaveKey={prestigeWaveKey}
+              veinIntensity={veinIntensity}
               select={(id) => (mode === 'recovery' || summary.hasData) && select(id)}
             />
           </div>
@@ -577,7 +605,73 @@ export function MuscleAtlas({
             : 'Tippe auf eine Muskelgruppe für Details.'}
         </small>
       )}
-      {selected === 'info' ? (
+      {selected === 'tier' ? (() => {
+        const t = Math.min(4, Math.max(0, Math.round(prestigeTier)));
+        const tiers = isEn
+          ? [
+              { name: 'Beginner', mat: 'Basalt', dot: '#7d828c', pct: 'Foundation', fact: 'Your foundation is set. Every session builds from here.' },
+              { name: 'Average', mat: 'Quartz', dot: '#b6c2d4', pct: 'Top 60 %', fact: 'Solidly above beginner level in the strength standard.' },
+              { name: 'Intermediate', mat: 'Silver', dot: '#cfd9e8', pct: 'Top 35 %', fact: 'Stronger than roughly 65 % of gym lifters.' },
+              { name: 'Athletic', mat: 'Bronze', dot: '#cf9f72', pct: 'Top 15 %', fact: 'Stronger than roughly 85 % of gym lifters.' },
+              { name: 'Elite', mat: 'Gold', dot: '#e8c97a', pct: 'Top 5 %', fact: 'Stronger than roughly 95 % of gym lifters.' },
+            ]
+          : [
+              { name: 'Einsteiger', mat: 'Basalt', dot: '#7d828c', pct: 'Basis', fact: 'Deine Basis steht. Jede Einheit bringt dich weiter.' },
+              { name: 'Durchschnitt', mat: 'Quarz', dot: '#b6c2d4', pct: 'Top 60 %', fact: 'Solide über dem Einsteiger-Niveau im Kraftvergleich.' },
+              { name: 'Fortgeschritten', mat: 'Silber', dot: '#cfd9e8', pct: 'Top 35 %', fact: 'Stärker als rund 65 % der Trainierenden.' },
+              { name: 'Athletisch', mat: 'Bronze', dot: '#cf9f72', pct: 'Top 15 %', fact: 'Stärker als rund 85 % der Trainierenden.' },
+              { name: 'Elite', mat: 'Gold', dot: '#e8c97a', pct: 'Top 5 %', fact: 'Stärker als rund 95 % der Trainierenden.' },
+            ];
+        const current = tiers[t];
+        return (
+          <SheetFrame
+            title={`${current.name} (${current.mat})`}
+            onClose={close}
+          >
+            <p style={{ color: '#fff', fontSize: '0.96rem', fontWeight: 560, marginTop: 2 }}>
+              {current.fact}
+            </p>
+            <small>
+              {isEn
+                ? 'Calculated from your estimated 1RM across rated muscle groups, scaled to body weight and profile.'
+                : 'Berechnet aus deinem geschätzten 1RM über alle bewerteten Muskelgruppen, skaliert auf Körpergewicht und Profil.'}
+            </small>
+            <div className="list" style={{ marginTop: 12 }}>
+              {tiers.map((item, idx) => {
+                const active = idx === t;
+                return (
+                  <div
+                    className="row"
+                    key={item.mat}
+                    style={{
+                      opacity: active ? 1 : idx < t ? 0.68 : 0.42,
+                      fontWeight: active ? 620 : 450,
+                    }}
+                  >
+                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
+                      <i
+                        aria-hidden="true"
+                        style={{
+                          width: 7,
+                          height: 7,
+                          borderRadius: '50%',
+                          background: item.dot,
+                          boxShadow: active ? `0 0 8px ${item.dot}` : 'none',
+                          flexShrink: 0,
+                        }}
+                      />
+                      {item.name} · {item.mat}
+                    </span>
+                    <small style={{ color: active ? item.dot : undefined, fontWeight: active ? 620 : 400 }}>
+                      {item.pct}
+                    </small>
+                  </div>
+                );
+              })}
+            </div>
+          </SheetFrame>
+        );
+      })() : selected === 'info' ? (
         <SheetFrame title={isEn ? 'How the atlas counts' : 'So zählt der Atlas'} onClose={close}>
           <p>
             {isEn
