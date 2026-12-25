@@ -45,6 +45,7 @@ import {
 import { ModalSheet } from '../ui/ModalSheet';
 import { StoneLookRow, type StoneTheme } from '../ui/StoneAppBackground';
 import { CloudAccountSection } from './CloudAccountSection';
+import type { DemoProfileKind } from '../progress/demoProfiles';
 import {
   getMuscleLabel,
   localizeExerciseName,
@@ -59,12 +60,21 @@ interface PlanAndDataViewProps {
   exercisesMap: Map<string, Exercise>;
   settings: AppSettings;
   stone: StoneTheme;
+  bodyForm?: 'male' | 'female' | 'neutral';
+  onChangeBodyForm?: (form: 'male' | 'female' | 'neutral') => void;
+  devPrestigeTier?: number | null;
+  onChangeDevPrestigeTier?: (tier: number | null) => void;
+  onPlayPrestigeWave?: () => void;
+  onPlayOnboardingReveal?: () => void;
+  demoMode?: DemoProfileKind;
+  onChangeDemoMode?: (mode: DemoProfileKind) => void;
   onOpenLook?: () => void;
   onOpenDesignLab?: () => void;
   onOpenOnboarding?: () => void;
 }
 
 const STEP_OPTIONS = [1, 1.25, 2, 2.5, 5];
+const BODY_FORM_ORDER: Array<'male' | 'female' | 'neutral'> = ['male', 'female', 'neutral'];
 
 export const PlanAndDataView: React.FC<PlanAndDataViewProps> = ({
   templates,
@@ -72,10 +82,31 @@ export const PlanAndDataView: React.FC<PlanAndDataViewProps> = ({
   exercisesMap,
   settings,
   stone,
+  bodyForm = 'neutral',
+  onChangeBodyForm,
+  devPrestigeTier = null,
+  onChangeDevPrestigeTier,
+  onPlayPrestigeWave,
+  onPlayOnboardingReveal,
+  demoMode = 'real',
+  onChangeDemoMode,
   onOpenLook,
+  onOpenDesignLab,
   onOpenOnboarding,
 }) => {
   const { m, language } = useI18n();
+  const [devSheetOpen, setDevSheetOpen] = useState(false);
+  const devTapTimesRef = useRef<number[]>([]);
+
+  const handleVersionTap = () => {
+    const now = Date.now();
+    const recent = [...devTapTimesRef.current.filter((t) => now - t <= 3000), now];
+    devTapTimesRef.current = recent;
+    if (recent.length >= 5) {
+      devTapTimesRef.current = [];
+      setDevSheetOpen(true);
+    }
+  };
   const sortedTemplates = useMemo(
     () => [...templates].sort((a, b) => a.order - b.order),
     [templates],
@@ -678,6 +709,56 @@ export const PlanAndDataView: React.FC<PlanAndDataViewProps> = ({
           </SlidingSegmentedControl>
         </div>
 
+        {onChangeBodyForm && (
+          <div className="rounded-2xl bg-black/40 px-3.5 py-3 space-y-2">
+            <div>
+              <p className="text-[14px] font-medium text-white">
+                {language === 'en' ? 'Body view' : 'Körperansicht'}
+              </p>
+              <p className="text-[11px] text-ink-secondary">
+                {language === 'en'
+                  ? 'Controls 3D sculpture & strength standards'
+                  : 'Bestimmt 3D-Skulptur & Kraftmaßstab'}
+              </p>
+            </div>
+            <SlidingSegmentedControl
+              index={Math.max(0, BODY_FORM_ORDER.indexOf(bodyForm))}
+              count={3}
+              label={language === 'en' ? 'Body view' : 'Körperansicht'}
+              role="group"
+              className="relative grid grid-cols-3 rounded-full bg-white/[0.06] p-0.5"
+              pillClassName="absolute top-0.5 bottom-0.5 left-0.5 w-[calc((100%-4px)/3)] rounded-full segment-pill-inset"
+              pillStyle={{
+                backgroundColor: 'var(--app-action)',
+              }}
+            >
+              {(
+                [
+                  ['male', language === 'en' ? 'Male' : 'Männlich'],
+                  ['female', language === 'en' ? 'Female' : 'Weiblich'],
+                  ['neutral', 'Neutral'],
+                ] as Array<['male' | 'female' | 'neutral', string]>
+              ).map(([code, label]) => {
+                const active = bodyForm === code;
+                return (
+                  <button
+                    key={code}
+                    type="button"
+                    aria-pressed={active}
+                    onClick={() => onChangeBodyForm(code)}
+                    className="relative z-10 min-h-10 rounded-full px-2 text-[12.5px] font-semibold transition-colors"
+                    style={{
+                      color: active ? '#0b0c0f' : 'rgba(255, 255, 255, 0.72)',
+                    }}
+                  >
+                    {label}
+                  </button>
+                );
+              })}
+            </SlidingSegmentedControl>
+          </div>
+        )}
+
         <div className="rounded-2xl bg-black/40 px-3.5 py-3 space-y-2.5">
           <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-2.5 min-w-0">
@@ -862,8 +943,146 @@ export const PlanAndDataView: React.FC<PlanAndDataViewProps> = ({
           {m.settings.resetDefaults}
         </button>
       </section>
+
+      <div className="pt-2 pb-1 flex justify-center">
+        <button
+          type="button"
+          onClick={handleVersionTap}
+          className="px-3 py-1.5 text-[11px] font-medium text-ink-tertiary/60 hover:text-ink-tertiary select-none"
+        >
+          Training · v1.0
+        </button>
+      </div>
       </>
       )}
+
+      {/* Verstecktes Entwickler-Menü (5× Tippen auf Versions-Fußzeile) */}
+      <ModalSheet
+        open={devSheetOpen}
+        onClose={() => setDevSheetOpen(false)}
+        title="Entwickler-Tools"
+        subtitle="Temporäre Vorschau · beeinflusst keine gespeicherten Daten"
+      >
+        <div className="space-y-4 pb-2">
+          {onChangeDevPrestigeTier && (
+            <div className="space-y-2">
+              <p className="text-[12px] font-semibold uppercase tracking-wider text-ink-tertiary">
+                3D-Prestige-Vorschau
+              </p>
+              <div className="grid grid-cols-3 gap-1.5">
+                {(
+                  [
+                    [null, 'Auto (echt)'],
+                    [0, 'Stufe 0'],
+                    [1, 'Stufe 1 · Quarz'],
+                    [2, 'Stufe 2 · Silber'],
+                    [3, 'Stufe 3 · Bronze'],
+                    [4, 'Stufe 4 · Gold'],
+                  ] as Array<[number | null, string]>
+                ).map(([tierVal, label]) => {
+                  const active = devPrestigeTier === tierVal;
+                  return (
+                    <button
+                      key={String(tierVal)}
+                      type="button"
+                      aria-pressed={active}
+                      onClick={() => onChangeDevPrestigeTier(tierVal)}
+                      className="h-10 rounded-xl px-2 text-[12px] font-semibold transition"
+                      style={{
+                        backgroundColor: active
+                          ? 'var(--app-action)'
+                          : 'rgba(255, 255, 255, 0.06)',
+                        color: active ? '#0b0c0f' : 'rgba(255, 255, 255, 0.82)',
+                      }}
+                    >
+                      {label}
+                    </button>
+                  );
+                })}
+              </div>
+              {onPlayPrestigeWave && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setDevSheetOpen(false);
+                    onPlayPrestigeWave();
+                  }}
+                  className="w-full h-11 rounded-full bg-white text-black text-[13.5px] font-semibold active:scale-[0.985] transition"
+                >
+                  Aufstiegs-Welle abspielen
+                </button>
+              )}
+            </div>
+          )}
+
+          {onPlayOnboardingReveal && (
+            <div className="space-y-2">
+              <p className="text-[12px] font-semibold uppercase tracking-wider text-ink-tertiary">
+                3D-Onboarding-Reveal
+              </p>
+              <button
+                type="button"
+                onClick={() => {
+                  setDevSheetOpen(false);
+                  onPlayOnboardingReveal();
+                }}
+                className="w-full h-11 rounded-full bg-white/[0.09] border border-white/[0.1] text-[13.5px] font-semibold text-white active:scale-[0.985] transition"
+              >
+                3D-Onboarding-Reveal testen
+              </button>
+            </div>
+          )}
+
+          {onChangeDemoMode && (
+            <div className="space-y-2">
+              <p className="text-[12px] font-semibold uppercase tracking-wider text-ink-tertiary">
+                Demo-Profil
+              </p>
+              <div className="grid grid-cols-3 gap-1.5">
+                {(
+                  [
+                    ['real', 'Echte Daten'],
+                    ['male', 'Demo · Mann'],
+                    ['female', 'Demo · Frau'],
+                  ] as Array<[DemoProfileKind, string]>
+                ).map(([modeVal, label]) => {
+                  const active = demoMode === modeVal;
+                  return (
+                    <button
+                      key={modeVal}
+                      type="button"
+                      aria-pressed={active}
+                      onClick={() => onChangeDemoMode(modeVal)}
+                      className="h-10 rounded-xl px-2 text-[12px] font-semibold transition"
+                      style={{
+                        backgroundColor: active
+                          ? 'var(--app-action)'
+                          : 'rgba(255, 255, 255, 0.06)',
+                        color: active ? '#0b0c0f' : 'rgba(255, 255, 255, 0.82)',
+                      }}
+                    >
+                      {label}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
+          {onOpenDesignLab && (
+            <button
+              type="button"
+              onClick={() => {
+                setDevSheetOpen(false);
+                onOpenDesignLab();
+              }}
+              className="w-full h-11 rounded-full bg-white/[0.06] border border-white/[0.09] text-[13.5px] font-medium text-white/90 active:scale-[0.985] transition"
+            >
+              Design-Lab öffnen
+            </button>
+          )}
+        </div>
+      </ModalSheet>
 
       {/* Edit Template Slot Modal */}
       <ModalSheet

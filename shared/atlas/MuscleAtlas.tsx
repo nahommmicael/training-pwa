@@ -269,6 +269,9 @@ export function MuscleAtlas({
   formatExerciseName = (name) => name,
   mode = 'volume',
   readiness,
+  prestigeTier = 0,
+  prestigeLabel,
+  prestigeWaveKey = 0,
 }: {
   summary: Summary;
   previous?: Summary;
@@ -279,6 +282,9 @@ export function MuscleAtlas({
   formatExerciseName?: (name: string) => string;
   mode?: 'volume' | 'recovery';
   readiness?: Record<Region, { readiness: number; lastLoadHours: number | null }>;
+  prestigeTier?: number;
+  prestigeLabel?: string;
+  prestigeWaveKey?: number;
 }) {
   const isEn = lang === 'en';
   const [list, setList] = useState(false);
@@ -366,6 +372,40 @@ export function MuscleAtlas({
             : isEn
               ? 'No workout data yet'
               : 'Noch keine Trainingsdaten'}
+        {prestigeTier >= 1 && (
+          <span
+            style={{
+              marginLeft: 8,
+              padding: '2px 8px',
+              borderRadius: 999,
+              fontSize: 11,
+              fontWeight: 600,
+              letterSpacing: '0.01em',
+              background:
+                prestigeTier >= 4
+                  ? 'rgba(242, 196, 92, 0.14)'
+                  : prestigeTier >= 3
+                    ? 'rgba(214, 162, 115, 0.14)'
+                    : 'rgba(255, 255, 255, 0.08)',
+              color:
+                prestigeTier >= 4
+                  ? '#f2cb72'
+                  : prestigeTier >= 3
+                    ? '#d9ae84'
+                    : 'rgba(255, 255, 255, 0.82)',
+              border: '1px solid rgba(255, 255, 255, 0.09)',
+            }}
+          >
+            {prestigeLabel ??
+              (isEn
+                ? ['Basalt', 'Sculpture · Quartz', 'Sculpture · Silver', 'Sculpture · Bronze', 'Sculpture · Kintsugi'][
+                    Math.min(4, Math.max(0, Math.round(prestigeTier)))
+                  ]
+                : ['Basalt', 'Skulptur · Quarz', 'Skulptur · Silber', 'Skulptur · Bronze', 'Skulptur · Kintsugi'][
+                    Math.min(4, Math.max(0, Math.round(prestigeTier)))
+                  ])}
+          </span>
+        )}
       </small>
       {gaps && (
         <p className="dash-note">
@@ -424,6 +464,8 @@ export function MuscleAtlas({
               days={days}
               mode={mode}
               readiness={readiness}
+              prestigeTier={prestigeTier}
+              prestigeWaveKey={prestigeWaveKey}
               select={(id) => (mode === 'recovery' || summary.hasData) && select(id)}
             />
           </div>

@@ -7,10 +7,11 @@ import {
   getLatestUserBodyweightKg,
 } from './engine/workoutActions';
 import {
+  calculateMuscleGroupLevels,
   calculateWeeklyStreak,
   compareWithPreviousTemplateSession,
 } from './engine/standards';
-import type { Exercise } from './types/training';
+import type { Exercise, LocalProfile } from './types/training';
 import { BottomTabBar, type AppTab } from './components/layout/BottomTabBar';
 import { FloatingRestTimer } from './components/layout/FloatingRestTimer';
 import { HomeView } from './components/workout/HomeView';
@@ -22,7 +23,8 @@ import {
 import { ProgressView } from './components/progress/ProgressView';
 import { PlanAndDataView } from './components/plan/PlanAndDataView';
 import { DesignLabV3View } from './components/lab/DesignLabV3View';
-import { OnboardingFlow } from './components/onboarding/OnboardingFlow';
+import { OnboardingFlow, OnboardingRevealOverlay } from './components/onboarding/OnboardingFlow';
+import type { DemoProfileKind } from './components/progress/demoProfiles';
 import { shouldShowInitialOnboarding } from './db/onboardingCommit';
 import { I18nProvider } from './i18n';
 import { AuthProvider, useAuth } from './cloud/AuthContext';
@@ -62,6 +64,29 @@ function AppInner() {
     if (typeof window === 'undefined') return false;
     return new URLSearchParams(window.location.search).get('lab') === 'v3';
   });
+  const [devPrestigeTier, setDevPrestigeTierState] = useState<number | null>(() => {
+    try {
+      const raw = sessionStorage.getItem('dev-prestige-tier');
+      if (raw === null || raw === '') return null;
+      const n = Number(raw);
+      return Number.isInteger(n) && n >= 0 && n <= 4 ? n : null;
+    } catch {
+      return null;
+    }
+  });
+  const [devPrestigeWaveKey, setDevPrestigeWaveKey] = useState(0);
+  const [devDemoMode, setDevDemoMode] = useState<DemoProfileKind>('real');
+  const [devRevealOpen, setDevRevealOpen] = useState(false);
+
+  const setDevPrestigeTier = useCallback((tier: number | null) => {
+    setDevPrestigeTierState(tier);
+    try {
+      if (tier === null) sessionStorage.removeItem('dev-prestige-tier');
+      else sessionStorage.setItem('dev-prestige-tier', String(tier));
+    } catch {
+      /* ignore */
+    }
+  }, []);
 
   useEffect(() => {
     document.documentElement.dataset.stone = stone;
@@ -166,6 +191,46 @@ function AppInner() {
     [bodyMetrics],
   );
   const female = activeProfile?.bodyForm === 'female';
+  const bodyForm: NonNullable<LocalProfile['bodyForm']> = activeProfile?.bodyForm ?? 'neutral';
+
+  const handleChangeBodyForm = useCallback(
+    async (nextForm: NonNullable<LocalProfile['bodyForm']>) => {
+      const now = Date.now();
+      const profileId = activeProfile?.id ?? settings.activeProfileId ?? 'profile_default';
+      const updatedProfile: LocalProfile = activeProfile
+        ? { ...activeProfile, bodyForm: nextForm }
+        : {
+            id: profileId,
+            name: 'Mein Profil',
+            createdAt: now,
+            bodyForm: nextForm,
+            auth: { mode: 'local', provider: 'local' },
+            workoutsSinceBackup: settings.workoutsSinceBackup ?? 0,
+            lastBackupAt: settings.lastBackupAt,
+            creatineStartDate: settings.creatineStartDate,
+            excludedExerciseIds: [],
+            excludedMovements: [],
+          };
+      await db.profiles.put(updatedProfile);
+      if (settings.activeProfileId !== profileId) {
+        await db.settings.put({ ...settings, activeProfileId: profileId });
+      }
+      try {
+        const key = `progress-options:${profileId}`;
+        const prev = JSON.parse(localStorage.getItem(key) ?? '{}') as Record<string, unknown>;
+        if (nextForm === 'male' || nextForm === 'female') {
+          localStorage.setItem(key, JSON.stringify({ ...prev, female: nextForm === 'female' }));
+        } else {
+          delete prev.female;
+          localStorage.setItem(key, JSON.stringify(prev));
+        }
+      } catch {
+        /* ignore */
+      }
+      markLocalStateDirty();
+    },
+    [activeProfile, settings],
+  );
 
   const handleAdjustRestTimer = useCallback(
     async (deltaSec: number) => {
@@ -206,6 +271,7 @@ function AppInner() {
 
   const handleFinishWorkout = useCallback(async () => {
     if (!activeWorkout) return;
+    const beforeLevels = calculateMuscleGroupLevels(logs, exercises, userBodyweightKg, female);
     const res = await finishActiveWorkout({
       active: activeWorkout,
       exercisesMap,
@@ -243,7 +309,19 @@ function AppInner() {
         });
       }
 
-      const weekStats = calculateWeeklyStreak([...logs, res.log]);
+      const nextLogs = [...logs, res.log];
+      const weekStats = calculateWeeklyStreak(nextLogs);
+      const afterLevels = calculateMuscleGroupLevels(nextLogs, exercises, userBodyweightKg, female);
+      const prevTierIdx = beforeLevels.ratedGroupsCount > 0 ? beforeLevels.overallTier.index : 0;
+      const tierUp =
+        afterLevels.ratedGroupsCount > 0 && afterLevels.overallTier.index > prevTierIdx
+          ? {
+              fromLabel:
+                beforeLevels.ratedGroupsCount > 0 ? beforeLevels.overallTier.label : 'Einsteiger',
+              toLabel: afterLevels.overallTier.label,
+              tierIndex: afterLevels.overallTier.index,
+            }
+          : undefined;
 
       setSummary({
         log: res.log,
@@ -251,13 +329,14 @@ function AppInner() {
         comparison,
         weekCompletedCount: weekStats.currentWeekCount,
         ghostWinsCount,
+        tierUp,
       });
-      if (res.prs.length > 0) hapticNotification('success');
+      if (res.prs.length > 0 || tierUp) hapticNotification('success');
       else hapticImpact('medium');
     }
     markLocalStateDirty();
     void syncNow();
-  }, [activeWorkout, exercisesMap, logs, templates, settings, userBodyweightKg, syncNow]);
+  }, [activeWorkout, exercises, exercisesMap, logs, templates, settings, userBodyweightKg, female, syncNow]);
 
   const handleDiscardWorkout = useCallback(async () => {
     await db.activeWorkout.delete('current');
@@ -359,6 +438,10 @@ function AppInner() {
                 exercises={exercises}
                 exercisesMap={exercisesMap}
                 templates={templates}
+                forcedPrestigeTier={devPrestigeTier}
+                prestigeWaveTrigger={devPrestigeWaveKey}
+                demoMode={devDemoMode}
+                onChangeDemoMode={setDevDemoMode}
               />
             )}
 
@@ -369,6 +452,17 @@ function AppInner() {
                 exercisesMap={exercisesMap}
                 settings={settings}
                 stone={stone}
+                bodyForm={bodyForm}
+                onChangeBodyForm={handleChangeBodyForm}
+                devPrestigeTier={devPrestigeTier}
+                onChangeDevPrestigeTier={setDevPrestigeTier}
+                onPlayPrestigeWave={() => {
+                  setActiveTab('progress');
+                  setDevPrestigeWaveKey((k) => k + 1);
+                }}
+                onPlayOnboardingReveal={() => setDevRevealOpen(true)}
+                demoMode={devDemoMode}
+                onChangeDemoMode={setDevDemoMode}
                 onOpenLook={() => setLookOpen(true)}
                 onOpenDesignLab={() => setDesignLabOpen(true)}
                 onOpenOnboarding={() => setOnboardingMode('manual')}
@@ -408,6 +502,14 @@ function AppInner() {
         onSelect={setStone}
         onClose={() => setLookOpen(false)}
       />
+
+      {devRevealOpen && (
+        <OnboardingRevealOverlay
+          female={devDemoMode === 'female' ? true : devDemoMode === 'male' ? false : female}
+          isEn={settings.language === 'en'}
+          onDone={() => setDevRevealOpen(false)}
+        />
+      )}
       </div>
     </I18nProvider>
   );

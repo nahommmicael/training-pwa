@@ -69,6 +69,10 @@ interface ProgressViewProps {
   exercises: Exercise[];
   exercisesMap: Map<string, Exercise>;
   templates: WorkoutTemplate[];
+  forcedPrestigeTier?: number | null;
+  prestigeWaveTrigger?: number;
+  demoMode?: DemoProfileKind;
+  onChangeDemoMode?: (mode: DemoProfileKind) => void;
 }
 
 type Segment = 'overview' | 'strength' | 'history';
@@ -87,6 +91,10 @@ export const ProgressView: React.FC<ProgressViewProps> = ({
   exercises,
   exercisesMap,
   templates,
+  forcedPrestigeTier = null,
+  prestigeWaveTrigger = 0,
+  demoMode: controlledDemoMode,
+  onChangeDemoMode,
 }) => {
   const { m, language, locale } = useI18n();
   const isEn = language === 'en';
@@ -130,7 +138,9 @@ export const ProgressView: React.FC<ProgressViewProps> = ({
   });
   const [segment, setSegment] = useState<Segment>('overview');
   const [historyPeriod, setHistoryPeriod] = useState<7 | 28 | 90 | 'all'>('all');
-  const [demoMode, setDemoMode] = useState<DemoProfileKind>('real');
+  const [localDemoMode, setLocalDemoMode] = useState<DemoProfileKind>('real');
+  const demoMode = controlledDemoMode ?? localDemoMode;
+  const setDemoMode = onChangeDemoMode ?? setLocalDemoMode;
   const [viewMenuOpen, setViewMenuOpen] = useState(false);
   const demoData = useMemo(
     () => (demoMode === 'real' ? null : buildDemoProfile(demoMode, exercisesMap)),
@@ -444,6 +454,8 @@ export const ProgressView: React.FC<ProgressViewProps> = ({
             settings={settings}
             forcedFemale={demoMode === 'female' ? true : demoMode === 'male' ? false : undefined}
             female={isFemaleScale}
+            forcedPrestigeTier={forcedPrestigeTier}
+            prestigeWaveTrigger={prestigeWaveTrigger}
             showStrength={(id) => {
               setSelectedExerciseId(id);
               setDayFilter('all');

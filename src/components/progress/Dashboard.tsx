@@ -19,8 +19,9 @@ import { ActivityRing } from '../ui/ActivityRing';
 import { ModalSheet } from '../ui/ModalSheet';
 import { NumberPadSheet } from '../ui/NumberPadSheet';
 import { computeWeeklySchedule, toLocalDateKey } from '../../engine/schedule';
-import { calculateWeeklyStreak } from '../../engine/standards';
+import { calculateMuscleGroupLevels, calculateWeeklyStreak } from '../../engine/standards';
 import { formatWeight } from '../../engine/progression';
+import { getLatestUserBodyweightKg } from '../../engine/workoutActions';
 import {
   CIRCUMFERENCE_META,
   CIRCUMFERENCE_ORDER,
@@ -70,12 +71,12 @@ type Options = AtlasOptions & {
   hidden?: boolean;
 };
 
-function preferences(key: string): Options {
+export function preferences(key: string): Options {
   try {
     const o = JSON.parse(localStorage.getItem(key) ?? '{}');
     return {
       flat: o.flat === true,
-      female: o.female === true,
+      ...(typeof o.female === 'boolean' ? { female: o.female } : {}),
       hidden: o.hidden === true,
       period: [7, 28, 90, 'all'].includes(o.period) ? o.period : 28,
     };
@@ -94,6 +95,8 @@ type Props = {
   showHistory: () => void;
   forcedFemale?: boolean;
   female?: boolean;
+  forcedPrestigeTier?: number | null;
+  prestigeWaveTrigger?: number;
 };
 
 const periods = [7, 28, 90, 'all'] as const;
@@ -293,6 +296,8 @@ export default function Dashboard({
   showHistory,
   forcedFemale,
   female,
+  forcedPrestigeTier = null,
+  prestigeWaveTrigger = 0,
 }: Props) {
   const { m, language, locale } = useI18n();
   const isEn = language === 'en';
@@ -337,6 +342,34 @@ export default function Dashboard({
   }, []);
 
   const [atlasMode, setAtlasMode] = useState<'volume' | 'recovery'>('volume');
+  const isFemale = forcedFemale ?? female ?? options.female ?? false;
+  const userBw = useMemo(() => getLatestUserBodyweightKg(metrics), [metrics]);
+  const computedPrestigeTier = useMemo(() => {
+    const levels = calculateMuscleGroupLevels(logs, [...exercises.values()], userBw, isFemale);
+    return levels.ratedGroupsCount === 0 ? 0 : levels.overallTier.index;
+  }, [logs, exercises, userBw, isFemale]);
+  const [autoWaveKey, setAutoWaveKey] = useState(0);
+
+  useEffect(() => {
+    if (isDemo || forcedPrestigeTier != null) return;
+    const storageKey = `atlas-prestige-tier:${profile}`;
+    try {
+      const raw = localStorage.getItem(storageKey);
+      if (raw !== null) {
+        const prev = Number(raw);
+        if (Number.isFinite(prev) && computedPrestigeTier > prev) {
+          setAutoWaveKey((k) => k + 1);
+        }
+      }
+      localStorage.setItem(storageKey, String(computedPrestigeTier));
+    } catch {
+      /* ignore */
+    }
+  }, [profile, computedPrestigeTier, isDemo, forcedPrestigeTier]);
+
+  const effectivePrestigeTier =
+    forcedPrestigeTier != null ? forcedPrestigeTier : computedPrestigeTier;
+  const effectivePrestigeWaveKey = (prestigeWaveTrigger ?? 0) + autoWaveKey;
   const {
     record,
     recent,
@@ -617,7 +650,7 @@ export default function Dashboard({
       <AtlasContext.Provider
         value={{
           flat: options.flat,
-          female: forcedFemale ?? options.female ?? female,
+          female: isFemale,
           updateProgress: update,
           Sheet,
         }}
@@ -631,6 +664,8 @@ export default function Dashboard({
           lang={language}
           mode={atlasMode}
           readiness={readiness}
+          prestigeTier={effectivePrestigeTier}
+          prestigeWaveKey={effectivePrestigeWaveKey}
           formatExerciseName={(name) => localizeExerciseByName(name, language)}
         />
       </AtlasContext.Provider>

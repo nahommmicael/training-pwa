@@ -18,6 +18,11 @@ export interface WorkoutSummaryData {
   };
   weekCompletedCount: number;
   ghostWinsCount: number;
+  tierUp?: {
+    fromLabel: string;
+    toLabel: string;
+    tierIndex: number;
+  };
 }
 
 interface WorkoutSummaryModalProps {
@@ -42,8 +47,19 @@ export const WorkoutSummaryModal: React.FC<WorkoutSummaryModalProps> = ({
   }, [summary]);
 
   if (!summary) return null;
-  const { log, prs, comparison, ghostWinsCount } = summary;
+  const { log, prs, comparison, ghostWinsCount, tierUp } = summary;
   const minutes = Math.max(1, Math.round(log.durationSec / 60));
+  const tierMaterial =
+    tierUp &&
+    (language === 'en'
+      ? ['Basalt', 'Quartz', 'Silver', 'Bronze', 'Kintsugi Gold'][Math.min(4, Math.max(0, tierUp.tierIndex))]
+      : ['Basalt', 'Quarz', 'Silber', 'Bronze', 'Kintsugi-Gold'][Math.min(4, Math.max(0, tierUp.tierIndex))]);
+  const tierAccent =
+    tierUp && tierUp.tierIndex >= 4
+      ? { bg: 'rgba(242, 196, 92, 0.13)', border: 'rgba(242, 196, 92, 0.34)', text: '#f2cb72' }
+      : tierUp && tierUp.tierIndex >= 3
+        ? { bg: 'rgba(214, 162, 115, 0.13)', border: 'rgba(214, 162, 115, 0.32)', text: '#dfb388' }
+        : { bg: 'rgba(196, 210, 228, 0.11)', border: 'rgba(196, 210, 228, 0.28)', text: '#dce6f2' };
 
   return (
     <ModalSheet
@@ -74,6 +90,30 @@ export const WorkoutSummaryModal: React.FC<WorkoutSummaryModalProps> = ({
           </div>
           <ActivityRing completed={ringCount} target={4} size={62} />
         </div>
+
+        {/* Ruhiges Level-Up-Banner (Skulptur-Prestige-Aufstieg) */}
+        {tierUp && tierAccent && (
+          <div
+            className="rounded-2xl px-4 py-3 flex items-center justify-between gap-3"
+            style={{
+              backgroundColor: tierAccent.bg,
+              border: `1px solid ${tierAccent.border}`,
+            }}
+          >
+            <div className="min-w-0">
+              <p
+                className="text-[11px] font-semibold uppercase tracking-[0.12em]"
+                style={{ color: tierAccent.text }}
+              >
+                {language === 'en' ? 'Sculpture upgraded' : 'Neues Kraftlevel'} · {tierMaterial}
+              </p>
+              <p className="text-[14px] font-semibold text-white mt-0.5 truncate">
+                {tierUp.fromLabel} → {tierUp.toLabel}
+              </p>
+            </div>
+            <Award className="h-5 w-5 shrink-0" style={{ color: tierAccent.text }} />
+          </div>
+        )}
 
         {/* Rolling Numbers Stats */}
         <div className="grid grid-cols-3 gap-2">

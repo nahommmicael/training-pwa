@@ -44,6 +44,209 @@ function loadAtlasBuffer(female: boolean) {
   return cachedBuffers[key]!;
 }
 
+export function preloadAtlasBuffer(female: boolean): void {
+  try {
+    void loadAtlasBuffer(female).catch(() => {
+      /* silent preload */
+    });
+  } catch {
+    /* silent preload */
+  }
+}
+
+export function renderOnboardingReveal(
+  canvas: HTMLCanvasElement,
+  female: boolean,
+  onDone: () => void,
+): { dispose(): void } {
+  const reduced =
+    typeof window !== 'undefined' &&
+    window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  if (reduced) {
+    onDone();
+    return { dispose() {} };
+  }
+
+  let gl: WebGL2RenderingContext | null = null;
+  try {
+    gl = canvas.getContext('webgl2', {
+      alpha: true,
+      antialias: true,
+      powerPreference: 'low-power',
+      failIfMajorPerformanceCaveat: true,
+    });
+  } catch {
+    gl = null;
+  }
+  if (!gl) {
+    onDone();
+    return { dispose() {} };
+  }
+
+  let renderer: T.WebGLRenderer;
+  try {
+    renderer = new T.WebGLRenderer({ canvas, context: gl, alpha: true });
+  } catch {
+    onDone();
+    return { dispose() {} };
+  }
+
+  const scene = new T.Scene();
+  const camera = new T.PerspectiveCamera(22, 1, 10, 1400);
+  camera.position.set(0, 26, 285);
+  camera.lookAt(0, 14, 0);
+
+  const initialTint = readStoneTint(canvas);
+  const mat = new T.ShaderMaterial({
+    uniforms: {
+      baseTint: { value: new T.Vector3(...initialTint) },
+      waveProgress: { value: 0 },
+    },
+    vertexShader: `
+ varying vec3 normalV;
+ varying vec3 vObjPos;
+ void main(){
+  normalV = normalMatrix * normal;
+  vObjPos = position;
+  gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+ }`,
+    fragmentShader: `
+ uniform vec3 baseTint;
+ uniform float waveProgress;
+ varying vec3 normalV;
+ varying vec3 vObjPos;
+ ${HEATMAP_GLSL_HELPERS}
+ void main(){
+  vec3 n = normalize(normalV);
+
+  float stoneMacro = vnoise3(vObjPos * 16.0);
+  float stoneMid = vnoise3(vObjPos * 42.0 + vec3(4.1, 1.7, 2.9));
+  float stoneFine = vnoise3(vObjPos * 115.0 + vec3(9.3, 5.2, 7.1));
+  float mineralGrain = stoneMacro * 0.42 + stoneMid * 0.34 + stoneFine * 0.24;
+
+  vec3 grainN = normalize(n + vec3(stoneFine - 0.5, stoneMid - 0.5, 0.0) * 0.09);
+
+  vec3 keyDir = normalize(vec3(-0.46, 0.68, 0.56));
+  vec3 fillDir = normalize(vec3(0.72, 0.16, 0.38));
+  vec3 rimDir = normalize(vec3(0.22, 0.54, -0.81));
+
+  float keyWrap = clamp((dot(grainN, keyDir) + 0.12) / 1.12, 0.0, 1.0);
+  float fillWrap = clamp((dot(grainN, fillDir) + 0.08) / 1.08, 0.0, 1.0);
+  float hemi = 0.5 + 0.5 * grainN.y;
+  float facing = clamp(grainN.z, 0.0, 1.0);
+  float fresnel = pow(1.0 - facing, 2.75);
+
+  float edgeDepth = mix(0.38, 1.0, pow(facing, 0.52));
+  float sculptLight = (0.07 + 0.88 * pow(keyWrap, 1.28) + 0.11 * fillWrap + 0.06 * hemi) * edgeDepth;
+
+  float grainShade = mix(0.84, 1.14, mineralGrain);
+  vec3 basaltAlbedo = baseTint * 0.86 * grainShade;
+  vec3 surface = basaltAlbedo * sculptLight;
+
+  vec3 halfVec = normalize(keyDir + vec3(0.0, 0.0, 1.0));
+  float roughSpec = pow(max(0.0, dot(grainN, halfVec)), 46.0);
+  float micaFlecks = pow(stoneFine, 6.0) * keyWrap * 0.04;
+  surface += mix(vec3(0.58, 0.62, 0.68), baseTint * 2.1, 0.4) * (roughSpec * 0.035 + micaFlecks);
+
+  float backRim = pow(max(0.0, dot(grainN, rimDir)), 2.2);
+  surface += mix(vec3(0.46, 0.50, 0.56), baseTint * 1.9, 0.48) * (fresnel * 0.22 + backRim * 0.11);
+
+  // Soft sculptural light wave gliding top-to-bottom across vObjPos.y
+  float waveY = mix(1.05, -1.05, smoothstep(0.05, 0.88, waveProgress));
+  float band = exp(-pow((vObjPos.y - waveY) / 0.19, 2.0));
+  float env = smoothstep(0.04, 0.18, waveProgress) * (1.0 - smoothstep(0.76, 0.98, waveProgress));
+  vec3 waveTint = mix(vec3(0.96, 0.89, 0.78), baseTint * 3.1 + vec3(0.30, 0.26, 0.22), 0.46);
+  float contourGlow = band * env * (0.16 * keyWrap + 0.42 * fresnel + 0.12 * backRim);
+  surface += waveTint * contourGlow;
+
+  surface = surface / (1.0 + surface * 0.24);
+  gl_FragColor = vec4(surface, 1.0);
+  #include <colorspace_fragment>
+ }`,
+  });
+
+  const DURATION_MS = 2700;
+  let model: T.Mesh | null = null;
+  let disposed = false;
+  let finished = false;
+  let frame = 0;
+  let startTs = 0;
+
+  const finishOnce = () => {
+    if (finished || disposed) return;
+    finished = true;
+    onDone();
+  };
+
+  const resize = () => {
+    const w = canvas.clientWidth;
+    const h = canvas.clientHeight;
+    if (!w || !h) return;
+    renderer.setPixelRatio(Math.min(2, window.devicePixelRatio || 1));
+    renderer.setSize(w, h, false);
+    camera.aspect = w / h;
+    camera.updateProjectionMatrix();
+  };
+
+  const observer = new ResizeObserver(resize);
+  observer.observe(canvas);
+  resize();
+
+  const onContextLost = () => finishOnce();
+  canvas.addEventListener('webglcontextlost', onContextLost);
+
+  const draw = (now: number) => {
+    if (disposed) return;
+    if (!startTs) startTs = now;
+    const elapsed = now - startTs;
+    const t = Math.min(1, Math.max(0, elapsed / DURATION_MS));
+    const easeOut = 1 - Math.pow(1 - t, 3);
+
+    camera.position.set(0, 26 + (3 - 26) * easeOut, 285 + (535 - 285) * easeOut);
+    camera.lookAt(0, 14 * (1 - easeOut), 0);
+
+    if (model) {
+      model.rotation.y = -0.36 + (0.22 - -0.36) * easeOut;
+    }
+    mat.uniforms.waveProgress.value = t;
+    renderer.render(scene, camera);
+
+    if (t >= 1) {
+      finishOnce();
+      return;
+    }
+    frame = requestAnimationFrame(draw);
+  };
+
+  loadAtlasBuffer(female)
+    .then((buf) => {
+      if (disposed) return;
+      const geo = decodeAtlasMesh(buf, female);
+      const mesh = new T.Mesh(geo, mat);
+      mesh.scale.setScalar(ATLAS_SCALE);
+      mesh.rotation.y = -0.36;
+      model = mesh;
+      scene.add(mesh);
+      startTs = performance.now();
+      frame = requestAnimationFrame(draw);
+    })
+    .catch(() => {
+      finishOnce();
+    });
+
+  return {
+    dispose() {
+      disposed = true;
+      observer.disconnect();
+      canvas.removeEventListener('webglcontextlost', onContextLost);
+      cancelAnimationFrame(frame);
+      model?.geometry.dispose();
+      mat.dispose();
+      renderer.dispose();
+    },
+  };
+}
+
 const HEATMAP_GLSL_HELPERS = `
 float hash31(vec3 p) {
   p = fract(p * 0.1031);
@@ -117,6 +320,7 @@ export function renderAtlas(canvas: HTMLCanvasElement, female: boolean, fallback
 
   const zoneCount = regionKeys.length + 1;
   const heats = new Array<number>(zoneCount).fill(0);
+  const targetHeats = new Array<number>(zoneCount).fill(0);
   const initialTint = readStoneTint(canvas);
 
   const mat = new T.ShaderMaterial({
@@ -126,6 +330,9 @@ export function renderAtlas(canvas: HTMLCanvasElement, female: boolean, fallback
       baseTint: { value: new T.Vector3(...initialTint) },
       mode: { value: 0 },
       recBlue: { value: readRecBlue(canvas) },
+      prestige: { value: 0 },
+      prevPrestige: { value: 0 },
+      prestigeWave: { value: -1.0 },
     },
     vertexShader: `
  attribute vec3 muscleIdx;
@@ -155,11 +362,49 @@ export function renderAtlas(canvas: HTMLCanvasElement, female: boolean, fallback
  uniform vec3 baseTint;
  uniform float mode;
  uniform float recBlue;
+ uniform float prestige;
+ uniform float prevPrestige;
+ uniform float prestigeWave;
  varying vec3 normalV;
  varying vec3 vObjPos;
  varying float vHeat;
  varying float vCoverage;
  ${HEATMAP_GLSL_HELPERS}
+ vec3 applyThermal(vec3 baseSurface, float h, float keyWrap, float facing, float fresnel) {
+  vec3 heatCol = thermalColor(h);
+  float glowStrength = smoothstep(0.04, 1.0, h);
+  float haloMask = smoothstep(0.015, 0.90, vCoverage) * mix(0.55, 1.0, smoothstep(0.12, 0.34, h));
+  float coreMask = pow(smoothstep(0.08, 1.0, vCoverage), 1.35);
+  float hotCore = coreMask * pow(glowStrength, 1.35);
+  vec3 radiantCol = mix(heatCol, vec3(1.0, 0.95, 0.80), hotCore * 0.38);
+  float sculptLift = 0.68 + 0.32 * keyWrap;
+  vec3 subsurfaceTint = heatCol * (0.16 + 0.24 * glowStrength) * haloMask * sculptLift;
+  vec3 innerEmissive = radiantCol * (0.28 + 0.72 * pow(glowStrength, 1.05)) * coreMask * (0.76 + 0.24 * facing);
+  vec3 thermalRim = heatCol * fresnel * (0.24 + 0.56 * glowStrength) * haloMask;
+  vec3 outCol = mix(baseSurface, baseSurface * 0.62 + subsurfaceTint, haloMask * 0.72) + innerEmissive + thermalRim;
+  return outCol / (1.0 + max(outCol - 0.88, 0.0) * 0.45);
+ }
+
+ vec3 applyRecovery(vec3 baseSurface, float h, float keyWrap, float facing, float fresnel) {
+  vec3 heatCol = recoveryColor(h);
+  float glowStrength = smoothstep(0.04, 1.0, h);
+  float haloMask = smoothstep(0.015, 0.90, vCoverage);
+  float coreMask = pow(smoothstep(0.08, 1.0, vCoverage), 1.35);
+  float sculptLift = 0.68 + 0.32 * keyWrap;
+  vec3 subsurfaceTint = heatCol * (0.18 + 0.18 * glowStrength) * haloMask * sculptLift;
+  vec3 innerEmissive = heatCol * (0.18 + 0.36 * pow(glowStrength, 1.05)) * coreMask * (0.76 + 0.24 * facing);
+  vec3 thermalRim = heatCol * fresnel * (0.14 + 0.28 * glowStrength) * haloMask;
+  vec3 outCol = mix(baseSurface, baseSurface * 0.82 + subsurfaceTint, haloMask * 0.62) + innerEmissive + thermalRim;
+  return outCol / (1.0 + max(outCol - 0.90, 0.0) * 0.4);
+ }
+
+ vec3 prestigeWaveTint(float tier) {
+  if (tier >= 3.5) return vec3(0.95, 0.79, 0.42); // Kintsugi Gold
+  if (tier >= 2.5) return vec3(0.84, 0.66, 0.48); // Bronze / Champagner
+  if (tier >= 1.5) return vec3(0.76, 0.82, 0.90); // Silber / Platin
+  return vec3(0.78, 0.82, 0.88);                  // Quarz
+ }
+
  void main(){
   vec3 n = normalize(normalV);
 
@@ -202,51 +447,70 @@ export function renderAtlas(canvas: HTMLCanvasElement, female: boolean, fallback
   float backRim = pow(max(0.0, dot(grainN, rimDir)), 2.2);
   surface += mix(vec3(0.46, 0.50, 0.56), baseTint * 1.9, 0.48) * (fresnel * 0.22 + backRim * 0.11);
 
+  // 5-Stufen-Skulptur-Prestige (dezent, matt-mineralisch, unter Heatmap gedämpft)
+  float waveY = mix(-1.05, 1.05, clamp(prestigeWave, 0.0, 1.0));
+  float activeTier = prestigeWave >= 0.0
+    ? mix(prevPrestige, prestige, smoothstep(waveY + 0.09, waveY - 0.09, vObjPos.y))
+    : prestige;
+  float heatDamp = 1.0 - smoothstep(0.04, 0.55, vCoverage) * 0.78;
+
+  if (activeTier > 0.5) {
+    // Stufe 1+: feiner kühler Quarz-Mikroschimmer auf Lichtkanten
+    float qMask = smoothstep(0.5, 1.0, activeTier) * heatDamp;
+    float qFlecks = pow(stoneFine, 5.2) * (0.45 + 0.55 * keyWrap);
+    surface += vec3(0.76, 0.82, 0.90) * (qFlecks * 0.075 + fresnel * roughSpec * 0.09) * qMask;
+  }
+
+  if (activeTier > 1.5) {
+    // Organische, hauchfeine Mineral-/Kintsugi-Adern im 3D-Raum
+    float warp = vnoise3(vObjPos * 5.2 + vec3(2.3, 6.1, 1.4)) * 0.34;
+    float nVeinA = abs(vnoise3(vObjPos * 7.8 + vec3(warp, warp * 0.7, 3.1)) - 0.5);
+    float nVeinB = abs(vnoise3(vObjPos * 12.5 + vec3(7.4, warp, 2.2)) - 0.5);
+    float fineVein = smoothstep(0.032, 0.004, nVeinA) * 0.85 + smoothstep(0.024, 0.003, nVeinB) * 0.45;
+    float sharpVein = clamp(fineVein, 0.0, 1.0);
+    float veinLight = 0.42 + 0.58 * keyWrap + 0.35 * fresnel;
+
+    // Stufe 2: kühle Silber-Platin-Adern
+    float w2 = smoothstep(1.5, 2.0, activeTier) * (1.0 - smoothstep(2.5, 3.0, activeTier));
+    surface += vec3(0.74, 0.79, 0.86) * sharpVein * veinLight * 0.16 * w2 * heatDamp;
+
+    // Stufe 3: warme Bronze-/Champagner-Steinadern + metallischer Kantenreflex
+    float w3 = smoothstep(2.5, 3.0, activeTier) * (1.0 - smoothstep(3.5, 4.0, activeTier));
+    vec3 bronzeCol = vec3(0.82, 0.63, 0.45);
+    surface += bronzeCol * sharpVein * veinLight * 0.24 * w3 * heatDamp;
+    surface += bronzeCol * (fresnel * 0.09 + roughSpec * 0.06) * w3 * heatDamp;
+
+    // Stufe 4: präzise Kintsugi-Goldadern + feiner goldener Rim-Schimmer
+    float w4 = smoothstep(3.5, 4.0, activeTier);
+    vec3 goldCol = vec3(0.95, 0.77, 0.36);
+    float goldVein = smoothstep(0.036, 0.004, nVeinA) + smoothstep(0.026, 0.003, nVeinB) * 0.55;
+    surface += goldCol * clamp(goldVein, 0.0, 1.0) * (0.55 + 0.65 * keyWrap + 0.45 * fresnel) * 0.34 * w4 * heatDamp;
+    surface += goldCol * (fresnel * 0.14 + backRim * 0.08 + roughSpec * 0.07) * w4 * heatDamp;
+  }
+
   // Soft contrast curve on the dark basalt base (keeps sculpted stone identical)
   surface = surface / (1.0 + surface * 0.24);
 
-  // Radiant inner-ember Heatmap Glow (luminous subsurface heat, never matte paint)
+  // Radiant inner-ember Heatmap Glow / Calm Recovery Surface with smooth mode crossfade
   if (vCoverage > 0.015) {
    float h = vHeat / vCoverage;
-   float glowStrength = smoothstep(0.04, 1.0, h);
-
-   if (mode > 0.5) {
-    // Ruhige Recovery-Palette: matte, gedämpfte Subsurface-Tönung ohne grellen Hot-Core.
-    vec3 heatCol = recoveryColor(h);
-    float haloMask = smoothstep(0.015, 0.90, vCoverage);
-    float coreMask = pow(smoothstep(0.08, 1.0, vCoverage), 1.35);
-    float sculptLift = 0.68 + 0.32 * keyWrap;
-    vec3 subsurfaceTint = heatCol * (0.18 + 0.18 * glowStrength) * haloMask * sculptLift;
-    vec3 innerEmissive = heatCol * (0.18 + 0.36 * pow(glowStrength, 1.05)) * coreMask * (0.76 + 0.24 * facing);
-    vec3 thermalRim = heatCol * fresnel * (0.14 + 0.28 * glowStrength) * haloMask;
-    surface = mix(surface, surface * 0.82 + subsurfaceTint, haloMask * 0.62) + innerEmissive + thermalRim;
-    surface = surface / (1.0 + max(surface - 0.90, 0.0) * 0.4);
+   if (mode <= 0.01) {
+    surface = applyThermal(surface, h, keyWrap, facing, fresnel);
+   } else if (mode >= 0.99) {
+    surface = applyRecovery(surface, h, keyWrap, facing, fresnel);
    } else {
-    vec3 heatCol = thermalColor(h);
-
-    // Soft wide subsurface warmth bleeding into surrounding dark basalt
-    float haloMask = smoothstep(0.015, 0.90, vCoverage) * mix(0.55, 1.0, smoothstep(0.12, 0.34, h));
-    // Focused bright core at the heart of each trained muscle
-    float coreMask = pow(smoothstep(0.08, 1.0, vCoverage), 1.35);
-
-    // Warm incandescent core lift (shifts hottest centers toward glowing gold-white)
-    float hotCore = coreMask * pow(glowStrength, 1.35);
-    vec3 radiantCol = mix(heatCol, vec3(1.0, 0.95, 0.80), hotCore * 0.38);
-
-    // Subtle subsurface tint + strong additive self-luminous emission
-    float sculptLift = 0.68 + 0.32 * keyWrap;
-    vec3 subsurfaceTint = heatCol * (0.16 + 0.24 * glowStrength) * haloMask * sculptLift;
-    vec3 innerEmissive = radiantCol * (0.28 + 0.72 * pow(glowStrength, 1.05)) * coreMask * (0.76 + 0.24 * facing);
-
-    // Luminous Fresnel rim halo wrapping heated muscle contours
-    vec3 thermalRim = heatCol * fresnel * (0.24 + 0.56 * glowStrength) * haloMask;
-
-    // Blend smoothly over dark stone while preserving luminous glow intensity
-    surface = mix(surface, surface * 0.62 + subsurfaceTint, haloMask * 0.72) + innerEmissive + thermalRim;
-
-    // Gentle highlight knee above 0.88 so bright cores glow richly without harsh clipping
-    surface = surface / (1.0 + max(surface - 0.88, 0.0) * 0.45);
+    vec3 thermalSurf = applyThermal(surface, h, keyWrap, facing, fresnel);
+    vec3 recoverySurf = applyRecovery(surface, h, keyWrap, facing, fresnel);
+    surface = mix(thermalSurf, recoverySurf, mode);
    }
+  }
+
+  // Einmalige metallische Aufstiegs-Welle von unten nach oben
+  if (prestigeWave >= 0.0 && prestigeWave <= 1.0) {
+    float waveBand = exp(-pow((vObjPos.y - waveY) / 0.09, 2.0));
+    float waveEnv = smoothstep(0.0, 0.12, prestigeWave) * (1.0 - smoothstep(0.84, 1.0, prestigeWave));
+    vec3 wCol = prestigeWaveTint(prestige);
+    surface += wCol * waveBand * waveEnv * (0.34 + 0.52 * fresnel + 0.25 * keyWrap);
   }
 
   gl_FragColor = vec4(surface, 1.0);
@@ -276,11 +540,15 @@ export function renderAtlas(canvas: HTMLCanvasElement, female: boolean, fallback
     touched = false,
     angle = 0,
     target = angle,
+    targetMode = 0,
+    hasPaintedOnce = false,
+    prestigeWaveStart = -1,
     start = -3000,
     pixelLimit = 2,
     slow = 0;
   const motion = window.matchMedia('(prefers-reduced-motion: reduce)');
   const revealDuration = 0.78 + zoneCount * 0.024;
+  const PRESTIGE_WAVE_MS = 1500;
 
   const draw = () => {
     const now = performance.now();
@@ -292,9 +560,56 @@ export function renderAtlas(canvas: HTMLCanvasElement, female: boolean, fallback
         ? target
         : angle + (target - angle) * (1 - Math.exp(-ms / 72));
     if (model) model.rotation.y = angle;
+
+    // Smooth crossfade for heats & mode (Volumen <-> Erholung / Zeitraum)
+    const blend = motion.matches ? 1 : 1 - Math.exp(-ms / 110);
+    let heatsSettled = true;
+    for (let i = 0; i < zoneCount; i++) {
+      const diff = targetHeats[i] - heats[i];
+      if (Math.abs(diff) < 0.002 || blend >= 1) {
+        heats[i] = targetHeats[i];
+      } else {
+        heats[i] += diff * blend;
+        heatsSettled = false;
+      }
+    }
+    const modeDiff = targetMode - mat.uniforms.mode.value;
+    let modeSettled = true;
+    if (Math.abs(modeDiff) < 0.002 || blend >= 1) {
+      mat.uniforms.mode.value = targetMode;
+    } else {
+      mat.uniforms.mode.value += modeDiff * blend;
+      modeSettled = false;
+    }
+
+    // Prestige Aufstiegs-Welle (0.0 -> 1.0 über 1,5 s)
+    let waveActive = false;
+    if (prestigeWaveStart >= 0) {
+      if (motion.matches) {
+        prestigeWaveStart = -1;
+        mat.uniforms.prestigeWave.value = -1.0;
+        mat.uniforms.prevPrestige.value = mat.uniforms.prestige.value;
+      } else {
+        const wp = (now - prestigeWaveStart) / PRESTIGE_WAVE_MS;
+        if (wp >= 1) {
+          prestigeWaveStart = -1;
+          mat.uniforms.prestigeWave.value = -1.0;
+          mat.uniforms.prevPrestige.value = mat.uniforms.prestige.value;
+        } else {
+          mat.uniforms.prestigeWave.value = Math.max(0, wp);
+          waveActive = true;
+        }
+      }
+    }
+
     mat.uniforms.time.value = motion.matches ? 3 : Math.max(0, (now - start) / 1000);
     renderer.render(scene, camera);
-    const moving = angle !== target || mat.uniforms.time.value < revealDuration;
+    const moving =
+      angle !== target ||
+      !heatsSettled ||
+      !modeSettled ||
+      waveActive ||
+      mat.uniforms.time.value < revealDuration;
     if (moving && !motion.matches && Number.isFinite(start)) {
       if (timeLast && now - timeLast > 90 && !document.hidden) slow++;
       else slow = 0;
@@ -347,20 +662,40 @@ export function renderAtlas(canvas: HTMLCanvasElement, female: boolean, fallback
 
   return {
     paint(levels: number[], phase: string, secondary?: number[], mode?: 'volume' | 'recovery') {
-      mat.uniforms.mode.value = mode === 'recovery' ? 1 : 0;
+      targetMode = mode === 'recovery' ? 1 : 0;
       levels.forEach((v, i) => {
         const idx = i + 1;
         if (mode === 'recovery') {
-          heats[idx] = RECOVER_BY_LEVEL[v] ?? 0.12;
+          targetHeats[idx] = RECOVER_BY_LEVEL[v] ?? 0.12;
         } else if (v > 0) {
-          heats[idx] = HEAT_BY_LEVEL[v] ?? 0.34;
+          targetHeats[idx] = HEAT_BY_LEVEL[v] ?? 0.34;
         } else if (secondary?.[i]) {
-          heats[idx] = SUB_HEAT;
+          targetHeats[idx] = SUB_HEAT;
         } else {
-          heats[idx] = 0;
+          targetHeats[idx] = 0;
         }
       });
+      if (!hasPaintedOnce || motion.matches) {
+        hasPaintedOnce = true;
+        mat.uniforms.mode.value = targetMode;
+        for (let i = 0; i < zoneCount; i++) heats[i] = targetHeats[i];
+      }
       start = phase === 'waiting' ? Infinity : phase === 'playing' ? performance.now() : -3000;
+      request();
+    },
+    setPrestige(tier: number, triggerWave = false) {
+      const clamped = Math.max(0, Math.min(4, Math.round(tier)));
+      const prev = mat.uniforms.prestige.value as number;
+      mat.uniforms.prestige.value = clamped;
+      if (triggerWave && !motion.matches) {
+        mat.uniforms.prevPrestige.value = prev;
+        mat.uniforms.prestigeWave.value = 0;
+        prestigeWaveStart = performance.now();
+      } else {
+        mat.uniforms.prevPrestige.value = clamped;
+        mat.uniforms.prestigeWave.value = -1.0;
+        prestigeWaveStart = -1;
+      }
       request();
     },
     rotate(dx: number) {

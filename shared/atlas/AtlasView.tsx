@@ -14,6 +14,8 @@ type Props = {
   phase: string;
   mode?: 'volume' | 'recovery';
   readiness?: Record<Region, { readiness: number; lastLoadHours: number | null }>;
+  prestigeTier?: number;
+  prestigeWaveKey?: number;
 };
 export function AtlasView({
   summary,
@@ -23,6 +25,8 @@ export function AtlasView({
   phase,
   mode = 'volume',
   readiness,
+  prestigeTier = 0,
+  prestigeWaveKey = 0,
 }: Props) {
   const { female } = useAtlas();
   const canvas = useRef<HTMLCanvasElement>(null);
@@ -68,9 +72,16 @@ export function AtlasView({
       ready(undefined);
     };
   }, [female]);
+  const lastWaveKey = useRef(prestigeWaveKey);
   useEffect(() => {
     engine?.paint(levels.split('').map(Number), phase, secondary.split('').map(Number), mode);
   }, [engine, levels, secondary, phase, mode]);
+  useEffect(() => {
+    if (!engine) return;
+    const shouldWave = prestigeWaveKey > 0 && prestigeWaveKey !== lastWaveKey.current;
+    lastWaveKey.current = prestigeWaveKey;
+    engine.setPrestige(prestigeTier, shouldWave);
+  }, [engine, prestigeTier, prestigeWaveKey]);
   return (
     <>
       <div className="atlas-stage" data-live={!!engine && !failed}>

@@ -85,6 +85,7 @@ import {
 
 type OnboardingScreen =
   | 'style'
+  | 'reveal'
   | 'welcome'
   | 'week'
   | 'past'
@@ -117,6 +118,85 @@ type ActiveSheet =
 function toggleItem<T>(list: T[], item: T): T[] {
   return list.includes(item) ? list.filter((x) => x !== item) : [...list, item];
 }
+
+export interface OnboardingRevealOverlayProps {
+  female: boolean;
+  isEn: boolean;
+  onDone: () => void;
+}
+
+export const OnboardingRevealOverlay: React.FC<OnboardingRevealOverlayProps> = ({
+  female,
+  isEn,
+  onDone,
+}) => {
+  const canvasRef = useRef<HTMLCanvasElement>(null);
+  const [fadingOut, setFadingOut] = useState(false);
+  const doneRef = useRef(false);
+
+  const finishImmediately = () => {
+    if (doneRef.current) return;
+    doneRef.current = true;
+    onDone();
+  };
+
+  useEffect(() => {
+    const el = canvasRef.current;
+    if (!el) return;
+    let aborted = false;
+    let handle: { dispose(): void } | undefined;
+    const fadeTimer = window.setTimeout(() => {
+      if (!aborted) setFadingOut(true);
+    }, 2300);
+
+    import('../../../shared/atlas/atlasRenderer')
+      .then(({ renderOnboardingReveal }) => {
+        if (aborted) return;
+        handle = renderOnboardingReveal(el, female, () => {
+          if (!aborted) finishImmediately();
+        });
+      })
+      .catch(() => {
+        if (!aborted) finishImmediately();
+      });
+
+    return () => {
+      aborted = true;
+      window.clearTimeout(fadeTimer);
+      handle?.dispose();
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [female]);
+
+  return (
+    <button
+      type="button"
+      onClick={finishImmediately}
+      aria-label={isEn ? 'Tap to skip' : 'Tippen zum Überspringen'}
+      className="fixed inset-0 z-50 flex flex-col items-center justify-end pb-12 px-6 select-none cursor-pointer transition-opacity duration-[400ms] ease-out motion-reduce:transition-none"
+      style={{
+        opacity: fadingOut ? 0 : 1,
+        background:
+          'radial-gradient(120% 75% at 50% 42%, rgba(var(--app-action-rgb, 126, 178, 232), 0.11), rgba(8, 9, 12, 0.94) 72%)',
+      }}
+    >
+      <canvas
+        ref={canvasRef}
+        className="absolute inset-0 w-full h-full pointer-events-none"
+      />
+      <div className="relative z-10 max-w-xs text-center space-y-1.5 pb-safe">
+        <p className="text-[18px] font-semibold tracking-[-0.02em] text-white/95 leading-snug drop-shadow">
+          {isEn
+            ? 'Your sculpture is waiting for your first workout'
+            : 'Deine Skulptur wartet auf dein erstes Training'}
+        </p>
+        <p className="text-[12.5px] font-medium text-white/50">
+          {isEn ? 'Tap to skip' : 'Tippen zum Überspringen'}
+        </p>
+      </div>
+    </button>
+  );
+};
 
 export interface OnboardingFlowProps {
   stone: StoneTheme;
@@ -163,6 +243,17 @@ export const OnboardingFlow: React.FC<OnboardingFlowProps> = ({
   useEffect(() => {
     window.scrollTo({ top: 0, left: 0, behavior: 'auto' });
   }, [current.screen, current.kind]);
+
+  // Preload 3D sculpture mesh silently while user is on the style step
+  useEffect(() => {
+    if (current.screen !== 'style') return;
+    const isFemale = d.bodyForm === 'Weiblich';
+    void import('../../../shared/atlas/atlasRenderer')
+      .then(({ preloadAtlasBuffer }) => preloadAtlasBuffer(isFemale))
+      .catch(() => {
+        /* ignore */
+      });
+  }, [current.screen, d.bodyForm]);
 
   const patch = (updates: Partial<OnboardingDraft>) => {
     setDrafts((prev) => {
@@ -323,6 +414,21 @@ export const OnboardingFlow: React.FC<OnboardingFlowProps> = ({
       : requiredGear(plan)
           .map((k) => gear[k]?.[0] ?? catalog.get(k)?.name ?? k)
           .join(', ');
+
+  if (current.screen === 'reveal') {
+    return (
+      <OnboardingRevealOverlay
+        female={d.bodyForm === 'Weiblich'}
+        isEn={isEn}
+        onDone={() => {
+          setHistory((prev) => {
+            const withoutReveal = prev.filter((p) => p.screen !== 'reveal');
+            return [...withoutReveal, { screen: 'welcome', kind: current.kind }];
+          });
+        }}
+      />
+    );
+  }
 
   if (handoff) {
     const isPreparing = handoff.beat === 'preparing';
@@ -575,7 +681,7 @@ export const OnboardingFlow: React.FC<OnboardingFlowProps> = ({
             <div className="space-y-2 pt-1">
               <button
                 type="button"
-                onClick={() => go('welcome')}
+                onClick={() => go('reveal')}
                 className="w-full h-[54px] rounded-full bg-white text-black text-[16px] font-semibold flex items-center justify-center gap-2 shadow-[0_10px_30px_rgba(0,0,0,0.35)] active:scale-[0.985] transition"
               >
                 {m.common.next}
