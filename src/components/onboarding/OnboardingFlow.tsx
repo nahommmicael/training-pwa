@@ -18,6 +18,10 @@ import {
 } from 'lucide-react';
 import { ModalSheet } from '../ui/ModalSheet';
 import { PreferredFreeDaysDetails } from '../ui/PreferredFreeDaysPicker';
+import legPressMidImg from '../../assets/machines/leg_press_mid.png';
+import horizontalChestPressImg from '../../assets/machines/horizontal_chest_press.png';
+import inclineChestPressImg from '../../assets/machines/incline_chest_press.png';
+import latMachineImg from '../../assets/machines/lat_machine.png';
 import {
   STONE_LABELS,
   STONE_LABELS_EN,
@@ -47,10 +51,8 @@ import {
   exercise,
   exerciseDetail,
   extraGearGroups,
-  family,
   focusNotes,
   gear,
-  gearGroupLabels,
   goals,
   guidedTemplate,
   kitLabels,
@@ -67,7 +69,6 @@ import {
   saveDrafts,
   slotPrescription,
   splitGear,
-  statuses,
   templateKeys,
   templates,
   totalSetsOf,
@@ -856,7 +857,7 @@ export const OnboardingFlow: React.FC<OnboardingFlowProps> = ({
               if (planNeedsStudioGear(nextPlan)) {
                 go('gear');
               } else {
-                go('summary');
+                go('result');
               }
             }}
             onTemplates={() => go('templates')}
@@ -874,7 +875,7 @@ export const OnboardingFlow: React.FC<OnboardingFlowProps> = ({
             onNext={() => {
               if (evaluated.conflicts.length > 0) go('replacement');
               else if (isCorrection) back();
-              else go('summary');
+              else go('result');
             }}
             onTemplates={() => go('templates')}
             onFree={() => go('edit', 'free')}
@@ -1553,11 +1554,26 @@ function GearStep({
   onTemplates: () => void;
   onFree: () => void;
 }) {
-  const { plan, conflicts } = evaluateDraft(d);
   const effectivePlace = d.place === places[2] && d.studio === 'Nein' ? places[1] : d.place;
-  const templateKeysForGear = requiredStudioGear(
-    buildTemplatePlan(guidedTemplate(d.frequency, d.goal, effectivePlace)),
-  );
+  const templatePlan = buildTemplatePlan(guidedTemplate(d.frequency, d.goal, effectivePlace));
+  const templateKeysForGear = requiredStudioGear(templatePlan);
+  const { conflicts } = evaluateDraft(d);
+
+  // Opt-out principle: automatically seed all required plan machines as available on entry
+  useEffect(() => {
+    if (templateKeysForGear.length === 0) return;
+    const missingKeys = templateKeysForGear.filter((k) => !d.available[k]);
+    if (missingKeys.length > 0) {
+      patch({
+        available: {
+          ...d.available,
+          ...Object.fromEntries(missingKeys.map((k) => [k, 'Vorhanden' as EquipmentStatus])),
+        },
+      });
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [templateKeysForGear.join('|')]);
+
   if (templateKeysForGear.length === 0) {
     return (
       <div className="space-y-4 pb-6">
@@ -1572,159 +1588,83 @@ function GearStep({
           onClick={onNext}
           className="w-full h-[52px] rounded-full bg-white text-black text-[16px] font-semibold active:scale-[0.985] transition"
         >
-          {correction ? 'Fertig' : 'Angaben prüfen'}
+          {correction ? 'Fertig' : 'Plan ansehen'}
         </button>
       </div>
     );
   }
-  const pending = templateKeysForGear.filter((k) => !d.available[k]);
-  const extra = [
-    ...new Set([
-      ...requiredGear(plan),
-      ...conflicts.flatMap((c) => (c.unknown ? [] : (alternatives[c.id] ?? []).map(machine))),
-    ]),
-  ].filter((k) => Object.hasOwn(gear, k) && !templateKeysForGear.includes(k) && allowedExercise(d, k));
-  const openCount = templateKeysForGear.filter(
-    (k) => !d.available[k] || d.available[k] === 'Unsicher',
-  ).length;
+
+  const slotIdsForDevice = (devKey: string) =>
+    templatePlan.units
+      .flatMap((u) => u.slots)
+      .filter((s) => machine(s.primaryExerciseId) === devKey)
+      .map((s) => s.slotId);
+
   const hasRealConflict = conflicts.some((c) => !c.unknown);
-
-  const renderDeviceRow = (key: string) => {
-    const value = d.available[key];
-    const isAvailable = value === 'Vorhanden';
-    const excluded = Object.keys(alternatives).some(
-      (id) => machine(id) === key && !allowedExercise(d, id),
-    );
-    return (
-      <div key={key} className="flex items-stretch gap-1.5 px-2.5 py-2">
-        {/* 1-Tap-Toggle direkt am Kreis-Icon (Vorhanden ↔ Fehlt) */}
-        <button
-          type="button"
-          aria-pressed={isAvailable}
-          aria-label={`${gear[key][0]} als ${isAvailable ? 'fehlt' : 'vorhanden'} markieren`}
-          onClick={() => {
-            hapticSelection();
-            patch({
-              available: {
-                ...d.available,
-                [key]: isAvailable ? 'Fehlt' : 'Vorhanden',
-              },
-            });
-          }}
-          className="h-11 w-12 shrink-0 rounded-full flex items-center justify-center active:scale-95 transition"
-          style={{
-            backgroundColor: isAvailable
-              ? 'rgba(var(--app-action-rgb, 10, 132, 255), 0.22)'
-              : 'rgba(255, 255, 255, 0.06)',
-            border: isAvailable
-              ? '1px solid rgba(var(--app-action-rgb, 10, 132, 255), 0.65)'
-              : '1px solid rgba(255, 255, 255, 0.14)',
-            color: isAvailable ? 'var(--app-action)' : 'rgba(255,255,255,0.65)',
-          }}
-        >
-          {isAvailable ? (
-            <Check className="h-4 w-4" strokeWidth={2.5} />
-          ) : (
-            <Minus className="h-4 w-4" />
-          )}
-        </button>
-
-        {/* gerätename + status + chevron → Detail-Sheet */}
-        <button
-          type="button"
-          onClick={() => onOpenDevice(key)}
-          className="flex-1 min-h-11 flex items-center gap-2 px-2 text-left rounded-xl active:bg-white/[0.04] transition"
-        >
-          <span className="flex-1 min-w-0">
-            <span className="block text-[14px] font-medium text-white truncate">
-              {gear[key][0]}
-            </span>
-            {(excluded || (value && value !== 'Vorhanden')) && (
-              <span className="block text-[12px] text-status-warn/90">
-                {excluded ? 'Persönlicher Ausschluss' : value}
-              </span>
-            )}
-          </span>
-          <ChevronRight className="h-4 w-4 text-ink-tertiary shrink-0" />
-        </button>
-      </div>
-    );
-  };
 
   return (
     <div className="space-y-4 pb-6">
       <div>
-        <h1 className="text-[28px] font-bold tracking-tight text-white">Deine Ausstattung</h1>
+        <h1 className="text-[28px] font-bold tracking-tight text-white">
+          Steht alles in deinem Studio?
+        </h1>
         <p className="text-[14px] text-ink-secondary mt-1">
-          Setze einen Haken für vorhandene Geräte. Tippe auf den Namen für Infos und Alternativen.
+          Alle Geräte sind aktiv. Tippe auf eine Karte, um sie 1-Tipp zu tauschen oder später zu klären.
         </p>
       </div>
 
-      {pending.length > 0 && (
-        <button
-          type="button"
-          onClick={() =>
-            patch({
-              available: {
-                ...d.available,
-                ...Object.fromEntries(pending.map((k) => [k, 'Vorhanden' as EquipmentStatus])),
-              },
-            })
-          }
-          className="w-full h-11 rounded-full border border-white/[0.12] bg-white/[0.06] text-[14px] font-semibold text-white active:scale-[0.985] transition"
-        >
-          {pending.length === templateKeysForGear.length
-            ? 'Alle Geräte vorhanden'
-            : 'Übrige Geräte vorhanden'}
-        </button>
-      )}
-
-      {gearGroupLabels.map((groupLabel, groupIdx) => {
-        const items = templateKeysForGear.filter((k) => gear[k][1] === groupIdx);
-        if (!items.length) return null;
-        return (
-          <section key={groupLabel} className="space-y-2">
-            <h3 className="text-[12px] font-semibold uppercase tracking-wider text-ink-tertiary px-1">
-              {groupLabel}
-            </h3>
-            <div className="apple-surface rounded-[20px] divide-y divide-white/[0.06]">
-              {items.map(renderDeviceRow)}
-            </div>
-          </section>
-        );
-      })}
-
-      {extra.length > 0 && (
-        <section className="space-y-2">
-          <h3 className="text-[12px] font-semibold uppercase tracking-wider text-ink-tertiary px-1">
-            Mögliche Alternativen
-          </h3>
-          <div className="apple-surface rounded-[20px] divide-y divide-white/[0.06]">
-            {extra.map(renderDeviceRow)}
-          </div>
-        </section>
-      )}
-
-      <MotionDetails className="apple-surface rounded-[20px] p-4" summaryClassName="flex items-center justify-between cursor-pointer list-none text-[14px] font-semibold text-white w-full" summary={<>
-          <span>Weitere Ausstattung · {d.kit.length}</span>
-          <ChevronDown className="h-4 w-4 text-ink-secondary" />
-         </>}>
-        <p className="text-[12px] text-ink-secondary mt-2 mb-3">
-          Für deinen eigenen Plan. Nur ausdrücklich bestätigte Geräte zählen beim Ersatz.
-        </p>
-        <ExtraKitSection d={d} patch={patch} />
-      </MotionDetails>
-
-      <p className="text-[12px] text-ink-secondary text-center" aria-live="polite">
-        {openCount} von {templateKeysForGear.length} Geräten offen
-      </p>
+      <div className="grid grid-cols-2 gap-2.5">
+        {templateKeysForGear.map((key) => {
+          const matchingSlots = slotIdsForDevice(key);
+          const isSwapped = matchingSlots.some((sid) => Boolean(d.swaps[sid]));
+          const isLater = d.available[key] === 'Unsicher';
+          return (
+            <button
+              key={key}
+              type="button"
+              onClick={() => {
+                hapticSelection();
+                onOpenDevice(key);
+              }}
+              className="apple-surface rounded-[20px] p-2.5 text-left flex flex-col gap-2 active:scale-[0.97] transition-transform border border-white/[0.08]"
+            >
+              <div className="relative">
+                <MachineDiagram id={key} compact />
+                {(isSwapped || isLater) && (
+                  <span
+                    className="absolute top-1.5 right-1.5 rounded-full px-2 py-0.5 text-[10px] font-semibold tracking-tight backdrop-blur-md"
+                    style={
+                      isSwapped
+                        ? {
+                            backgroundColor: 'rgba(var(--app-action-rgb, 126, 178, 232), 0.24)',
+                            color: '#ffffff',
+                            border: '1px solid rgba(var(--app-action-rgb, 126, 178, 232), 0.48)',
+                          }
+                        : {
+                            backgroundColor: 'rgba(255, 255, 255, 0.14)',
+                            color: 'rgba(255, 255, 255, 0.85)',
+                            border: '1px solid rgba(255, 255, 255, 0.16)',
+                          }
+                    }
+                  >
+                    {isSwapped ? 'Getauscht' : 'Später klären'}
+                  </span>
+                )}
+              </div>
+              <span className="px-0.5 pb-0.5 text-[13px] font-medium text-white leading-snug line-clamp-2">
+                {gear[key][0]}
+              </span>
+            </button>
+          );
+        })}
+      </div>
 
       <button
         type="button"
         onClick={onNext}
         className="w-full h-[52px] rounded-full bg-white text-black text-[16px] font-semibold active:scale-[0.985] transition"
       >
-        {hasRealConflict ? 'Ersatz wählen' : correction ? 'Fertig' : 'Angaben prüfen'}
+        {hasRealConflict ? 'Ersatz wählen' : correction ? 'Fertig' : 'Plan ansehen'}
       </button>
 
       <AltPathLinks onTemplates={onTemplates} onFree={onFree} />
@@ -2891,57 +2831,70 @@ function EditorStep({
    MODAL SHEETS
    ═══════════════════════════════════════════════════════════════ */
 
-const MACHINE_DRAWINGS: Record<string, [string, string, string]> = {
-  leg_press_mid: [
-    'M39 131L84 85H120L146 131M88 85L69 39M115 96L181 45M149 107L206 63M180 31L211 71',
-    'M64 37L85 86H118M180 31L211 71',
-    'M127 76L166 46m-16-1l16 1-3 15',
-  ],
-  horizontal_chest_press: [
-    'M70 131V24H101L146 71M70 96H125L134 131M101 24L168 60',
-    'M81 43V91H122M146 65V79M168 54V68',
-    'M137 92H197m-10-10l10 10-10 10',
-  ],
-  incline_chest_press: [
-    'M60 131L105 84L70 34M99 88H144L151 131M63 131L139 42M77 131L163 47',
-    'M65 36L99 89H140M135 37L145 47M159 42L169 52',
-    'M154 82L199 37m-15 0h15v15',
-  ],
-  lat_machine: [
-    'M175 131V15H154L92 32M154 15L65 23M175 102H98V131M169 60L128 75',
-    'M88 101H133M115 75H136M61 23H78M89 32H106',
-    'M77 46L92 81m-15-6l15 6 6-14',
-  ],
-  chest_supported_machine_row: [
-    'M75 131V98H110M74 111H171L193 131M163 111L177 39M166 64H128M171 111L153 48M171 111L194 58',
-    'M69 94H106M123 49L128 76M150 45L155 58M192 52L195 66',
-    'M173 83H109m11-10l-11 10 11 10',
-  ],
-  seated_leg_curl: [
-    'M85 131V97H137L171 126M85 98L64 36M136 96L182 84M137 96L120 73',
-    'M66 33L85 93H131M109 73H127M181 84h4',
-    'M200 84Q198 122 163 124m11-11l-11 11 13 7',
-  ],
+// 17-Slot-Registry für neutrale Liquid-Glass-Geräteillustrationen (Pakete 2–4 per Drop-in nachrüstbar)
+const MACHINE_ASSETS: Record<string, string | undefined> = {
+  leg_press_mid: legPressMidImg,
+  leg_press_calf: legPressMidImg,
+  leg_press_calf_raise: legPressMidImg,
+  leg_press_high: legPressMidImg,
+  horizontal_chest_press: horizontalChestPressImg,
+  incline_chest_press: inclineChestPressImg,
+  lat_machine: latMachineImg,
+  // Pakete 2–4 (theme-neutrales Fallback bis Asset-Drop-in):
+  chest_supported_machine_row: undefined,
+  seated_leg_curl: undefined,
+  lying_leg_curl: undefined,
+  hack_squat: undefined,
+  hip_thrust_machine: undefined,
+  hip_abduction_machine: undefined,
+  abductor_machine: undefined,
+  lat_pulldown_bar: undefined,
+  lat_pulldown_wide: undefined,
+  close_grip_lat_pulldown: undefined,
+  close_grip_pulldown: undefined,
+  close_grip_row: undefined,
+  seated_cable_row_close: undefined,
+  lateral_raise_machine: undefined,
+  machine_lateral_raise: undefined,
+  ab_machine: undefined,
+  ab_crunch_machine: undefined,
+  standing_calf_raise: undefined,
+  cable_rope: undefined,
+  kneeling_cable_crunch: undefined,
+  db_incline_bench: undefined,
+  incline_db_lateral_raise: undefined,
 };
 
-function MachineDiagram({ id }: { id: string }) {
-  const paths = MACHINE_DRAWINGS[id];
-  if (!paths) return null;
+function MachineDiagram({ id, compact = false }: { id: string; compact?: boolean }) {
+  const src = MACHINE_ASSETS[id];
+  const label = gear[id]?.[0] ?? 'Gerät';
   return (
-    <div className="rounded-2xl bg-white/[0.03] border border-white/[0.07] p-2">
-      <svg
-        viewBox="0 0 260 155"
-        className="w-full max-h-[128px]"
-        aria-hidden="true"
-        fill="none"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-      >
-        <path d="M22 135H238" stroke="#424751" strokeWidth="2" />
-        <path d={paths[0]} stroke="#939ba7" strokeWidth="6" />
-        <path d={paths[1]} stroke="var(--app-action)" strokeWidth="11" />
-        <path d={paths[2]} stroke="#ffffff" strokeWidth="2.5" />
-      </svg>
+    <div
+      className={`rounded-2xl bg-white/[0.035] border border-white/[0.07] overflow-hidden flex items-center justify-center ${
+        compact ? 'aspect-[4/3]' : 'aspect-[16/10] w-full max-h-[190px]'
+      }`}
+    >
+      {src ? (
+        <img
+          src={src}
+          alt={label}
+          loading="lazy"
+          decoding="async"
+          className="h-full w-full object-contain p-2 select-none"
+        />
+      ) : (
+        <div
+          aria-hidden="true"
+          className="flex flex-col items-center justify-center gap-1.5 text-white/35 p-3"
+        >
+          <Layers className={compact ? 'h-6 w-6' : 'h-8 w-8'} strokeWidth={1.5} />
+          {!compact && (
+            <span className="text-[11px] font-medium tracking-wide uppercase text-white/40">
+              Vorschau folgt
+            </span>
+          )}
+        </div>
+      )}
     </div>
   );
 }
@@ -2950,22 +2903,36 @@ function DeviceDetailSheet({
   id,
   d,
   patch,
-  onSwitchDevice,
   onClose,
 }: {
   id: string;
   d: OnboardingDraft;
   patch: (u: Partial<OnboardingDraft>) => void;
-  onSwitchDevice: (nextId: string) => void;
+  onSwitchDevice?: (nextId: string) => void;
   onClose: () => void;
 }) {
   const info = gear[id];
   if (!info) return null;
-  const ids = Object.keys(alternatives).filter((x) => machine(x) === id);
-  if (!ids.length) ids.push(id);
-  const candidates = [...new Set(ids.flatMap((x) => alternatives[x] ?? []).map(machine))].filter(
-    (x) => x !== id && Object.hasOwn(gear, x) && allowedExercise(d, x),
-  );
+
+  const effectivePlace = d.place === places[2] && d.studio === 'Nein' ? places[1] : d.place;
+  const templatePlan = buildTemplatePlan(guidedTemplate(d.frequency, d.goal, effectivePlace));
+  const matchingSlots = templatePlan.units
+    .flatMap((u) => u.slots)
+    .filter((s) => machine(s.primaryExerciseId) === id);
+  const matchingSlotIds = matchingSlots.map((s) => s.slotId);
+  const activeSwapId = matchingSlotIds.map((sid) => d.swaps[sid]).find(Boolean);
+
+  const altIds = [
+    ...new Set(
+      matchingSlots.flatMap((s) =>
+        s.alternativeExerciseIds.length > 0
+          ? s.alternativeExerciseIds
+          : (alternatives[s.primaryExerciseId] ?? []),
+      ),
+    ),
+  ].filter((altId) => allowedExercise(d, altId) && machine(altId) !== id);
+
+  const isLater = d.available[id] === 'Unsicher';
 
   return (
     <ModalSheet open title={info[0]} onClose={onClose}>
@@ -2973,99 +2940,110 @@ function DeviceDetailSheet({
         <MachineDiagram id={id} />
         <p className="text-[14px] leading-relaxed text-ink-secondary">{info[2]}</p>
 
-        <section className="space-y-2">
-          <h3 className="text-[12px] font-semibold uppercase tracking-wider text-ink-tertiary">
-            Verfügbarkeit
-          </h3>
-          <ChoiceGrid<EquipmentStatus>
-            vertical
-            items={statuses}
-            value={d.available[id] ?? ''}
-            onChange={(value) => patch({ available: { ...d.available, [id]: value } })}
-          />
-          <p className="text-[12px] leading-relaxed text-ink-secondary">
-            {d.available[id] === 'Vorhanden'
-              ? 'Bleibt in deinem Plan.'
-              : d.available[id] === 'Fehlt' || d.available[id] === 'Passt für mich nicht'
-                ? 'Wir schlagen automatisch passenden Ersatz vor.'
-                : 'Bleibt vorerst im Plan — kannst du später im Studio mit 1 Tipp tauschen.'}
-          </p>
-        </section>
-
-        <MotionDetails
-          className="rounded-2xl bg-white/[0.03] border border-white/[0.07]"
-          summaryClassName="flex items-center justify-between w-full cursor-pointer list-none px-3.5 py-3 text-[14px] font-semibold text-white"
-          summary={<>
-            <span>Erweitert</span>
-            <ChevronDown className="h-4 w-4 text-ink-secondary motion-details-chevron" />
-          </>}
-        >
-          <div className="px-3.5 pb-3 space-y-1.5">
-            <p className="text-[12px] text-ink-secondary">Persönliche Ausschlüsse</p>
+        {altIds.length > 0 && (
+          <section className="space-y-2">
+            <h3 className="text-[12px] font-semibold uppercase tracking-wider text-ink-tertiary">
+              1-Tipp-Austausch
+            </h3>
             <div className="rounded-2xl bg-white/[0.04] border border-white/[0.07] divide-y divide-white/[0.06]">
-              {ids.map((x) => {
-                const avoided = d.avoid.includes(x);
+              {altIds.map((altId) => {
+                const altGearKey = machine(altId);
+                const selected = activeSwapId === altId;
                 return (
                   <button
-                    key={x}
+                    key={altId}
                     type="button"
-                    onClick={() => patch({ avoid: toggleItem(d.avoid, x) })}
-                    className="w-full px-3.5 py-3 flex items-center justify-between gap-2 text-left"
+                    onClick={() => {
+                      hapticSelection();
+                      const nextSwaps = { ...d.swaps };
+                      for (const sid of matchingSlotIds) nextSwaps[sid] = altId;
+                      patch({
+                        available: {
+                          ...d.available,
+                          [id]: 'Vorhanden',
+                          ...(Object.hasOwn(gear, altGearKey)
+                            ? { [altGearKey]: 'Vorhanden' as EquipmentStatus }
+                            : {}),
+                        },
+                        swaps: nextSwaps,
+                      });
+                      onClose();
+                    }}
+                    className="w-full px-3.5 py-3 flex items-center justify-between gap-2 text-left active:bg-white/[0.05] transition"
                   >
-                    <span>
-                      <span className="block text-[14px] font-medium text-white">Übung meiden</span>
-                      <span className="block text-[12px] text-ink-secondary">
-                        {exercise(x).name}
+                    <span className="min-w-0">
+                      <span className="block text-[14px] font-medium text-white truncate">
+                        {gear[altGearKey]?.[0] ?? exercise(altId).name}
+                      </span>
+                      <span className="block text-[12px] text-ink-secondary truncate">
+                        {exercise(altId).name}
                       </span>
                     </span>
-                    {avoided && <Check className="h-4 w-4" style={{ color: 'var(--app-action)' }} />}
+                    {selected ? (
+                      <span
+                        className="shrink-0 rounded-full px-2 py-0.5 text-[11px] font-semibold"
+                        style={{
+                          backgroundColor: 'rgba(var(--app-action-rgb, 126, 178, 232), 0.22)',
+                          color: 'var(--app-action)',
+                        }}
+                      >
+                        Getauscht
+                      </span>
+                    ) : (
+                      <ArrowLeftRight className="h-4 w-4 text-ink-tertiary shrink-0" />
+                    )}
                   </button>
                 );
               })}
-              <button
-                type="button"
-                onClick={() => patch({ movements: toggleItem(d.movements, family(id)) })}
-                className="w-full px-3.5 py-3 flex items-center justify-between gap-2 text-left"
-              >
-                <span className="text-[14px] font-medium text-white">Ganze Bewegung meiden</span>
-                {d.movements.includes(family(id)) && (
-                  <Check className="h-4 w-4" style={{ color: 'var(--app-action)' }} />
-                )}
-              </button>
-            </div>
-          </div>
-        </MotionDetails>
-
-        {candidates.length > 0 && (
-          <section className="space-y-2">
-            <h3 className="text-[12px] font-semibold uppercase tracking-wider text-ink-tertiary">
-              Alternativgeräte
-            </h3>
-            <div className="rounded-2xl bg-white/[0.04] border border-white/[0.07] divide-y divide-white/[0.06]">
-              {candidates.map((k) => (
-                <button
-                  key={k}
-                  type="button"
-                  onClick={() => onSwitchDevice(k)}
-                  className="w-full px-3.5 py-3 flex items-center justify-between gap-2 text-left"
-                >
-                  <span className="text-[14px] font-medium text-white">{gear[k][0]}</span>
-                  <span className="text-[12px] text-ink-secondary">
-                    {d.available[k] ?? 'Offen'}
-                  </span>
-                </button>
-              ))}
             </div>
           </section>
         )}
 
-        <button
-          type="button"
-          onClick={onClose}
-          className="w-full h-12 rounded-full bg-white text-black text-[15px] font-semibold"
-        >
-          Fertig
-        </button>
+        <div className="space-y-2 pt-1">
+          {activeSwapId && (
+            <button
+              type="button"
+              onClick={() => {
+                hapticSelection();
+                const nextSwaps = { ...d.swaps };
+                for (const sid of matchingSlotIds) delete nextSwaps[sid];
+                patch({
+                  available: { ...d.available, [id]: 'Vorhanden' },
+                  swaps: nextSwaps,
+                });
+                onClose();
+              }}
+              className="w-full h-11 rounded-full bg-white/[0.06] border border-white/[0.09] text-[14px] font-medium text-white"
+            >
+              Original behalten
+            </button>
+          )}
+
+          <button
+            type="button"
+            onClick={() => {
+              hapticSelection();
+              patch({
+                available: {
+                  ...d.available,
+                  [id]: isLater ? 'Vorhanden' : 'Unsicher',
+                },
+              });
+              onClose();
+            }}
+            className="w-full h-11 rounded-full bg-white/[0.08] border border-white/[0.1] text-[14px] font-semibold text-white active:scale-[0.985] transition"
+          >
+            {isLater ? 'Ist doch vorhanden' : 'Später im Studio klären'}
+          </button>
+
+          <button
+            type="button"
+            onClick={onClose}
+            className="w-full h-12 rounded-full bg-white text-black text-[15px] font-semibold"
+          >
+            Fertig
+          </button>
+        </div>
       </div>
     </ModalSheet>
   );

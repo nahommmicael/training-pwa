@@ -120,6 +120,7 @@ export function renderOnboardingReveal(
     uniforms: {
       baseTint: { value: new T.Vector3(...initialTint) },
       waveProgress: { value: 0 },
+      recBlue: { value: readRecBlue(canvas) },
     },
     vertexShader: `
  varying vec3 normalV;
@@ -132,6 +133,7 @@ export function renderOnboardingReveal(
     fragmentShader: `
  uniform vec3 baseTint;
  uniform float waveProgress;
+ uniform float recBlue;
  varying vec3 normalV;
  varying vec3 vObjPos;
  ${HEATMAP_GLSL_HELPERS}
@@ -341,13 +343,16 @@ export function renderAtlas(canvas: HTMLCanvasElement, female: boolean, fallback
   camera.lookAt(0, 0, 0);
 
   const zoneCount = regionKeys.length + 1;
-  const heats = new Array<number>(zoneCount).fill(0);
-  const targetHeats = new Array<number>(zoneCount).fill(0);
+  const volHeats = new Array<number>(zoneCount).fill(0);
+  const targetVolHeats = new Array<number>(zoneCount).fill(0);
+  const recHeats = new Array<number>(zoneCount).fill(0);
+  const targetRecHeats = new Array<number>(zoneCount).fill(0);
   const initialTint = readStoneTint(canvas);
 
   const mat = new T.ShaderMaterial({
     uniforms: {
-      heats: { value: heats },
+      volHeats: { value: volHeats },
+      recHeats: { value: recHeats },
       time: { value: 2.5 },
       baseTint: { value: new T.Vector3(...initialTint) },
       mode: { value: 0 },
@@ -359,14 +364,23 @@ export function renderAtlas(canvas: HTMLCanvasElement, female: boolean, fallback
     vertexShader: `
  attribute vec3 muscleIdx;
  attribute vec3 muscleWt;
- uniform float heats[${zoneCount}];
+ uniform float volHeats[${zoneCount}];
+ uniform float recHeats[${zoneCount}];
  uniform float time;
  varying vec3 normalV;
  varying vec3 vObjPos;
- varying float vHeat;
- varying float vCoverage;
- vec2 zone(float idx, float weight) {
-  float heat = heats[int(idx + 0.5)];
+ varying float vVolHeat;
+ varying float vVolCoverage;
+ varying float vRecHeat;
+ varying float vRecCoverage;
+ vec2 zoneVol(float idx, float weight) {
+  float heat = volHeats[int(idx + 0.5)];
+  float reveal = smoothstep(0.10, 0.72, time - idx * 0.024);
+  float mask = weight * reveal * step(0.01, heat);
+  return vec2(heat * mask, mask);
+ }
+ vec2 zoneRec(float idx, float weight) {
+  float heat = recHeats[int(idx + 0.5)];
   float reveal = smoothstep(0.10, 0.72, time - idx * 0.024);
   float mask = weight * reveal * step(0.01, heat);
   return vec2(heat * mask, mask);
@@ -374,10 +388,13 @@ export function renderAtlas(canvas: HTMLCanvasElement, female: boolean, fallback
  void main(){
   normalV = normalMatrix * normal;
   vObjPos = position;
-  // Coverage softens the contour. The hue inside it represents the set band.
-  vec2 field = zone(muscleIdx.x,muscleWt.x) + zone(muscleIdx.y,muscleWt.y) + zone(muscleIdx.z,muscleWt.z);
-  vHeat = field.x;
-  vCoverage = field.y;
+  // Separate volume & recovery fields prevent red flashes when crossfading back from recovery.
+  vec2 volField = zoneVol(muscleIdx.x,muscleWt.x) + zoneVol(muscleIdx.y,muscleWt.y) + zoneVol(muscleIdx.z,muscleWt.z);
+  vec2 recField = zoneRec(muscleIdx.x,muscleWt.x) + zoneRec(muscleIdx.y,muscleWt.y) + zoneRec(muscleIdx.z,muscleWt.z);
+  vVolHeat = volField.x;
+  vVolCoverage = volField.y;
+  vRecHeat = recField.x;
+  vRecCoverage = recField.y;
   gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
  }`,
     fragmentShader: `
@@ -389,14 +406,16 @@ export function renderAtlas(canvas: HTMLCanvasElement, female: boolean, fallback
  uniform float prestigeWave;
  varying vec3 normalV;
  varying vec3 vObjPos;
- varying float vHeat;
- varying float vCoverage;
+ varying float vVolHeat;
+ varying float vVolCoverage;
+ varying float vRecHeat;
+ varying float vRecCoverage;
  ${HEATMAP_GLSL_HELPERS}
- vec3 applyThermal(vec3 baseSurface, float h, float keyWrap, float facing, float fresnel) {
+ vec3 applyThermal(vec3 baseSurface, float h, float cov, float keyWrap, float facing, float fresnel) {
   vec3 heatCol = thermalColor(h);
   float glowStrength = smoothstep(0.04, 1.0, h);
-  float haloMask = smoothstep(0.015, 0.90, vCoverage) * mix(0.55, 1.0, smoothstep(0.12, 0.34, h));
-  float coreMask = pow(smoothstep(0.08, 1.0, vCoverage), 1.35);
+  float haloMask = smoothstep(0.015, 0.90, cov) * mix(0.55, 1.0, smoothstep(0.12, 0.34, h));
+  float coreMask = pow(smoothstep(0.08, 1.0, cov), 1.35);
   float hotCore = coreMask * pow(glowStrength, 1.35);
   vec3 radiantCol = mix(heatCol, vec3(1.0, 0.95, 0.80), hotCore * 0.38);
   float sculptLift = 0.68 + 0.32 * keyWrap;
@@ -407,11 +426,11 @@ export function renderAtlas(canvas: HTMLCanvasElement, female: boolean, fallback
   return outCol / (1.0 + max(outCol - 0.88, 0.0) * 0.45);
  }
 
- vec3 applyRecovery(vec3 baseSurface, float h, float keyWrap, float facing, float fresnel) {
+ vec3 applyRecovery(vec3 baseSurface, float h, float cov, float keyWrap, float facing, float fresnel) {
   vec3 heatCol = recoveryColor(h);
   float glowStrength = smoothstep(0.04, 1.0, h);
-  float haloMask = smoothstep(0.015, 0.90, vCoverage);
-  float coreMask = pow(smoothstep(0.08, 1.0, vCoverage), 1.35);
+  float haloMask = smoothstep(0.015, 0.90, cov);
+  float coreMask = pow(smoothstep(0.08, 1.0, cov), 1.35);
   float sculptLift = 0.68 + 0.32 * keyWrap;
   vec3 subsurfaceTint = heatCol * (0.18 + 0.18 * glowStrength) * haloMask * sculptLift;
   vec3 innerEmissive = heatCol * (0.18 + 0.36 * pow(glowStrength, 1.05)) * coreMask * (0.76 + 0.24 * facing);
@@ -474,7 +493,7 @@ export function renderAtlas(canvas: HTMLCanvasElement, female: boolean, fallback
   float activeTier = prestigeWave >= 0.0
     ? mix(prevPrestige, prestige, smoothstep(waveY + 0.09, waveY - 0.09, vObjPos.y))
     : prestige;
-  float heatDamp = 1.0 - smoothstep(0.04, 0.55, vCoverage) * 0.78;
+  float heatDamp = 1.0 - smoothstep(0.04, 0.55, mix(vVolCoverage, vRecCoverage, mode)) * 0.78;
 
   if (activeTier > 0.5) {
     // Stufe 1+: feiner kühler Quarz-Mikroschimmer auf Lichtkanten
@@ -513,19 +532,16 @@ export function renderAtlas(canvas: HTMLCanvasElement, female: boolean, fallback
   // Soft contrast curve on the dark basalt base (keeps sculpted stone identical)
   surface = surface / (1.0 + surface * 0.24);
 
-  // Radiant inner-ember Heatmap Glow / Calm Recovery Surface with smooth mode crossfade
-  if (vCoverage > 0.015) {
-   float h = vHeat / vCoverage;
-   if (mode <= 0.01) {
-    surface = applyThermal(surface, h, keyWrap, facing, fresnel);
-   } else if (mode >= 0.99) {
-    surface = applyRecovery(surface, h, keyWrap, facing, fresnel);
-   } else {
-    vec3 thermalSurf = applyThermal(surface, h, keyWrap, facing, fresnel);
-    vec3 recoverySurf = applyRecovery(surface, h, keyWrap, facing, fresnel);
-    surface = mix(thermalSurf, recoverySurf, mode);
-   }
+  // Radiant inner-ember Heatmap Glow / Calm Recovery Surface with clean mode crossfade
+  vec3 thermalSurf = surface;
+  if (vVolCoverage > 0.015) {
+   thermalSurf = applyThermal(surface, vVolHeat / vVolCoverage, keyWrap, facing, fresnel);
   }
+  vec3 recoverySurf = surface;
+  if (vRecCoverage > 0.015) {
+   recoverySurf = applyRecovery(surface, vRecHeat / vRecCoverage, keyWrap, facing, fresnel);
+  }
+  surface = mix(thermalSurf, recoverySurf, mode);
 
   // Einmalige metallische Aufstiegs-Welle von unten nach oben
   if (prestigeWave >= 0.0 && prestigeWave <= 1.0) {
@@ -585,15 +601,22 @@ export function renderAtlas(canvas: HTMLCanvasElement, female: boolean, fallback
         : angle + (target - angle) * (1 - Math.exp(-ms / 72));
     if (model) model.rotation.y = angle;
 
-    // Smooth crossfade for heats & mode (Volumen <-> Erholung / Zeitraum)
+    // Smooth crossfade for separate volHeats/recHeats & mode (Volumen <-> Erholung / Zeitraum)
     const blend = motion.matches ? 1 : 1 - Math.exp(-ms / 110);
     let heatsSettled = true;
     for (let i = 0; i < zoneCount; i++) {
-      const diff = targetHeats[i] - heats[i];
-      if (Math.abs(diff) < 0.002 || blend >= 1) {
-        heats[i] = targetHeats[i];
+      const vDiff = targetVolHeats[i] - volHeats[i];
+      if (Math.abs(vDiff) < 0.002 || blend >= 1) {
+        volHeats[i] = targetVolHeats[i];
       } else {
-        heats[i] += diff * blend;
+        volHeats[i] += vDiff * blend;
+        heatsSettled = false;
+      }
+      const rDiff = targetRecHeats[i] - recHeats[i];
+      if (Math.abs(rDiff) < 0.002 || blend >= 1) {
+        recHeats[i] = targetRecHeats[i];
+      } else {
+        recHeats[i] += rDiff * blend;
         heatsSettled = false;
       }
     }
@@ -724,23 +747,28 @@ export function renderAtlas(canvas: HTMLCanvasElement, female: boolean, fallback
       decayFactors?: number[],
     ) {
       targetMode = mode === 'recovery' ? 1 : 0;
+      const isRecovery = mode === 'recovery';
       levels.forEach((v, i) => {
         const idx = i + 1;
-        if (mode === 'recovery') {
-          targetHeats[idx] = RECOVER_BY_LEVEL[v] ?? 0.12;
+        if (isRecovery) {
+          targetRecHeats[idx] = RECOVER_BY_LEVEL[v] ?? 0.12;
         } else if (v > 0) {
           const decay = Math.max(0.18, decayFactors?.[i] ?? 1);
-          targetHeats[idx] = (HEAT_BY_LEVEL[v] ?? 0.34) * decay;
+          targetVolHeats[idx] = (HEAT_BY_LEVEL[v] ?? 0.34) * decay;
         } else if (secondary?.[i]) {
-          targetHeats[idx] = SUB_HEAT;
+          targetVolHeats[idx] = SUB_HEAT;
         } else {
-          targetHeats[idx] = 0;
+          targetVolHeats[idx] = 0;
         }
       });
       if (!hasPaintedOnce || motion.matches) {
         hasPaintedOnce = true;
         mat.uniforms.mode.value = targetMode;
-        for (let i = 0; i < zoneCount; i++) heats[i] = targetHeats[i];
+        if (isRecovery) {
+          for (let i = 0; i < zoneCount; i++) recHeats[i] = targetRecHeats[i];
+        } else {
+          for (let i = 0; i < zoneCount; i++) volHeats[i] = targetVolHeats[i];
+        }
       }
       start = phase === 'waiting' ? Infinity : phase === 'playing' ? performance.now() : -3000;
       request();

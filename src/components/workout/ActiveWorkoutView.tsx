@@ -1146,8 +1146,8 @@ export const ActiveWorkoutView: React.FC<ActiveWorkoutViewProps> = ({
                   set.completed
                     ? 'bg-[#102015]/90 border-accent-green/25 shadow-[inset_0_1px_0_rgba(48,209,88,0.18)]'
                     : isActiveFocus
-                      ? 'bg-[rgba(22,22,26,0.9)] border-[rgba(var(--app-action-rgb,126,178,232),0.34)] shadow-[0_12px_30px_rgba(0,0,0,0.42),inset_0_1px_0_rgba(var(--app-action-rgb,126,178,232),0.22)]'
-                      : 'bg-white/[0.035] border-white/[0.06] opacity-80'
+                      ? 'bg-[linear-gradient(180deg,rgba(var(--app-action-rgb,126,178,232),0.14)_0%,rgba(22,22,26,0.92)_68%)] border-[rgba(var(--app-action-rgb,126,178,232),0.45)] shadow-[0_12px_30px_rgba(0,0,0,0.42),inset_0_1px_0_rgba(var(--app-action-rgb,126,178,232),0.28)]'
+                      : 'bg-white/[0.035] border-white/[0.06] opacity-[0.72]'
                 }`}
               >
                 {/* Tactile green light sweep on check */}
@@ -1161,7 +1161,7 @@ export const ActiveWorkoutView: React.FC<ActiveWorkoutViewProps> = ({
                 <div className="flex items-center justify-between gap-2 mb-2.5">
                   <div className="flex items-center gap-1.5 min-w-0 flex-wrap">
                     <span
-                      className={`text-[13px] font-semibold tabular-nums ${
+                      className={`inline-flex items-center gap-1.5 text-[13px] font-semibold tabular-nums ${
                         isActiveFocus
                           ? 'text-white'
                           : set.completed
@@ -1169,7 +1169,22 @@ export const ActiveWorkoutView: React.FC<ActiveWorkoutViewProps> = ({
                             : 'text-ink-secondary'
                       }`}
                     >
+                      {isActiveFocus && (
+                        <span
+                          aria-hidden="true"
+                          className="h-1.5 w-1.5 rounded-full shrink-0"
+                          style={{ backgroundColor: 'var(--app-action)' }}
+                        />
+                      )}
                       {m.workout.setLabel} {idx + 1}
+                      {isActiveFocus && (
+                        <span
+                          className="text-[11px] font-semibold tracking-wide"
+                          style={{ color: 'var(--app-action)' }}
+                        >
+                          · Jetzt
+                        </span>
+                      )}
                     </span>
 
                     {currentExercise.weightUnit === 'bodyweight_plus' &&
