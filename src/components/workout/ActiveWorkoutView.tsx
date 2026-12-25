@@ -51,6 +51,7 @@ import {
 import { ModalSheet } from '../ui/ModalSheet';
 import { NumberPadSheet } from '../ui/NumberPadSheet';
 import { SparkleBadge } from '../ui/SparkleBadge';
+import { StrengthTierPill } from '../ui/StrengthTierBar';
 import { TactileNumber } from '../ui/TactileNumber';
 
 interface ActiveWorkoutViewProps {
@@ -173,9 +174,12 @@ export const ActiveWorkoutView: React.FC<ActiveWorkoutViewProps> = ({
       weightUnit: currentExercise.weightUnit,
       defaultStartKg: currentExercise.defaultStartKg,
       userBodyweightKg,
+      female,
+      primaryMuscle: currentExercise.primaryMuscle,
+      isTimeBased: currentExercise.isTimeBased,
       lang: language,
     });
-  }, [currentItem, currentExercise, historyNewestFirst, userBodyweightKg, language]);
+  }, [currentItem, currentExercise, historyNewestFirst, userBodyweightKg, female, language]);
 
   const workingWeightForWarmup = useMemo(() => {
     if (!currentItem) return 0;
@@ -185,15 +189,20 @@ export const ActiveWorkoutView: React.FC<ActiveWorkoutViewProps> = ({
   }, [currentItem, progression]);
 
   const warmups = useMemo(() => {
-    if (!currentItem?.warmupEnabled || !currentExercise) return [];
+    if (!currentItem?.warmupEnabled || !currentExercise || currentExercise.isTimeBased) {
+      return [];
+    }
     return calculateWarmupSets(workingWeightForWarmup, currentExercise.stepKg, {
       weightUnit: currentExercise.weightUnit,
       minWarmupKg: currentExercise.minWarmupKg,
+      userBodyweightKg,
+      female,
+      primaryMuscle: currentExercise.primaryMuscle,
     });
-  }, [currentItem?.warmupEnabled, currentExercise, workingWeightForWarmup]);
+  }, [currentItem?.warmupEnabled, currentExercise, workingWeightForWarmup, userBodyweightKg, female]);
 
   const { prevBestE1Rm, prevBestTierIdx } = useMemo(() => {
-    if (!currentExercise || historyNewestFirst.length === 0) {
+    if (!currentExercise || currentExercise.isTimeBased || historyNewestFirst.length === 0) {
       return { prevBestE1Rm: 0, prevBestTierIdx: -1 };
     }
     let bestE1 = 0;
@@ -205,6 +214,7 @@ export const ActiveWorkoutView: React.FC<ActiveWorkoutViewProps> = ({
           weightUnit: currentExercise.weightUnit,
           userBodyweightKg,
           bodyweightFactor: currentExercise.bodyweightFactor,
+          isTimeBased: currentExercise.isTimeBased,
         });
         if (e > bestE1) {
           bestE1 = e;
@@ -323,17 +333,24 @@ export const ActiveWorkoutView: React.FC<ActiveWorkoutViewProps> = ({
         weightUnit: currentExercise.weightUnit,
         userBodyweightKg,
         bodyweightFactor: currentExercise.bodyweightFactor,
+        isTimeBased: currentExercise.isTimeBased,
       });
-      const isPr = prevBestE1Rm > 0 && setE1 > prevBestE1Rm;
-      const setTier = evaluateStrengthLevel({
-        exercise: currentExercise,
-        weightKg: set.weightKg,
-        reps: set.reps,
-        e1RmOverride: setE1,
-        userBodyweightKg,
-        female,
-      }).tier;
-      const isLevelUp = prevBestTierIdx >= 0 && setTier.index > prevBestTierIdx;
+      const isPr = !currentExercise.isTimeBased && prevBestE1Rm > 0 && setE1 > prevBestE1Rm;
+      const setTier = currentExercise.isTimeBased
+        ? null
+        : evaluateStrengthLevel({
+            exercise: currentExercise,
+            weightKg: set.weightKg,
+            reps: set.reps,
+            e1RmOverride: setE1,
+            userBodyweightKg,
+            female,
+          }).tier;
+      const isLevelUp =
+        !currentExercise.isTimeBased &&
+        setTier !== null &&
+        prevBestTierIdx >= 0 &&
+        setTier.index > prevBestTierIdx;
       haptics.setComplete({ allSetsDone: otherSetsAllDone, isPr, isLevelUp });
     } else {
       haptics.setUnchecked();
@@ -487,13 +504,20 @@ export const ActiveWorkoutView: React.FC<ActiveWorkoutViewProps> = ({
     }));
   };
 
+  const lastSetCompleted = Boolean(
+    currentItem.sets[currentItem.sets.length - 1]?.completed,
+  );
+
   const removeLastSet = async () => {
     if (currentItem.sets.length <= 1) return;
+    if (currentItem.sets[currentItem.sets.length - 1]?.completed) return;
     await updateActive((prev) => ({
       ...prev,
-      exercises: prev.exercises.map((ex, idx) =>
-        idx === currentIdx ? { ...ex, sets: ex.sets.slice(0, -1) } : ex,
-      ),
+      exercises: prev.exercises.map((ex, idx) => {
+        if (idx !== currentIdx || ex.sets.length <= 1) return ex;
+        if (ex.sets[ex.sets.length - 1]?.completed) return ex;
+        return { ...ex, sets: ex.sets.slice(0, -1) };
+      }),
     }));
   };
 
@@ -518,6 +542,7 @@ export const ActiveWorkoutView: React.FC<ActiveWorkoutViewProps> = ({
       maxReps: currentItem.maxReps,
       historyNewestFirst: newHistory,
       userBodyweightKg,
+      female,
       comebackMode: active.comebackMode,
       startWeightOverrideKg,
     });
@@ -690,6 +715,19 @@ export const ActiveWorkoutView: React.FC<ActiveWorkoutViewProps> = ({
           ? m.workout.kgAdded
           : 'kg';
 
+  const repUnitShort = currentExercise.isTimeBased
+    ? language === 'en'
+      ? 'sec'
+      : 'Sek.'
+    : m.common.repsShort;
+  const repWordPlural = currentExercise.isTimeBased
+    ? language === 'en'
+      ? 'Seconds'
+      : 'Sekunden'
+    : language === 'en'
+      ? 'Reps'
+      : 'Wiederholungen';
+
   const modeBadge =
     active.sessionMode === 'express'
       ? { label: m.workout.express, className: 'bg-[rgba(var(--app-action-rgb,126,178,232),0.15)] text-[var(--app-action,#7eb2e8)]' }
@@ -702,10 +740,11 @@ export const ActiveWorkoutView: React.FC<ActiveWorkoutViewProps> = ({
     const sets = buildActiveSetsForExercise({
       exercise: ex,
       targetSets: 3,
-      minReps: 8,
-      maxReps: 12,
+      minReps: ex.isTimeBased ? 45 : 8,
+      maxReps: ex.isTimeBased ? 60 : 12,
       historyNewestFirst: hist,
       userBodyweightKg,
+      female,
       comebackMode: active.comebackMode,
     });
     const newSlotId = `adhoc_${ex.id}_${Date.now()}`;
@@ -718,8 +757,8 @@ export const ActiveWorkoutView: React.FC<ActiveWorkoutViewProps> = ({
           slotId: newSlotId,
           exerciseId: ex.id,
           targetSets: 3,
-          minReps: 8,
-          maxReps: 12,
+          minReps: ex.isTimeBased ? 45 : 8,
+          maxReps: ex.isTimeBased ? 60 : 12,
           restSeconds: 90,
           warmupEnabled: false,
           sets,
@@ -826,7 +865,9 @@ export const ActiveWorkoutView: React.FC<ActiveWorkoutViewProps> = ({
           const allDone =
             exState.sets.length > 0 && exState.sets.every((s) => s.completed);
           const isCurrent = idx === currentIdx;
-          const templateSlot = currentTemplate?.slots[idx];
+          const templateSlot = currentTemplate?.slots.find(
+            (s) => s.slotId === exState.slotId,
+          );
           const isSwapped = Boolean(
             templateSlot && templateSlot.primaryExerciseId !== exState.exerciseId,
           );
@@ -1127,7 +1168,7 @@ export const ActiveWorkoutView: React.FC<ActiveWorkoutViewProps> = ({
                 ? `-${formatWeight(loadDiff)} kg Hilfe`
                 : `+${formatWeight(loadDiff)} kg`;
             } else if (loadDiff === 0 && repDiff > 0) {
-              ghostDeltaBadge = `+${repDiff} Wdh.`;
+              ghostDeltaBadge = `+${repDiff} ${repUnitShort}`;
             }
           }
 
@@ -1136,21 +1177,27 @@ export const ActiveWorkoutView: React.FC<ActiveWorkoutViewProps> = ({
                 weightUnit: currentExercise.weightUnit,
                 userBodyweightKg,
                 bodyweightFactor: currentExercise.bodyweightFactor,
+                isTimeBased: currentExercise.isTimeBased,
               })
             : 0;
           const isSetPr =
-            set.completed && prevBestE1Rm > 0 && setE1 > prevBestE1Rm;
-          const setTier = set.completed
-            ? evaluateStrengthLevel({
-                exercise: currentExercise,
-                weightKg: set.weightKg,
-                reps: set.reps,
-                e1RmOverride: setE1,
-                userBodyweightKg,
-                female,
-              }).tier
-            : null;
+            !currentExercise.isTimeBased &&
+            set.completed &&
+            prevBestE1Rm > 0 &&
+            setE1 > prevBestE1Rm;
+          const setTier =
+            set.completed && !currentExercise.isTimeBased
+              ? evaluateStrengthLevel({
+                  exercise: currentExercise,
+                  weightKg: set.weightKg,
+                  reps: set.reps,
+                  e1RmOverride: setE1,
+                  userBodyweightKg,
+                  female,
+                }).tier
+              : null;
           const isSetLevelUp =
+            !currentExercise.isTimeBased &&
             set.completed &&
             prevBestTierIdx >= 0 &&
             setTier !== null &&
@@ -1241,11 +1288,22 @@ export const ActiveWorkoutView: React.FC<ActiveWorkoutViewProps> = ({
                     {/* Ghost-Pacer Beat Badges & Sparkle PR Badges */}
                     {isSetLevelUp && setTier ? (
                       <SparkleBadge>
-                        <span
-                          className={`shimmer-badge shrink-0 rounded-full px-2 py-0.5 text-[10px] font-bold tracking-tight ${setTier.bgClass} ${setTier.textClass}`}
-                        >
-                          Level Up · {setTier.label}
-                        </span>
+                        <StrengthTierPill
+                          tier={setTier}
+                          label={`${m.workout.levelUp} · ${
+                            language === 'en'
+                              ? ({
+                                  beginner: 'Beginner',
+                                  average: 'Average',
+                                  intermediate: 'Intermediate',
+                                  athletic: 'Athletic',
+                                  elite: 'Elite',
+                                }[setTier.id] ?? setTier.label)
+                              : setTier.label
+                          }`}
+                          highlightShimmer
+                          size="xs"
+                        />
                       </SparkleBadge>
                     ) : isSetPr ? (
                       <SparkleBadge>
@@ -1263,8 +1321,8 @@ export const ActiveWorkoutView: React.FC<ActiveWorkoutViewProps> = ({
                   {/* Ghost-Pacer Reference or Goal */}
                   <span className="text-[11px] text-ink-tertiary tabular-nums shrink-0">
                     {prevSet
-                      ? `${m.workout.previous}: ${formatWeight(prevSet.weightKg)} × ${prevSet.reps}`
-                      : `${m.workout.target} ${currentItem.minReps}–${currentItem.maxReps}`}
+                      ? `${m.workout.previous}: ${formatWeight(prevSet.weightKg)} × ${prevSet.reps}${currentExercise.isTimeBased ? ` ${repUnitShort}` : ''}`
+                      : `${m.workout.target} ${currentItem.minReps}–${currentItem.maxReps}${currentExercise.isTimeBased ? ` ${repUnitShort}` : ''}`}
                   </span>
                 </div>
 
@@ -1310,12 +1368,20 @@ export const ActiveWorkoutView: React.FC<ActiveWorkoutViewProps> = ({
                     </button>
                   </div>
 
-                  {/* Reps Control with Tactile Mechanical Number Bump */}
+                  {/* Reps / Seconds Control with Tactile Mechanical Number Bump */}
                   <div className="w-[126px] flex items-center rounded-2xl bg-black/35 border border-white/[0.07] p-1">
                     <button
                       type="button"
                       onClick={() => stepSet(set.id, 'reps', -1)}
-                      aria-label="Wiederholungen verringern"
+                      aria-label={
+                        currentExercise.isTimeBased
+                          ? language === 'en'
+                            ? 'Decrease seconds'
+                            : 'Sekunden verringern'
+                          : language === 'en'
+                            ? 'Decrease reps'
+                            : 'Wiederholungen verringern'
+                      }
                       className="h-11 w-9 flex items-center justify-center rounded-xl text-white active:bg-white/[0.1]"
                     >
                       <Minus className="h-4 w-4" />
@@ -1327,7 +1393,7 @@ export const ActiveWorkoutView: React.FC<ActiveWorkoutViewProps> = ({
                           setId: set.id,
                           field: 'reps',
                           value: set.reps,
-                          label: `Wiederholungen · Satz ${idx + 1}`,
+                          label: `${repWordPlural} · ${m.workout.setLabel} ${idx + 1}`,
                         })
                       }
                       className="flex-1 h-11 flex flex-col items-center justify-center"
@@ -1338,13 +1404,21 @@ export const ActiveWorkoutView: React.FC<ActiveWorkoutViewProps> = ({
                         className="text-[19px] font-bold tracking-tight text-white leading-none"
                       />
                       <span className="text-[10px] text-ink-secondary mt-0.5">
-                        {m.common.repsShort}
+                        {repUnitShort}
                       </span>
                     </button>
                     <button
                       type="button"
                       onClick={() => stepSet(set.id, 'reps', 1)}
-                      aria-label="Wiederholungen erhöhen"
+                      aria-label={
+                        currentExercise.isTimeBased
+                          ? language === 'en'
+                            ? 'Increase seconds'
+                            : 'Sekunden erhöhen'
+                          : language === 'en'
+                            ? 'Increase reps'
+                            : 'Wiederholungen erhöhen'
+                      }
                       className="h-11 w-9 flex items-center justify-center rounded-xl text-white active:bg-white/[0.1]"
                     >
                       <Plus className="h-4 w-4" />
@@ -1402,7 +1476,7 @@ export const ActiveWorkoutView: React.FC<ActiveWorkoutViewProps> = ({
                 >
                   <span>
                     {m.workout.underTarget} ({set.reps} &lt; {currentItem.minReps}{' '}
-                    {m.common.repsShort})
+                    {repUnitShort})
                   </span>
                   <span className="font-semibold shrink-0">
                     {m.workout.nextSets} → {formatWeight(reducedNextWeight)}{' '}
@@ -1454,7 +1528,7 @@ export const ActiveWorkoutView: React.FC<ActiveWorkoutViewProps> = ({
           <button
             type="button"
             onClick={removeLastSet}
-            disabled={currentItem.sets.length <= 1}
+            disabled={currentItem.sets.length <= 1 || lastSetCompleted}
             className="rounded-full bg-white/[0.06] border border-white/[0.09] px-4 py-2 text-[13px] font-medium text-ink-secondary disabled:opacity-35 active:bg-white/[0.12]"
           >
             {m.workout.removeSet}
@@ -1616,6 +1690,8 @@ export const ActiveWorkoutView: React.FC<ActiveWorkoutViewProps> = ({
                     stepKg: alt.stepKg,
                     weightUnit: alt.weightUnit,
                     userBodyweightKg,
+                    female,
+                    primaryMuscle: alt.primaryMuscle,
                   });
                 return (
                   <div
@@ -2041,7 +2117,7 @@ export const ActiveWorkoutView: React.FC<ActiveWorkoutViewProps> = ({
       <NumberPadSheet
         open={padState !== null}
         title={padState?.label ?? ''}
-        unitLabel={padState?.field === 'weight' ? unitLabel : 'Wdh.'}
+        unitLabel={padState?.field === 'weight' ? unitLabel : repUnitShort}
         initialValue={padState?.value ?? 0}
         allowDecimal={padState?.field === 'weight'}
         quickAdds={

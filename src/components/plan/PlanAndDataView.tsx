@@ -18,6 +18,10 @@ import {
 } from 'lucide-react';
 import { markLocalStateDirty } from '../../cloud/syncEngine';
 import { db } from '../../db/database';
+import {
+  mirrorScheduleStateToActivePlan,
+  mirrorTemplateToActivePlan,
+} from '../../db/planSync';
 import { SEED_EXERCISES, SEED_TEMPLATES } from '../../db/seedPlanV2';
 import {
   buildImportPayload,
@@ -32,6 +36,7 @@ import { toLocalDateKey } from '../../engine/schedule';
 import {
   estimateWorkoutMinutes,
   exportFullBackup,
+  getLatestUserBodyweightKg,
   importFullBackup,
 } from '../../engine/workoutActions';
 import {
@@ -216,12 +221,18 @@ export const PlanAndDataView: React.FC<PlanAndDataViewProps> = ({
     );
 
     const ex = exercisesMap.get(slotDraft.primaryExerciseId);
-    await db.transaction('rw', [db.templates, db.exercises], async () => {
-      await db.templates.put({ ...template, slots: updatedSlots });
-      if (ex && ex.stepKg !== slotDraft.stepKg) {
-        await db.exercises.put({ ...ex, stepKg: slotDraft.stepKg });
-      }
-    });
+    const updatedTpl: WorkoutTemplate = { ...template, slots: updatedSlots };
+    await db.transaction(
+      'rw',
+      [db.templates, db.exercises, db.settings, db.profiles, db.plans],
+      async () => {
+        await db.templates.put(updatedTpl);
+        await mirrorTemplateToActivePlan(updatedTpl);
+        if (ex && ex.stepKg !== slotDraft.stepKg) {
+          await db.exercises.put({ ...ex, stepKg: slotDraft.stepKg });
+        }
+      },
+    );
 
     setEditingSlot(null);
     setSlotDraft(null);
@@ -232,10 +243,18 @@ export const PlanAndDataView: React.FC<PlanAndDataViewProps> = ({
     if (!editingSlot) return;
     const { template, slot } = editingSlot;
     if (template.slots.length <= 1) return;
-    await db.templates.put({
+    const updatedTpl: WorkoutTemplate = {
       ...template,
       slots: template.slots.filter((s) => s.slotId !== slot.slotId),
-    });
+    };
+    await db.transaction(
+      'rw',
+      [db.templates, db.settings, db.profiles, db.plans],
+      async () => {
+        await db.templates.put(updatedTpl);
+        await mirrorTemplateToActivePlan(updatedTpl);
+      },
+    );
     markLocalStateDirty();
     setEditingSlot(null);
     setSlotDraft(null);
@@ -254,10 +273,18 @@ export const PlanAndDataView: React.FC<PlanAndDataViewProps> = ({
       maxReps: 12,
       restSeconds: 90,
     };
-    await db.templates.put({
+    const updatedTpl: WorkoutTemplate = {
       ...template,
       slots: [...template.slots, newSlot],
-    });
+    };
+    await db.transaction(
+      'rw',
+      [db.templates, db.settings, db.profiles, db.plans],
+      async () => {
+        await db.templates.put(updatedTpl);
+        await mirrorTemplateToActivePlan(updatedTpl);
+      },
+    );
     markLocalStateDirty();
     setExpandedId(template.id);
     setAddSlotTpl(null);
@@ -278,17 +305,32 @@ export const PlanAndDataView: React.FC<PlanAndDataViewProps> = ({
     ) {
       return;
     }
-    await db.transaction('rw', db.templates, async () => {
-      const current = await db.templates.get(template.id);
-      if (!current) return;
-      const copy = [...current.slots];
-      const from = copy.findIndex(slot => slot.slotId === template.slots[fromIndex].slotId);
-      const to = copy.findIndex(slot => slot.slotId === template.slots[toIndex].slotId);
-      if (from < 0 || to < 0 || from === to) return;
-      const [removed] = copy.splice(from, 1);
-      copy.splice(to, 0, removed);
-      await db.templates.put({ ...current, slots: copy });
-    });
+    let didChange = false;
+    await db.transaction(
+      'rw',
+      [db.templates, db.settings, db.profiles, db.plans],
+      async () => {
+        const current = await db.templates.get(template.id);
+        if (!current) return;
+        const copy = [...current.slots];
+        const from = copy.findIndex(
+          (slot) => slot.slotId === template.slots[fromIndex].slotId,
+        );
+        const to = copy.findIndex(
+          (slot) => slot.slotId === template.slots[toIndex].slotId,
+        );
+        if (from < 0 || to < 0 || from === to) return;
+        const [removed] = copy.splice(from, 1);
+        copy.splice(to, 0, removed);
+        const updatedTpl: WorkoutTemplate = { ...current, slots: copy };
+        await db.templates.put(updatedTpl);
+        await mirrorTemplateToActivePlan(updatedTpl);
+        didChange = true;
+      },
+    );
+    if (didChange) {
+      markLocalStateDirty();
+    }
   };
 
   const createCustomExercise = async () => {
@@ -299,36 +341,42 @@ export const PlanAndDataView: React.FC<PlanAndDataViewProps> = ({
       ? sortedTemplates.find((t) => t.id === newExTargetTplId)
       : undefined;
 
-    await db.transaction('rw', [db.exercises, db.templates], async () => {
-      await db.exercises.put({
-        id,
-        name: trimmed,
-        primaryMuscle: newExMuscle,
-        secondaryMuscles: [],
-        weightUnit: newExUnit,
-        isUnilateral: newExUnilateral,
-        stepKg: newExStep,
-        cues: [],
-        setup: {},
-        isCustom: true,
-      });
-
-      if (targetTpl) {
-        const newSlot: TemplateSlot = {
-          slotId: `slot_${id}_${Date.now()}`,
-          primaryExerciseId: id,
-          alternativeExerciseIds: [],
-          targetSets: 3,
-          minReps: 8,
-          maxReps: 12,
-          restSeconds: 90,
-        };
-        await db.templates.put({
-          ...targetTpl,
-          slots: [...targetTpl.slots, newSlot],
+    await db.transaction(
+      'rw',
+      [db.exercises, db.templates, db.settings, db.profiles, db.plans],
+      async () => {
+        await db.exercises.put({
+          id,
+          name: trimmed,
+          primaryMuscle: newExMuscle,
+          secondaryMuscles: [],
+          weightUnit: newExUnit,
+          isUnilateral: newExUnilateral,
+          stepKg: newExStep,
+          cues: [],
+          setup: {},
+          isCustom: true,
         });
-      }
-    });
+
+        if (targetTpl) {
+          const newSlot: TemplateSlot = {
+            slotId: `slot_${id}_${Date.now()}`,
+            primaryExerciseId: id,
+            alternativeExerciseIds: [],
+            targetSets: 3,
+            minReps: 8,
+            maxReps: 12,
+            restSeconds: 90,
+          };
+          const updatedTpl: WorkoutTemplate = {
+            ...targetTpl,
+            slots: [...targetTpl.slots, newSlot],
+          };
+          await db.templates.put(updatedTpl);
+          await mirrorTemplateToActivePlan(updatedTpl);
+        }
+      },
+    );
 
     markLocalStateDirty();
     if (targetTpl) setExpandedId(targetTpl.id);
@@ -442,13 +490,26 @@ export const PlanAndDataView: React.FC<PlanAndDataViewProps> = ({
     if (!csvPreview || csvImporting) return;
     setCsvImporting(true);
     try {
-      const existingLogs = await db.workoutLogs.toArray();
+      const [existingLogs, allMetrics] = await Promise.all([
+        db.workoutLogs.toArray(),
+        db.bodyMetrics.toArray(),
+      ]);
+      const scopedMetrics = settings.activeProfileId
+        ? allMetrics.filter(
+            (metric) => !metric.profileId || metric.profileId === settings.activeProfileId,
+          )
+        : allMetrics;
+      const userBodyweightKg = getLatestUserBodyweightKg(
+        scopedMetrics,
+        bodyForm === 'female',
+      );
       const { newLogs, newExercises } = buildImportPayload({
         preview: csvPreview,
         mappingOverrides: csvOverrides,
         catalog: exercises,
         existingLogs,
         profileId: settings.activeProfileId,
+        userBodyweightKg,
       });
 
       await db.transaction('rw', [db.workoutLogs, db.exercises], async () => {
@@ -478,10 +539,18 @@ export const PlanAndDataView: React.FC<PlanAndDataViewProps> = ({
   };
 
   const handleResetPlanOnly = async () => {
-    await db.transaction('rw', [db.templates, db.exercises], async () => {
-      await db.exercises.bulkPut(SEED_EXERCISES);
-      await db.templates.bulkPut(SEED_TEMPLATES);
-    });
+    await db.transaction(
+      'rw',
+      [db.templates, db.exercises, db.settings, db.profiles, db.plans],
+      async () => {
+        await db.exercises.bulkPut(SEED_EXERCISES);
+        await db.templates.bulkPut(SEED_TEMPLATES);
+        for (const seedTpl of SEED_TEMPLATES) {
+          await mirrorTemplateToActivePlan(seedTpl);
+        }
+      },
+    );
+    markLocalStateDirty();
     setResetConfirmOpen(false);
     setStatusMessage(
       language === 'en'
@@ -1148,6 +1217,7 @@ export const PlanAndDataView: React.FC<PlanAndDataViewProps> = ({
             }
             onChange={(next) => {
               void db.settings.put({ ...settings, preferredFreeWeekdays: next });
+              void mirrorScheduleStateToActivePlan({ preferredFreeWeekdays: next });
               markLocalStateDirty();
             }}
           />

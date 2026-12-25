@@ -37,7 +37,8 @@ export async function buildBackupV2Payload(): Promise<BackupV2Payload> {
       db.settings,
     ],
     async () => {
-      const settings = (await db.settings.get('app')) ?? DEFAULT_SETTINGS;
+      const rawSettings = await db.settings.get('app');
+      const settings = rawSettings ?? DEFAULT_SETTINGS;
       const profiles = await db.profiles.toArray();
       const profile =
         (settings.activeProfileId
@@ -49,7 +50,7 @@ export async function buildBackupV2Payload(): Promise<BackupV2Payload> {
       }
 
       const [
-        plans,
+        rawPlans,
         exercisePrefs,
         allExercises,
         allLogs,
@@ -63,6 +64,47 @@ export async function buildBackupV2Payload(): Promise<BackupV2Payload> {
         db.bodyMetrics.toArray(),
         db.activeWorkout.get('current'),
       ]);
+
+      const activePlan =
+        rawPlans.find((p) => p.id === profile.activePlanId) ??
+        rawPlans.find((p) => p.status === 'active') ??
+        rawPlans[0];
+
+      const shouldSyncLiveSettingsToPlan =
+        Boolean(rawSettings) &&
+        (!rawSettings?.activeProfileId || rawSettings.activeProfileId === profile.id);
+
+      const plans = rawPlans.map((plan) => {
+        if (!activePlan || plan.id !== activePlan.id || !shouldSyncLiveSettingsToPlan) {
+          return plan;
+        }
+        return {
+          ...plan,
+          scheduleState: {
+            ...plan.scheduleState,
+            nextTemplateId:
+              rawSettings!.nextTemplateId ?? plan.scheduleState.nextTemplateId,
+            templateQueue:
+              rawSettings!.templateQueue ?? plan.scheduleState.templateQueue,
+            hasCustomQueue:
+              rawSettings!.hasCustomQueue ?? plan.scheduleState.hasCustomQueue,
+            planStartDateKey:
+              rawSettings!.planStartDateKey ?? plan.scheduleState.planStartDateKey,
+            trainingWeekdays:
+              rawSettings!.trainingWeekdays ?? plan.scheduleState.trainingWeekdays,
+            weeklyOverride:
+              rawSettings!.weeklyOverride ?? plan.scheduleState.weeklyOverride,
+            postponedDates:
+              rawSettings!.postponedDates ?? plan.scheduleState.postponedDates,
+            forcedTrainingDates:
+              rawSettings!.forcedTrainingDates ??
+              plan.scheduleState.forcedTrainingDates,
+            preferredFreeWeekdays:
+              rawSettings!.preferredFreeWeekdays ??
+              plan.scheduleState.preferredFreeWeekdays,
+          },
+        };
+      });
 
       const customExercises = allExercises.filter(
         (ex) => ex.isCustom && (!ex.profileId || ex.profileId === profile.id),
@@ -94,6 +136,14 @@ export async function buildBackupV2Payload(): Promise<BackupV2Payload> {
           soundEnabled: settings.soundEnabled,
           soundVolume: settings.soundVolume,
           installHintDismissed: settings.installHintDismissed,
+          language: settings.language,
+          hapticsEnabled: settings.hapticsEnabled ?? DEFAULT_SETTINGS.hapticsEnabled,
+          trackedMeasures: settings.trackedMeasures
+            ? [...settings.trackedMeasures]
+            : undefined,
+          preferredFreeWeekdays:
+            settings.preferredFreeWeekdays ??
+            activePlan?.scheduleState.preferredFreeWeekdays,
         },
       };
     },
@@ -173,9 +223,15 @@ export async function importFullBackup(
   let logsToWrite: WorkoutLog[];
   let metricsToWrite: BodyMetric[];
   let activeWorkoutToWrite: ActiveWorkout | null;
-  let soundSettings: Pick<
+  let restoredSettings: Pick<
     AppSettings,
-    'soundEnabled' | 'soundVolume' | 'installHintDismissed'
+    | 'soundEnabled'
+    | 'soundVolume'
+    | 'installHintDismissed'
+    | 'language'
+    | 'hapticsEnabled'
+    | 'trackedMeasures'
+    | 'preferredFreeWeekdays'
   >;
 
   if (version === 1) {
@@ -213,10 +269,15 @@ export async function importFullBackup(
     logsToWrite = converted.workoutLogs;
     metricsToWrite = converted.bodyMetrics;
     activeWorkoutToWrite = converted.activeWorkout;
-    soundSettings = {
+    restoredSettings = {
       soundEnabled: converted.settings.soundEnabled,
       soundVolume: converted.settings.soundVolume,
       installHintDismissed: converted.settings.installHintDismissed,
+      language: converted.settings.language,
+      hapticsEnabled:
+        converted.settings.hapticsEnabled ?? DEFAULT_SETTINGS.hapticsEnabled,
+      trackedMeasures: converted.settings.trackedMeasures,
+      preferredFreeWeekdays: converted.settings.preferredFreeWeekdays,
     };
   } else {
     const v2 = obj as Partial<BackupV2Payload>;
@@ -267,10 +328,24 @@ export async function importFullBackup(
     activeWorkoutToWrite = v2.activeWorkout
       ? { ...v2.activeWorkout, id: 'current', profileId: profileToWrite.id }
       : null;
-    soundSettings = {
+    restoredSettings = {
       soundEnabled: v2.settings?.soundEnabled ?? true,
       soundVolume: v2.settings?.soundVolume ?? 0.75,
       installHintDismissed: v2.settings?.installHintDismissed ?? false,
+      language:
+        v2.settings?.language === 'de' || v2.settings?.language === 'en'
+          ? v2.settings.language
+          : undefined,
+      hapticsEnabled:
+        typeof v2.settings?.hapticsEnabled === 'boolean'
+          ? v2.settings.hapticsEnabled
+          : DEFAULT_SETTINGS.hapticsEnabled,
+      trackedMeasures: Array.isArray(v2.settings?.trackedMeasures)
+        ? [...v2.settings.trackedMeasures]
+        : undefined,
+      preferredFreeWeekdays: Array.isArray(v2.settings?.preferredFreeWeekdays)
+        ? [...v2.settings.preferredFreeWeekdays]
+        : undefined,
     };
   }
 
@@ -339,7 +414,25 @@ export async function importFullBackup(
         plansToWrite.find((p) => p.status === 'active') ??
         plansToWrite[0];
 
+      const effectivePreferredFreeWeekdays =
+        restoredSettings.preferredFreeWeekdays ??
+        (Array.isArray(activePlan?.scheduleState.preferredFreeWeekdays)
+          ? [...activePlan.scheduleState.preferredFreeWeekdays]
+          : undefined);
+
       if (activePlan) {
+        if (
+          effectivePreferredFreeWeekdays &&
+          !activePlan.scheduleState.preferredFreeWeekdays
+        ) {
+          await db.plans.put({
+            ...activePlan,
+            scheduleState: {
+              ...activePlan.scheduleState,
+              preferredFreeWeekdays: [...effectivePreferredFreeWeekdays],
+            },
+          });
+        }
         await db.templates.clear();
         await db.templates.bulkPut(activePlan.units);
       }
@@ -347,6 +440,8 @@ export async function importFullBackup(
       await db.settings.put({
         ...DEFAULT_SETTINGS,
         activeProfileId: targetProfileId,
+        language: restoredSettings.language,
+        trackedMeasures: restoredSettings.trackedMeasures,
         nextTemplateId:
           activePlan?.scheduleState.nextTemplateId ?? DEFAULT_SETTINGS.nextTemplateId,
         templateQueue:
@@ -357,9 +452,11 @@ export async function importFullBackup(
         weeklyOverride: activePlan?.scheduleState.weeklyOverride,
         postponedDates: activePlan?.scheduleState.postponedDates ?? [],
         forcedTrainingDates: activePlan?.scheduleState.forcedTrainingDates ?? [],
-        soundEnabled: soundSettings.soundEnabled,
-        soundVolume: soundSettings.soundVolume,
-        installHintDismissed: soundSettings.installHintDismissed,
+        preferredFreeWeekdays: effectivePreferredFreeWeekdays,
+        soundEnabled: restoredSettings.soundEnabled,
+        soundVolume: restoredSettings.soundVolume,
+        hapticsEnabled: restoredSettings.hapticsEnabled,
+        installHintDismissed: restoredSettings.installHintDismissed,
         workoutsSinceBackup: 0,
         creatineStartDate: profileToWrite.creatineStartDate,
       });

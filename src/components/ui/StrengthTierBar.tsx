@@ -1,6 +1,52 @@
 import React, { useEffect, useState } from 'react';
-import { STRENGTH_TIERS, type StrengthLevelResult } from '../../engine/standards';
+import {
+  STRENGTH_TIERS,
+  type StrengthLevelResult,
+  type StrengthTierMeta,
+} from '../../engine/standards';
 import { localizeTierLabel, useI18n } from '../../i18n';
+
+export const MATERIAL_TIER_GRADIENT =
+  'linear-gradient(90deg, #8e95a0 0%, #b6c2d4 28%, #cf9f72 52%, #d6e0ef 76%, #e8c97a 100%)';
+
+export const MATERIAL_TIER_TRACK_GRADIENT =
+  'linear-gradient(90deg, #6e747e 0%, #b6c2d4 28%, #cf9f72 52%, #d6e0ef 76%, #e8c97a 100%)';
+
+export const StrengthTierPill: React.FC<{
+  tier: StrengthTierMeta;
+  label?: string;
+  highlightShimmer?: boolean;
+  size?: 'xs' | 'sm';
+}> = ({ tier, label, highlightShimmer = false, size = 'sm' }) => {
+  const { language } = useI18n();
+  const displayLabel = label ?? localizeTierLabel(tier.label, language);
+  const dotSize = size === 'xs' ? 5 : 5.5;
+
+  return (
+    <span
+      className={`inline-flex shrink-0 items-center gap-1.5 rounded-full font-semibold tracking-tight ${
+        size === 'xs' ? 'px-2 py-0.5 text-[10px]' : 'px-2.5 py-0.5 text-[11px]'
+      } ${highlightShimmer ? 'shimmer-badge' : ''}`}
+      style={{
+        backgroundColor: 'rgba(255, 255, 255, 0.045)',
+        color: 'rgba(255, 255, 255, 0.88)',
+        border: `1px solid ${tier.borderColor}`,
+      }}
+    >
+      <i
+        aria-hidden="true"
+        className="rounded-full shrink-0"
+        style={{
+          width: dotSize,
+          height: dotSize,
+          backgroundColor: tier.color,
+          boxShadow: tier.index > 0 ? `0 0 6px ${tier.color}80` : undefined,
+        }}
+      />
+      <span>{displayLabel}</span>
+    </span>
+  );
+};
 
 interface StrengthTierBarProps {
   level: StrengthLevelResult;
@@ -27,13 +73,10 @@ export const StrengthTierBar: React.FC<StrengthTierBarProps> = ({
   return (
     <div className={compact ? 'space-y-1.5' : 'space-y-2'}>
       <div className="flex items-center justify-between gap-2">
-        <span
-          className={`inline-flex shrink-0 items-center rounded-full px-2 py-0.5 text-[11px] font-semibold tracking-tight ${level.tier.bgClass} ${level.tier.textClass} ${
-            highlightShimmer ? 'shimmer-badge' : ''
-          }`}
-        >
-          {localizeTierLabel(level.tier.label, language)}
-        </span>
+        <StrengthTierPill
+          tier={level.tier}
+          highlightShimmer={highlightShimmer}
+        />
         <span className="min-w-0 text-right text-[11px] font-medium text-ink-secondary truncate tabular-nums">
           {isEn && level.nextTier && level.deltaWeightKg !== null
             ? `+${level.deltaWeightKg} kg to ${localizeTierLabel(level.nextTier.label, language)}`
@@ -43,13 +86,12 @@ export const StrengthTierBar: React.FC<StrengthTierBarProps> = ({
         </span>
       </div>
 
-      {/* Multi-tier gradient track with glowing animated marker */}
+      {/* Multi-tier material gradient track with calm animated marker */}
       <div className="relative h-2 w-full rounded-full bg-surface-2 overflow-visible">
         <div
-          className="absolute inset-0 rounded-full opacity-35"
+          className="absolute inset-0 rounded-full opacity-25"
           style={{
-            background:
-              'linear-gradient(90deg, #636366 0%, #0A84FF 28%, #32ADE6 52%, #30D158 76%, #FFD60A 100%)',
+            background: MATERIAL_TIER_TRACK_GRADIENT,
           }}
         />
 
@@ -65,8 +107,7 @@ export const StrengthTierBar: React.FC<StrengthTierBarProps> = ({
             className="h-full rounded-full"
             style={{
               width: animatedPct > 0 ? `${(100 / animatedPct) * 100}%` : '100%',
-              background:
-                'linear-gradient(90deg, #8E8E93 0%, #0A84FF 28%, #32ADE6 52%, #30D158 76%, #FFD60A 100%)',
+              background: MATERIAL_TIER_GRADIENT,
             }}
           />
         </div>
@@ -80,13 +121,13 @@ export const StrengthTierBar: React.FC<StrengthTierBarProps> = ({
           />
         ))}
 
-        {/* Glowing animated position dot */}
+        {/* Calm animated material position dot */}
         <div
           className="absolute top-1/2 -translate-y-1/2 -translate-x-1/2 h-3.5 w-3.5 rounded-full border-2 border-black"
           style={{
             left: `${animatedPct}%`,
             backgroundColor: level.tier.color,
-            boxShadow: `0 0 10px ${level.tier.color}`,
+            boxShadow: `0 0 8px ${level.tier.color}88`,
             transition:
               'left 620ms cubic-bezier(0.22, 1, 0.36, 1), background-color 300ms ease',
           }}
@@ -98,16 +139,16 @@ export const StrengthTierBar: React.FC<StrengthTierBarProps> = ({
           {STRENGTH_TIERS.map((t) => {
             const shortEn: Record<string, string> = {
               beginner: 'Base',
-              novice: 'Solid',
-              intermediate: 'Adv.',
-              advanced: 'Strong',
+              average: 'Solid',
+              intermediate: 'Interm.',
+              athletic: 'Strong',
               elite: 'Elite',
             };
             const shortDe: Record<string, string> = {
               beginner: 'Basis',
-              novice: 'Normal',
+              average: 'Normal',
               intermediate: 'Fortg.',
-              advanced: 'Stark',
+              athletic: 'Stark',
               elite: 'Elite',
             };
             return (

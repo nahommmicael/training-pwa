@@ -330,6 +330,19 @@ export function acquireWebGLContext(
   return null;
 }
 
+function disposeWebGLRenderer(renderer: T.WebGLRenderer): void {
+  try {
+    renderer.dispose();
+  } catch {
+    /* ignore */
+  }
+  try {
+    renderer.forceContextLoss();
+  } catch {
+    /* ignore */
+  }
+}
+
 export function preloadAtlasBuffer(female: boolean): void {
   try {
     void loadAtlasBuffer(female).catch(() => {
@@ -618,7 +631,7 @@ export function renderOnboardingReveal(
       cancelAnimationFrame(frame);
       model?.geometry.dispose();
       mat.dispose();
-      renderer.dispose();
+      disposeWebGLRenderer(renderer);
     },
   };
 }
@@ -839,7 +852,7 @@ export function renderTierUpgradeReveal(
       cancelAnimationFrame(frame);
       model?.geometry.dispose();
       mat.dispose();
-      renderer.dispose();
+      disposeWebGLRenderer(renderer);
     },
   };
 }
@@ -1327,7 +1340,7 @@ export function renderAtlas(canvas: HTMLCanvasElement, female: boolean, fallback
       cancelAnimationFrame(frame);
       model?.geometry.dispose();
       mat.dispose();
-      renderer.dispose();
+      disposeWebGLRenderer(renderer);
     },
   };
 }

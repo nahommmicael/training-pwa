@@ -6,7 +6,7 @@ import type {
   WorkoutTemplate,
 } from '../types/training';
 import type { WeeklyScheduleResult } from './schedule';
-import { computeTemplateMuscleOverlap } from './schedule';
+import { computeTemplateMuscleOverlap, toLocalDateKey } from './schedule';
 import { calculateE1Rm } from './progression';
 
 export type CoachInsightKind =
@@ -23,9 +23,16 @@ export interface CoachInsight {
   /** Deterministischer Aktions-Typ; HomeView mappt ihn auf eine 1-Tap-Aktion. */
   action?: 'swap' | 'low_sleep' | 'open_plan';
   actionLabel?: string;
+  suggestedTemplateId?: string;
+}
+
+function dateKeyToDayIndex(dateKey: string): number {
+  const [y, m, d] = dateKey.split('-').map(Number);
+  return Math.floor(Date.UTC(y, m - 1, d) / 86400000);
 }
 
 const COOLDOWN_KEY = 'coach-insight-cooldown';
+let memoryCooldown: { until: number; seen: string[] } = { until: 0, seen: [] };
 
 function hoursSinceLastOfLatest(latest: WorkoutLog, nowMs: number): number {
   return (nowMs - latest.finishedAt) / 3600000;
@@ -54,18 +61,30 @@ function bigMuscleGroup(m: MuscleGroup): string {
 
 function readCooldown(): { until: number; seen: string[] } {
   try {
-    const raw = JSON.parse(localStorage.getItem(COOLDOWN_KEY) ?? '{}');
+    const stored = localStorage.getItem(COOLDOWN_KEY);
+    if (!stored) return memoryCooldown;
+    const raw = JSON.parse(stored);
     return { until: raw.until ?? 0, seen: raw.seen ?? [] };
   } catch {
-    return { until: 0, seen: [] };
+    return memoryCooldown;
   }
 }
 
 function writeCooldown(until: number, seen: string[]) {
+  memoryCooldown = { until, seen: [...seen] };
   try {
     localStorage.setItem(COOLDOWN_KEY, JSON.stringify({ until, seen }));
   } catch {
-    /* session-only */
+    /* session-only fallback via memoryCooldown */
+  }
+}
+
+export function resetCoachInsightCooldown(): void {
+  memoryCooldown = { until: 0, seen: [] };
+  try {
+    localStorage.removeItem(COOLDOWN_KEY);
+  } catch {
+    /* ignore */
   }
 }
 
@@ -83,6 +102,7 @@ export function evaluateCoachInsight(params: {
     logs,
     templates,
     exercisesMap,
+    schedule,
     nowMs = Date.now(),
     dismissedMap = {},
     lang = 'de',
@@ -98,47 +118,74 @@ export function evaluateCoachInsight(params: {
   const sorted = [...logs].sort((a, b) => a.finishedAt - b.finishedAt);
   const byDay = new Map<string, WorkoutLog[]>();
   for (const log of sorted) {
-    const key = new Date(log.finishedAt).toDateString();
+    const key = toLocalDateKey(new Date(log.finishedAt));
     const arr = byDay.get(key) ?? [];
     arr.push(log);
     byDay.set(key, arr);
   }
   const consecutive = (() => {
-    const keys = [...byDay.keys()].sort();
-    let best = 0;
-    let run = 0;
-    for (let i = 0; i < keys.length; i++) {
-      const cur = new Date(keys[i]).getTime();
-      const prev = i > 0 ? new Date(keys[i - 1]).getTime() : 0;
-      if (i === 0 || cur - prev === 86400000) run += 1;
-      else run = 1;
-      best = Math.max(best, run);
+    const todayIdx = dateKeyToDayIndex(toLocalDateKey(new Date(nowMs)));
+    const daySet = new Set<number>();
+    for (const key of byDay.keys()) {
+      const idx = dateKeyToDayIndex(key);
+      if (idx <= todayIdx) daySet.add(idx);
     }
-    return best;
+    const anchor = daySet.has(todayIdx)
+      ? todayIdx
+      : daySet.has(todayIdx - 1)
+        ? todayIdx - 1
+        : null;
+    if (anchor === null) return 0;
+    let run = 0;
+    let cursor = anchor;
+    while (daySet.has(cursor)) {
+      run += 1;
+      cursor -= 1;
+    }
+    return run;
   })();
 
   const latest = sorted[sorted.length - 1];
   const lastTpl = templates.find((t) => t.id === latest?.templateId);
+  const currentTargetId =
+    schedule.dueTemplate?.id ??
+    schedule.nextUpcomingTemplate?.id ??
+    schedule.templateQueue[0];
   const nextTpl = templates.find(
     (t) =>
       t.id !== latest?.templateId &&
       !computeTemplateMuscleOverlap(lastTpl, t, exercisesMap).conflict,
   );
+  const swapTpl = templates.find(
+    (t) =>
+      t.id !== latest?.templateId &&
+      t.id !== currentTargetId &&
+      !computeTemplateMuscleOverlap(lastTpl, t, exercisesMap).conflict,
+  );
 
+  const hoursSinceLatest = latest ? hoursSinceLastOfLatest(latest, nowMs) : Infinity;
   const muscleConflictUnder42h =
-    latest &&
-    hoursSinceLastOfLatest(latest, nowMs) < 42 &&
+    Boolean(latest) &&
+    hoursSinceLatest >= 2 &&
+    hoursSinceLatest < 42 &&
     nextTpl === undefined;
 
   if (consecutive >= 4 || muscleConflictUnder42h) {
+    const bodyText =
+      consecutive >= 4
+        ? isEn
+          ? `${consecutive} training days in a row. Muscles grow during rest, a swap or shift gives you more recovery.`
+          : `${consecutive} Trainingstage am Stück. Muskeln wachsen in der Pause, ein Tausch oder Verschieben bringt Erholung.`
+        : isEn
+          ? 'Last session was under 42h ago with overlapping muscles. A rest day or shift gives you more recovery.'
+          : 'Letzte Einheit vor unter 42 Std. mit gleichen Muskeln. Ein Ruhetag oder Verschieben bringt mehr Erholung.';
     const insight: CoachInsight = {
       kind: 'recovery_guard',
       headline: isEn ? 'Recovery guard' : 'Regenerations-Wächter',
-      body: isEn
-        ? `${consecutive} training days in a row. Muscles grow during rest — a swap or shift gives you more recovery.`
-        : `${consecutive} Trainingstage am Stück. Muskeln wachsen in der Pause – ein Tausch oder Verschieben bringt Erholung.`,
-      action: nextTpl ? 'swap' : 'open_plan',
-      actionLabel: isEn ? (nextTpl ? 'Swap' : 'Plan') : nextTpl ? 'Tauschen' : 'Plan',
+      body: bodyText,
+      action: swapTpl ? 'swap' : 'open_plan',
+      actionLabel: isEn ? (swapTpl ? 'Swap' : 'Plan') : swapTpl ? 'Tauschen' : 'Plan',
+      suggestedTemplateId: swapTpl?.id,
     };
     if (dismissedMap[insight.kind]) return null;
     return insight;
@@ -160,12 +207,14 @@ export function evaluateCoachInsight(params: {
   for (const log of sorted) {
     for (const entry of log.entries) {
       const ex = exercisesMap.get(entry.exerciseId);
+      if (ex?.isTimeBased) continue;
       const e1 = entry.bestE1Rm || Math.max(
         0,
         ...entry.sets.map((s) =>
           calculateE1Rm(s.weightKg, s.reps, {
             weightUnit: ex?.weightUnit,
             bodyweightFactor: ex?.bodyweightFactor,
+            isTimeBased: ex?.isTimeBased,
           }),
         ),
       );
@@ -292,7 +341,7 @@ export function evaluateCoachInsight(params: {
 
 export function dismissCoachInsight(kind: CoachInsightKind, nowMs: number = Date.now()) {
   const cd = readCooldown();
-  const until = nowMs + 3 + Math.floor(Math.random() * 5) * 86400000;
+  const until = nowMs + (3 + Math.floor(Math.random() * 5)) * 86400000;
   writeCooldown(until, [...cd.seen, kind]);
 }
 

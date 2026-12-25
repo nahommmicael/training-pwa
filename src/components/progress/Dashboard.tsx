@@ -391,7 +391,10 @@ export default function Dashboard({
     if (forcedAtlasMode) setAtlasMode(forcedAtlasMode);
   }, [forcedAtlasMode]);
   const isFemale = forcedFemale ?? female ?? options.female ?? false;
-  const userBw = useMemo(() => getLatestUserBodyweightKg(metrics), [metrics]);
+  const userBw = useMemo(
+    () => getLatestUserBodyweightKg(metrics, isFemale),
+    [metrics, isFemale],
+  );
   const computedPrestigeTier = useMemo(() => {
     const levels = calculateMuscleGroupLevels(logs, [...exercises.values()], userBw, isFemale);
     return levels.ratedGroupsCount === 0 ? 0 : levels.overallTier.index;
@@ -509,7 +512,11 @@ export default function Dashboard({
     () => computeWeeklySchedule({ ...settings, templates, logs }).weekTarget,
     [settings, templates, logs, today],
   );
-  const streak = useMemo(() => calculateWeeklyStreak(logs).streakWeeks, [logs, today]);
+  const streakTarget = Math.max(1, Math.min(3, goal > 0 ? goal : 3));
+  const streak = useMemo(
+    () => calculateWeeklyStreak(logs, Date.now(), streakTarget).streakWeeks,
+    [logs, today, streakTarget],
+  );
 
   const completedThisWeek = weeks[0]?.count ?? 0;
   const weekSets = weeks[0]?.sets ?? 0;
@@ -820,7 +827,11 @@ export default function Dashboard({
       {/* Symmetry check card (28-tage fractional balance) */}
       <section className="panel apple-surface symmetry-card">
         <h2>{isEn ? 'Balance check' : 'Symmetrie-Check'}</h2>
-        <small>{isEn ? 'Last 28 days · effective sets' : 'Letzte 28 Tage · effektive Sätze'}</small>
+        <small>
+          {isEn
+            ? 'Fixed last 28 days · incl. secondary muscles (0.5×)'
+            : 'Fest letzte 28 Tage · inkl. mitbeteiligter Muskeln (0,5×)'}
+        </small>
         {(bodySymmetry.push + bodySymmetry.pull > 0) && (
           <div className="symmetry-row">
             <div className="symmetry-labels">

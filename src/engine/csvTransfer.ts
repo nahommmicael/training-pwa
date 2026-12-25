@@ -1,6 +1,7 @@
 import { localizeExerciseName } from '../i18n/catalog';
 import { calculateE1Rm } from './progression';
 import { toLocalDateKey } from './schedule';
+import { computeSetVolumeKg } from './workoutActions';
 import type {
   EquipmentCategory,
   Exercise,
@@ -674,8 +675,16 @@ export function buildImportPayload(params: {
   catalog: Exercise[];
   existingLogs: WorkoutLog[];
   profileId?: string;
+  userBodyweightKg?: number;
 }): { newLogs: WorkoutLog[]; newExercises: Exercise[] } {
-  const { preview, mappingOverrides, catalog, existingLogs, profileId } = params;
+  const {
+    preview,
+    mappingOverrides,
+    catalog,
+    existingLogs,
+    profileId,
+    userBodyweightKg = 80,
+  } = params;
   const catalogById = new Map(catalog.map((e) => [e.id, e]));
   const newExercises: Exercise[] = [];
   const createdBySource = new Map<string, Exercise>();
@@ -706,6 +715,9 @@ export function buildImportPayload(params: {
 
     const meta = mappingMap.get(sourceName);
     const slug = normalizeName(sourceName).replace(/\s+/g, '_').slice(0, 32) || 'exercise';
+    const inferredTimeBased = /\bplank\b|unterarmstütz|wall\s*sit|wandsitzen/i.test(
+      sourceName,
+    );
     const custom: Exercise = {
       id: `imported_${slug}_${newExercises.length + 1}`,
       name: sourceName,
@@ -715,6 +727,7 @@ export function buildImportPayload(params: {
       equipment: meta?.inferredEquipment ?? inferEquipmentFromName(sourceName),
       isUnilateral: false,
       stepKg: 2.5,
+      isTimeBased: inferredTimeBased || undefined,
       cues: [],
       setup: {},
       isCustom: true,
@@ -737,9 +750,19 @@ export function buildImportPayload(params: {
       const ex = resolveExercise(rawEntry.sourceName);
       let bestE1Rm = 0;
       for (const s of rawEntry.sets) {
-        totalVolumeKg += s.weightKg * s.reps;
+        totalVolumeKg += computeSetVolumeKg({
+          weightKg: s.weightKg,
+          reps: s.reps,
+          exercise: ex,
+          userBodyweightKg,
+        });
         totalSets += 1;
-        const e1rm = calculateE1Rm(s.weightKg, s.reps);
+        const e1rm = calculateE1Rm(s.weightKg, s.reps, {
+          weightUnit: ex.weightUnit,
+          userBodyweightKg,
+          bodyweightFactor: ex.bodyweightFactor,
+          isTimeBased: ex.isTimeBased,
+        });
         if (e1rm > bestE1Rm) bestE1Rm = e1rm;
       }
 

@@ -201,6 +201,7 @@ export function computeProgressionTarget(params: {
   userBodyweightKg?: number;
   female?: boolean;
   primaryMuscle?: MuscleGroup;
+  isTimeBased?: boolean;
   lang?: 'de' | 'en';
 }): ProgressionResult {
   const {
@@ -214,10 +215,12 @@ export function computeProgressionTarget(params: {
     userBodyweightKg = 80,
     female = false,
     primaryMuscle,
+    isTimeBased = false,
     lang = 'de',
   } = params;
   const isEn = lang === 'en';
   const safeBw = userBodyweightKg > 35 ? userBodyweightKg : female ? 64 : 80;
+  const repWord = isTimeBased ? (isEn ? 'sec' : 'Sek.') : isEn ? 'reps' : 'Wdh.';
 
   const unitSuffix =
     weightUnit === 'per_hand'
@@ -266,8 +269,8 @@ export function computeProgressionTarget(params: {
         suggestedReps: minReps,
         badgeText: isEn ? 'Bodyweight' : 'Körpergewicht',
         headline: isEn
-          ? `Bodyweight × ${minReps}–${maxReps} reps`
-          : `Körpergewicht (${formatWeight(safeBw)} kg) × ${minReps}–${maxReps} Wdh.`,
+          ? `Bodyweight × ${minReps}–${maxReps} ${repWord}`
+          : `Körpergewicht (${formatWeight(safeBw)} kg) × ${minReps}–${maxReps} ${repWord}`,
         isPlateau: false,
         isLargeJump: false,
       };
@@ -307,14 +310,40 @@ export function computeProgressionTarget(params: {
       suggestedWeightKg: 0,
       suggestedReps: minReps,
       headline: isEn
-        ? `Find starting weight (${minReps}–${maxReps} reps @ 1–2 RIR)`
-        : `Startgewicht finden (${minReps}–${maxReps} Wdh. bei 1–2 RIR)`,
+        ? `Find starting weight (${minReps}–${maxReps} ${repWord} @ 1–2 RIR)`
+        : `Startgewicht finden (${minReps}–${maxReps} ${repWord} bei 1–2 RIR)`,
       isPlateau: false,
       isLargeJump: false,
     };
   }
 
-  const isPlateau = detectPlateau(historyNewestFirst, weightUnit, safeBw);
+  const isPlateau = isTimeBased
+    ? false
+    : detectPlateau(historyNewestFirst, weightUnit, safeBw);
+
+  if (isTimeBased && weightUnit === 'bodyweight_plus') {
+    const topWeight = Math.max(...validHistory.map((s) => s.weightKg));
+    const lowestSec = Math.min(...validHistory.map((s) => s.reps));
+    const nextSec = Math.min(Math.max(maxReps, lowestSec + 5), lowestSec + 5);
+    const lastSummary = `${validHistory
+      .map((s) =>
+        s.weightKg > 0
+          ? `${formatWeight(s.weightKg)}×${s.reps}s`
+          : `${s.reps} ${repWord}`,
+      )
+      .join(' · ')}`;
+    return {
+      status: 'build_reps',
+      suggestedWeightKg: topWeight,
+      suggestedReps: Math.max(minReps, nextSec),
+      headline: isEn
+        ? `Target today: hold ${Math.max(minReps, nextSec)} ${repWord} cleanly`
+        : `Ziel heute: ${Math.max(minReps, nextSec)} ${repWord} sauber halten`,
+      lastSummary,
+      isPlateau: false,
+      isLargeJump: false,
+    };
+  }
 
   // INVERTED COUNTERWEIGHT PROGRESSION (Assisted Pull-Ups / Assisted Dips)
   if (weightUnit === 'assisted') {

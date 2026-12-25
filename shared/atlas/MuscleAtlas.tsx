@@ -500,14 +500,16 @@ export function MuscleAtlas({
               select={(id) => (mode === 'recovery' || summary.hasData) && select(id)}
             />
           </div>
-          {summary.hasData && (
-            <div className="atlas-key" aria-label={mode === 'recovery' ? 'Erholungsgrad' : 'Heatmap nach Sätzen als Hauptziel'}>
+          {(summary.hasData || mode === 'recovery') && (
+            <div className="atlas-key" aria-label={mode === 'recovery' ? (isEn ? 'Recovery level' : 'Erholungsgrad') : (isEn ? 'Heatmap by primary sets' : 'Heatmap nach Sätzen als Hauptziel')}>
               <small>
                 {mode === 'recovery'
                   ? isEn
                     ? 'Readiness (0–100 % recovered)'
                     : 'Erholung (0–100 % frisch)'
-                  : 'Arbeitssätze als Hauptziel'}
+                  : isEn
+                    ? 'Working sets as primary target'
+                    : 'Arbeitssätze als Hauptziel'}
               </small>
               <div className="atlas-heatbar" aria-hidden="true" />
               <div className="atlas-key-ticks">
@@ -520,7 +522,9 @@ export function MuscleAtlas({
                       }}
                     />
                     {mode === 'recovery'
-                      ? ['Belegt', 'Müde', 'Regenerierend', 'Bereit', 'Frisch'][i]
+                      ? (isEn
+                          ? ['Taxed', 'Tired', 'Recovering', 'Ready', 'Fresh']
+                          : ['Belegt', 'Müde', 'Regenerierend', 'Bereit', 'Frisch'])[i]
                       : i === 0
                         ? gaps
                           ? '–'
@@ -533,7 +537,7 @@ export function MuscleAtlas({
               </div>
               {mode !== 'recovery' && (
                 <small className="secondary-key">
-                  <i /> Nur mitbeteiligt · separat gezählt
+                  <i /> {isEn ? 'Secondary only · counted separately' : 'Nur mitbeteiligt · separat gezählt'}
                 </small>
               )}
             </div>
@@ -578,8 +582,8 @@ export function MuscleAtlas({
                 )}
                 <small>
                   {isEn
-                    ? `Primary muscle only, excluding core. ${split.pushPull > 0 ? `${setText(split.pushPull, lang)} push/pull. ` : ''}${setText(split.upperLower, lang)} upper/lower.`
-                    : `Nach Hauptmuskel, ohne Rumpf. ${split.pushPull > 0 ? `${setText(split.pushPull)} für Druck- und Zugmuskeln. ` : ''}${setText(split.upperLower)} für Ober- und Unterkörper. Keine Zielvorgabe.`}
+                    ? `${period === 'all' ? 'All time' : `Selected ${period} days`} · direct primary-muscle sets only (excl. core): ${split.pushPull > 0 ? `${setText(split.pushPull, lang)} push/pull, ` : ''}${setText(split.upperLower, lang)} upper/lower.`
+                    : `${period === 'all' ? 'Gesamtverlauf' : `Gewählte ${period} Tage`} · nur direkte Hauptmuskel-Sätze (ohne Rumpf): ${split.pushPull > 0 ? `${setText(split.pushPull)} Druck/Zug, ` : ''}${setText(split.upperLower)} Ober-/Unterkörper.`}
                 </small>
               </div>
             </details>
@@ -612,14 +616,14 @@ export function MuscleAtlas({
         const t = Math.min(4, Math.max(0, Math.round(prestigeTier)));
         const tiers = isEn
           ? [
-              { name: 'Beginner', mat: 'Basalt', dot: '#7d828c', pct: 'Foundation', fact: 'Your foundation is set. Every session builds from here.' },
+              { name: 'Beginner', mat: 'Basalt', dot: '#8e95a0', pct: 'Foundation', fact: 'Your foundation is set. Every session builds from here.' },
               { name: 'Average', mat: 'Quartz', dot: '#b6c2d4', pct: 'Top 60 %', fact: 'Solidly above beginner level in the strength standard.' },
               { name: 'Intermediate', mat: 'Bronze', dot: '#cf9f72', pct: 'Top 35 %', fact: 'Stronger than roughly 65 % of gym lifters.' },
               { name: 'Athletic', mat: 'Silver', dot: '#d6e0ef', pct: 'Top 15 %', fact: 'Stronger than roughly 85 % of gym lifters.' },
               { name: 'Elite', mat: 'Gold', dot: '#e8c97a', pct: 'Top 5 %', fact: 'Stronger than roughly 95 % of gym lifters.' },
             ]
           : [
-              { name: 'Einsteiger', mat: 'Basalt', dot: '#7d828c', pct: 'Basis', fact: 'Deine Basis steht. Jede Einheit bringt dich weiter.' },
+              { name: 'Einsteiger', mat: 'Basalt', dot: '#8e95a0', pct: 'Basis', fact: 'Deine Basis steht. Jede Einheit bringt dich weiter.' },
               { name: 'Durchschnitt', mat: 'Quarz', dot: '#b6c2d4', pct: 'Top 60 %', fact: 'Solide über dem Einsteiger-Niveau im Kraftvergleich.' },
               { name: 'Fortgeschritten', mat: 'Bronze', dot: '#cf9f72', pct: 'Top 35 %', fact: 'Stärker als rund 65 % der Trainierenden.' },
               { name: 'Athletisch', mat: 'Silber', dot: '#d6e0ef', pct: 'Top 15 %', fact: 'Stärker als rund 85 % der Trainierenden.' },

@@ -159,11 +159,15 @@ export function localizeExerciseByName(rawName: string, lang: AppLanguage): stri
 
 const TIER_LABELS: Partial<Record<AppLanguage, Record<string, string>>> = {
   en: {
+    Einsteiger: 'Beginner',
+    Durchschnitt: 'Average',
+    Fortgeschritten: 'Intermediate',
+    Athletisch: 'Athletic',
+    Elite: 'Elite',
     Basis: 'Base',
     Normal: 'Solid',
-    Fortgeschritten: 'Advanced',
+    'Fortg.': 'Interm.',
     Stark: 'Strong',
-    Elite: 'Elite',
     Start: 'Start',
   },
 };

@@ -285,6 +285,9 @@ export function convertV1SnapshotToV2(
       forcedTrainingDates: v1Settings?.forcedTrainingDates
         ? [...v1Settings.forcedTrainingDates]
         : [],
+      preferredFreeWeekdays: v1Settings?.preferredFreeWeekdays
+        ? [...v1Settings.preferredFreeWeekdays]
+        : undefined,
     },
     createdAt: now,
     updatedAt: now,
@@ -331,6 +334,10 @@ export function convertV1SnapshotToV2(
   const settings: AppSettings = {
     id: 'app',
     activeProfileId: profileId,
+    language: v1Settings?.language,
+    trackedMeasures: v1Settings?.trackedMeasures
+      ? [...v1Settings.trackedMeasures]
+      : undefined,
     nextTemplateId: nextId,
     templateQueue: queue,
     hasCustomQueue: v1Settings?.hasCustomQueue,
@@ -338,6 +345,7 @@ export function convertV1SnapshotToV2(
     planCalibrationVersion: v1Settings?.planCalibrationVersion ?? 2,
     soundEnabled: v1Settings?.soundEnabled ?? true,
     soundVolume: v1Settings?.soundVolume ?? 0.75,
+    hapticsEnabled: v1Settings?.hapticsEnabled ?? true,
     workoutsSinceBackup: v1Settings?.workoutsSinceBackup ?? 0,
     lastBackupAt: v1Settings?.lastBackupAt,
     installHintDismissed: v1Settings?.installHintDismissed ?? false,
@@ -346,6 +354,9 @@ export function convertV1SnapshotToV2(
     weeklyOverride: v1Settings?.weeklyOverride,
     postponedDates: v1Settings?.postponedDates ?? [],
     forcedTrainingDates: v1Settings?.forcedTrainingDates ?? [],
+    preferredFreeWeekdays: v1Settings?.preferredFreeWeekdays
+      ? [...v1Settings.preferredFreeWeekdays]
+      : undefined,
   };
 
   return {

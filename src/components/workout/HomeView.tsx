@@ -3,6 +3,7 @@ import { MotionDisclosure } from '../ui/MotionDisclosure';
 import { PreferredFreeDaysDetails } from '../ui/PreferredFreeDaysPicker';
 import { SlidingSegmentedControl } from '../ui/SlidingSegmentedControl';
 import React, { useEffect, useMemo, useState } from 'react';
+import { useLiveQuery } from 'dexie-react-hooks';
 import {
   CalendarClock,
   CalendarDays,
@@ -25,6 +26,7 @@ import {
   Zap,
 } from 'lucide-react';
 import { db } from '../../db/database';
+import { mirrorScheduleStateToActivePlan } from '../../db/planSync';
 import { unlockAudio } from '../../engine/hardware';
 import { formatWeight } from '../../engine/progression';
 import { calculateRolling7DayWeight, calculateWaistDelta } from '../../engine/recomp';
@@ -81,6 +83,7 @@ interface HomeViewProps {
   logs: WorkoutLog[];
   bodyMetrics: BodyMetric[];
   settings: AppSettings;
+  female?: boolean;
   activeWorkout?: ActiveWorkout | null;
   onResumeWorkout?: () => void;
 }
@@ -100,10 +103,21 @@ export const HomeView: React.FC<HomeViewProps> = ({
   logs,
   bodyMetrics,
   settings,
+  female: femaleProp,
   activeWorkout = null,
   onResumeWorkout,
 }) => {
   const { m, language } = useI18n();
+  const activeProfile = useLiveQuery(
+    async () => {
+      const byId = settings.activeProfileId
+        ? await db.profiles.get(settings.activeProfileId)
+        : undefined;
+      return byId ?? (await db.profiles.toCollection().first()) ?? null;
+    },
+    [settings.activeProfileId],
+  );
+  const isFemale = femaleProp ?? activeProfile?.bodyForm === 'female';
   const sortedTemplates = useMemo(
     () => [...templates].sort((a, b) => a.order - b.order),
     [templates],
@@ -180,11 +194,15 @@ export const HomeView: React.FC<HomeViewProps> = ({
   }, [schedule, settings.nextTemplateId, sortedTemplates]);
 
   const userBodyweightKg = useMemo(
-    () => getLatestUserBodyweightKg(bodyMetrics),
-    [bodyMetrics],
+    () => getLatestUserBodyweightKg(bodyMetrics, isFemale),
+    [bodyMetrics, isFemale],
   );
 
-  const streakStats = useMemo(() => calculateWeeklyStreak(logs), [logs]);
+  const streakWeeklyTarget = Math.max(1, Math.min(3, schedule.weekTarget));
+  const streakStats = useMemo(
+    () => calculateWeeklyStreak(logs, now.getTime(), streakWeeklyTarget),
+    [logs, now, streakWeeklyTarget],
+  );
   const weekCount = streakStats.currentWeekCount;
 
   const timeRecovery = useMemo(() => {
@@ -194,8 +212,9 @@ export const HomeView: React.FC<HomeViewProps> = ({
       logs,
       templates: sortedTemplates,
       candidateTemplate: activeTemplate,
+      exercisesMap,
     });
-  }, [activeTemplate, logs, now, sortedTemplates]);
+  }, [activeTemplate, exercisesMap, logs, now, sortedTemplates]);
 
   const comebackInfo = useMemo(() => checkComebackBreak(logs), [logs]);
   const isComebackActive =
@@ -208,8 +227,9 @@ export const HomeView: React.FC<HomeViewProps> = ({
       logs,
       exercisesMap,
       userBodyweightKg,
+      female: isFemale,
     });
-  }, [activeTemplate, logs, exercisesMap, userBodyweightKg]);
+  }, [activeTemplate, logs, exercisesMap, userBodyweightKg, isFemale]);
 
   const [coachDismissed, setCoachDismissed] = useState<Record<string, number>>({});
   const coachInsight = useMemo(() => {
@@ -287,6 +307,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
       exercisesMap,
       logs,
       userBodyweightKg,
+      female: isFemale,
     });
   };
 
@@ -774,24 +795,37 @@ export const HomeView: React.FC<HomeViewProps> = ({
             </div>
           </div>
           <div className="flex items-center justify-end gap-2">
-            {coachInsight.action && (
-              <button
-                type="button"
-                onClick={() => {
-                  if (coachInsight.action === 'low_sleep') {
-                    setSessionMode('low_sleep');
-                  } else if (coachInsight.action === 'open_plan') {
-                    setWeekPlannerOpen(true);
-                  } else if (coachInsight.action === 'swap' && timeRecovery.suggestedTemplate) {
-                    void handleSelectTemplateForToday(timeRecovery.suggestedTemplate.id, false);
-                  }
-                }}
-                className="rounded-full px-3 py-1.5 text-[12px] font-semibold text-white active:opacity-70"
-                style={{ backgroundColor: 'rgba(var(--app-action-rgb), 0.16)' }}
-              >
-                {coachInsight.actionLabel ?? (language === 'en' ? 'Ok' : 'Ok')}
-              </button>
-            )}
+            {(() => {
+              const swapTarget =
+                timeRecovery.suggestedTemplate ??
+                (coachInsight.suggestedTemplateId
+                  ? sortedTemplates.find((t) => t.id === coachInsight.suggestedTemplateId)
+                  : undefined);
+              const validSwapTarget =
+                swapTarget && swapTarget.id !== activeTemplate?.id ? swapTarget : undefined;
+              const canShowAction =
+                Boolean(coachInsight.action) &&
+                (coachInsight.action !== 'swap' || Boolean(validSwapTarget));
+              if (!canShowAction) return null;
+              return (
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (coachInsight.action === 'low_sleep') {
+                      setSessionMode('low_sleep');
+                    } else if (coachInsight.action === 'open_plan') {
+                      setWeekPlannerOpen(true);
+                    } else if (coachInsight.action === 'swap' && validSwapTarget) {
+                      void handleSelectTemplateForToday(validSwapTarget.id, false);
+                    }
+                  }}
+                  className="rounded-full px-3 py-1.5 text-[12px] font-semibold text-white active:opacity-70"
+                  style={{ backgroundColor: 'rgba(var(--app-action-rgb), 0.16)' }}
+                >
+                  {coachInsight.actionLabel ?? (language === 'en' ? 'Ok' : 'Ok')}
+                </button>
+              );
+            })()}
             <button
               type="button"
               onClick={() => {
@@ -1483,7 +1517,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
                       ? `${schedule.balance.torsoCount}× upper vs. ${schedule.balance.limbsCount}× lower`
                       : `${schedule.balance.torsoCount}× Oberkörper vs. ${schedule.balance.limbsCount}× Unterkörper`}
                 </p>
-                {currentOpenDateKeys.length > 0 && (
+                {autoBalanceResult.changed && (
                   <button
                     type="button"
                     onClick={() => void handleAutoBalanceWeek()}
@@ -1533,8 +1567,45 @@ export const HomeView: React.FC<HomeViewProps> = ({
 
                       {isCompleted ? (
                         <span className="text-[12px] font-medium text-accent-green shrink-0">
-                          {day.templateCode ?? 'Erledigt'} ✓
+                          {day.templateCode ?? (language === 'en' ? 'Done' : 'Erledigt')} ✓
                         </span>
+                      ) : sortedTemplates.length >= 5 ? (
+                        <div className="relative inline-flex h-8 max-w-[176px] items-center gap-1.5 rounded-full bg-black/50 border border-white/[0.09] px-3 shrink-0">
+                          <span className="text-[12px] font-semibold text-white truncate">
+                            {(() => {
+                              const currentOpt =
+                                sortedTemplates.find((t) => t.id === day.templateId) ??
+                                sortedTemplates[0];
+                              return currentOpt
+                                ? localizeTemplateText(currentOpt.code, language)
+                                : '•';
+                            })()}
+                          </span>
+                          <ChevronDown className="h-3.5 w-3.5 text-ink-secondary shrink-0" />
+                          <select
+                            aria-label={`${day.longLabel} ${
+                              language === 'en' ? 'workout' : 'Einheit'
+                            }`}
+                            value={day.templateId ?? sortedTemplates[0]?.id ?? ''}
+                            onChange={(e) =>
+                              void handleSetDayTemplateInWeek(
+                                day.dateKey,
+                                e.target.value,
+                              )
+                            }
+                            className="absolute inset-0 h-full w-full opacity-0 cursor-pointer text-[16px]"
+                          >
+                            {sortedTemplates.map((opt) => (
+                              <option
+                                key={opt.id}
+                                value={opt.id}
+                                className="bg-[#18181b] text-white"
+                              >
+                                {localizeTemplateText(opt.code, language)}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
                       ) : (
                         <div className="flex items-center rounded-full bg-black/50 p-0.5 shrink-0">
                           {sortedTemplates.map((opt) => {
@@ -1580,12 +1651,13 @@ export const HomeView: React.FC<HomeViewProps> = ({
             }
             hint={
               language === 'en'
-                ? 'Kept free when shifting if possible — still selectable above in the planner.'
-                : 'Bleiben beim Verschieben möglichst frei — oben im Planer aber jederzeit wählbar.'
+                ? 'Kept free when shifting if possible, still selectable above in the planner.'
+                : 'Bleiben beim Verschieben möglichst frei, oben im Planer aber jederzeit wählbar.'
             }
-            onChange={(next) =>
-              void db.settings.put({ ...settings, preferredFreeWeekdays: next })
-            }
+            onChange={(next) => {
+              void db.settings.put({ ...settings, preferredFreeWeekdays: next });
+              void mirrorScheduleStateToActivePlan({ preferredFreeWeekdays: next });
+            }}
           />
 
           {/* Subtle Apple Sheet Footer Actions */}

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   applyFollowSetAdjustment,
+  calibrateStartWeight,
   calculateE1Rm,
   calculateWarmupSets,
   computeProgressionTarget,
@@ -232,6 +233,61 @@ describe('progression engine & machine biomechanics', () => {
   it('excludes time-based exercises (plank) from e1RM', () => {
     expect(calculateE1Rm(0, 60, { isTimeBased: true })).toBe(0);
     expect(calculateE1Rm(40, 20)).toBe(calculateE1Rm(40, 15)); // reps capped at 15
+  });
+
+  it('uses Sek. for time-based bodyweight exercises and scales female lower vs. upper start weights', () => {
+    const plankCold = computeProgressionTarget({
+      historyNewestFirst: [],
+      targetSets: 3,
+      minReps: 45,
+      maxReps: 60,
+      stepKg: 2.5,
+      weightUnit: 'bodyweight_plus',
+      defaultStartKg: 0,
+      userBodyweightKg: 64,
+      female: true,
+      primaryMuscle: 'abs',
+      isTimeBased: true,
+    });
+    expect(plankCold.headline).toContain('Sek.');
+    expect(plankCold.suggestedWeightKg).toBe(0);
+
+    const plankNext = computeProgressionTarget({
+      historyNewestFirst: [
+        makeEntry([
+          { weightKg: 0, reps: 60 },
+          { weightKg: 0, reps: 60 },
+          { weightKg: 0, reps: 60 },
+        ]),
+      ],
+      targetSets: 3,
+      minReps: 45,
+      maxReps: 60,
+      stepKg: 2.5,
+      weightUnit: 'bodyweight_plus',
+      isTimeBased: true,
+    });
+    expect(plankNext.status).toBe('build_reps');
+    expect(plankNext.suggestedWeightKg).toBe(0);
+    expect(plankNext.headline).toContain('Sek.');
+
+    const upperFemale = calibrateStartWeight({
+      defaultStartKg: 40,
+      stepKg: 2.5,
+      weightUnit: 'total',
+      userBodyweightKg: 64,
+      female: true,
+      primaryMuscle: 'chest',
+    });
+    const lowerFemale = calibrateStartWeight({
+      defaultStartKg: 40,
+      stepKg: 2.5,
+      weightUnit: 'total',
+      userBodyweightKg: 64,
+      female: true,
+      primaryMuscle: 'glutes',
+    });
+    expect(lowerFemale).toBeGreaterThan(upperFemale);
   });
 
   it('unlocks +2.5 kg increase once all target sets hit maxReps', () => {

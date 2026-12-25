@@ -1,7 +1,12 @@
-import { describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 import { SEED_EXERCISES, SEED_TEMPLATES } from '../../db/seedPlanV2';
 import { computeWeeklySchedule } from '../schedule';
-import { evaluateCoachInsight } from '../insights';
+import {
+  dismissCoachInsight,
+  evaluateCoachInsight,
+  isInsightOnCooldown,
+  resetCoachInsightCooldown,
+} from '../insights';
 import type { Exercise, WorkoutLog } from '../../types/training';
 
 const exercisesMap = new Map<string, Exercise>(
@@ -45,6 +50,10 @@ function entry(weightKg: number, reps: number, rir: 'optimal' | 'limit' = 'optim
 }
 
 describe('InsightEngine', () => {
+  beforeEach(() => {
+    resetCoachInsightCooldown();
+  });
+
   it('schlägt bei >= 40% limit-Quote einen Deload vor', () => {
     const now = Date.now();
     // 72 h alt, damit der 42-h-Regenerations-Wächter nicht priorisiert.
@@ -131,5 +140,44 @@ describe('InsightEngine', () => {
       dismissedMap: { [insight!.kind]: now },
     });
     expect(afterDismiss).toBeNull();
+  });
+
+  it('setzt beim Wegwischen einen Cooldown von mindestens 3 und höchstens 7 Tagen', () => {
+    const now = new Date('2026-12-20T12:00:00').getTime();
+    dismissCoachInsight('deload', now);
+
+    // Nach 1 Sekunde und nach 2,9 Tagen noch auf Cooldown (vorher durch Klammerfehler nur +3 ms!)
+    expect(isInsightOnCooldown(now + 1000)).toBe(true);
+    expect(isInsightOnCooldown(now + 2.9 * 86400000)).toBe(true);
+    // Nach 7,1 Tagen wieder frei
+    expect(isInsightOnCooldown(now + 7.1 * 86400000)).toBe(false);
+  });
+
+  it('zählt nur die aktuell laufende Trainings-Serie und ignoriert alte 4er-Serien aus Vormonaten', () => {
+    const now = new Date('2026-12-20T18:00:00').getTime();
+    const oldBase = new Date('2026-10-10T18:00:00').getTime();
+    // Alte 4-Tage-Serie im Oktober + nur 1 einzelnes Training heute
+    const logs = [
+      ...[0, 1, 2, 3].map((d) =>
+        makeLog(`old_${d}`, oldBase + d * 86400000, 'torso_a', [entry(40, 10)]),
+      ),
+      makeLog('today_single', now, 'torso_a', [entry(40, 10)]),
+    ];
+    const schedule = computeWeeklySchedule({
+      now: new Date(now),
+      logs,
+      templates: SEED_TEMPLATES,
+      nextTemplateId: 'limbs_a',
+    });
+    const insight = evaluateCoachInsight({
+      logs,
+      templates: SEED_TEMPLATES,
+      exercisesMap,
+      schedule,
+      bodyMetrics: [],
+      nowMs: now,
+      dismissedMap: {},
+    });
+    expect(insight?.kind).not.toBe('recovery_guard');
   });
 });

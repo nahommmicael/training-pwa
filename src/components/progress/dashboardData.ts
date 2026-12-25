@@ -161,14 +161,72 @@ export type SymmetryResult = {
   quadHamStatus: 'quad' | 'ham' | null;
 };
 
-/** 28-Tage-Fractional-Balance (eff. Sätze) für Push:Pull und Quad:Beinbeuger. */
+const SYMMETRY_PUSH_SET = new Set<Region>(['chest', 'front_delts', 'triceps']);
+const SYMMETRY_PULL_SET = new Set<Region>([
+  'lats',
+  'upper_back',
+  'rear_delts',
+  'traps',
+  'biceps',
+]);
+const SYMMETRY_LOWER_SET = new Set<Region>([
+  'quads',
+  'hamstrings',
+  'glutes',
+  'adductors',
+  'calves',
+  'lower_back',
+]);
+
+/**
+ * 28-Tage-Fractional-Balance (eff. Sätze) für Push:Pull und Quad:Beinbeuger.
+ * Verhindert Intra-Chain-Mehrfachzählung bei Zugübungen (z. B. Rudern über 4 Rücken-/Arm-Regionen
+ * zählt als 1,5× Verbundsatz statt 2,5×) und trennt Unterkörper-Hinges (RDL/Kreuzheben)
+ * sauber vom Oberkörper-Push:Pull-Verhältnis.
+ */
 export function symmetry(summary: Summary): SymmetryResult {
   const eff = (id: Region) =>
     summary.rows.find((r) => r.id === id)?.effectiveSets ?? 0;
 
-  const push = eff('chest') + eff('front_delts') + eff('triceps');
-  const pull =
-    eff('lats') + eff('upper_back') + eff('rear_delts') + eff('traps') + eff('biceps');
+  let rawPush = 0;
+  let rawPull = 0;
+  for (const row of summary.rows) {
+    if (row.direct.length > 0) {
+      for (const { entry } of row.direct) {
+        const sec = entry.secondary ?? [];
+        if (SYMMETRY_PUSH_SET.has(row.id)) {
+          const hasPushSynergist = sec.some(
+            (s) => SYMMETRY_PUSH_SET.has(s) && s !== row.id,
+          );
+          rawPush += entry.sets * (hasPushSynergist ? 1.5 : 1);
+          if (sec.some((s) => SYMMETRY_PULL_SET.has(s))) {
+            rawPull += entry.sets * 0.5;
+          }
+        } else if (SYMMETRY_PULL_SET.has(row.id)) {
+          const hasPullSynergist = sec.some(
+            (s) => SYMMETRY_PULL_SET.has(s) && s !== row.id,
+          );
+          rawPull += entry.sets * (hasPullSynergist ? 1.5 : 1);
+          if (sec.some((s) => SYMMETRY_PUSH_SET.has(s))) {
+            rawPush += entry.sets * 0.5;
+          }
+        } else if (!SYMMETRY_LOWER_SET.has(row.id)) {
+          if (sec.some((s) => SYMMETRY_PUSH_SET.has(s))) {
+            rawPush += entry.sets * 0.5;
+          }
+          if (sec.some((s) => SYMMETRY_PULL_SET.has(s))) {
+            rawPull += entry.sets * 0.5;
+          }
+        }
+      }
+    } else if (row.sets > 0) {
+      if (SYMMETRY_PUSH_SET.has(row.id)) rawPush += row.effectiveSets;
+      else if (SYMMETRY_PULL_SET.has(row.id)) rawPull += row.effectiveSets;
+    }
+  }
+
+  const push = Math.round(rawPush * 10) / 10;
+  const pull = Math.round(rawPull * 10) / 10;
   const quad = eff('quads');
   const ham = eff('hamstrings');
 

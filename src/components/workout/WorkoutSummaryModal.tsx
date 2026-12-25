@@ -18,6 +18,7 @@ export interface WorkoutSummaryData {
     newlyGreenMuscles: string[];
   };
   weekCompletedCount: number;
+  weekTarget?: number;
   ghostWinsCount: number;
   tierUp?: {
     fromLabel: string;
@@ -49,6 +50,7 @@ export const WorkoutSummaryModal: React.FC<WorkoutSummaryModalProps> = ({
 
   if (!summary) return null;
   const { log, prs, comparison, ghostWinsCount, tierUp } = summary;
+  const weekTarget = Math.max(1, summary.weekTarget ?? 4);
   const minutes = Math.max(1, Math.round(log.durationSec / 60));
   const tierMaterial =
     tierUp &&
@@ -83,15 +85,17 @@ export const WorkoutSummaryModal: React.FC<WorkoutSummaryModalProps> = ({
                 {m.summary.greatJob}
               </p>
               <p className="text-[12px] text-ink-secondary">
-                {summary.weekCompletedCount >= 4
-                  ? m.summary.weekGoalComplete
+                {summary.weekCompletedCount >= weekTarget
+                  ? language === 'en'
+                    ? `Weekly goal ${Math.min(summary.weekCompletedCount, weekTarget)}/${weekTarget} complete!`
+                    : `Wochenziel ${Math.min(summary.weekCompletedCount, weekTarget)}/${weekTarget} komplett!`
                   : language === 'en'
-                    ? `Weekly ring at ${summary.weekCompletedCount} of 4`
-                    : `Wochen-Ring auf ${summary.weekCompletedCount} von 4`}
+                    ? `Weekly ring at ${summary.weekCompletedCount} of ${weekTarget}`
+                    : `Wochen-Ring auf ${summary.weekCompletedCount} von ${weekTarget}`}
               </p>
             </div>
           </div>
-          <ActivityRing completed={ringCount} target={4} size={62} />
+          <ActivityRing completed={ringCount} target={weekTarget} size={62} />
         </div>
 
         {/* Ruhiges Level-Up-Banner (Skulptur-Prestige-Aufstieg) */}

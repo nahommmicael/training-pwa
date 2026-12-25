@@ -150,7 +150,6 @@
   font-weight: 400;
 }
 .progress-modern .week-open circle:last-child {
-  stroke: var(--action);
   filter: none !important;
 }
 .progress-modern .week-insight {

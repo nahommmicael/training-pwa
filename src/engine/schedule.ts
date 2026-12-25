@@ -308,7 +308,13 @@ export function computeTemplateMuscleOverlap(
     const db = b[g]?.direct ?? 0;
     const ea = a[g]?.effective ?? 0;
     const eb = b[g]?.effective ?? 0;
-    if ((da >= 2 && db >= 2) || (ea >= 3 && eb >= 3)) {
+    const isArmSynergist = g === 'biceps' || g === 'triceps';
+    // Arm-Synergisten blockieren Folgetage nur, wenn BEIDE Einheiten sie direkt trainieren
+    // (damit Torso-Rücken/Brust -> Limbs-Arme im Torso/Limbs-Split konfliktfrei bleibt).
+    const blocks = isArmSynergist
+      ? da >= 2 && db >= 2
+      : (da >= 2 && db >= 2) || (ea >= 3 && eb >= 3);
+    if (blocks) {
       conflict = true;
       affectedGroups.push(BIG_MUSCLE_LABEL[g]);
     }
@@ -1380,8 +1386,9 @@ export function checkTimeRecoveryStatus(params: {
   logs: WorkoutLog[];
   templates: WorkoutTemplate[];
   candidateTemplate: WorkoutTemplate;
+  exercisesMap?: Map<string, Exercise>;
 }): TimeRecoveryAdvice {
-  const { nowMs = Date.now(), logs, templates, candidateTemplate } = params;
+  const { nowMs = Date.now(), logs, templates, candidateTemplate, exercisesMap } = params;
   if (logs.length === 0) return { kind: 'ready' };
 
   const latest = [...logs].sort((a, b) => b.finishedAt - a.finishedAt)[0];
@@ -1415,6 +1422,7 @@ export function checkTimeRecoveryStatus(params: {
     candidateTemplate,
     latest.templateId,
     candidateTemplate.id,
+    exercisesMap,
   );
 
   // 1. Same muscle group < 42h
@@ -1423,7 +1431,7 @@ export function checkTimeRecoveryStatus(params: {
     const suggestedTemplate = sorted.find(
       (t) =>
         t.id !== candidateTemplate.id &&
-        !templatesConflictBackToBack(lastTpl, t, latest.templateId, t.id),
+        !templatesConflictBackToBack(lastTpl, t, latest.templateId, t.id, exercisesMap),
     );
     const area =
       candGroup === 'limbs'
@@ -1472,6 +1480,7 @@ export function checkMuscleRecoveryGuard(params: {
   logs: WorkoutLog[];
   templates: WorkoutTemplate[];
   candidateTemplate: WorkoutTemplate;
+  exercisesMap?: Map<string, Exercise>;
 }): {
   shouldSuggestSwap: boolean;
   hoursSinceLast?: number;

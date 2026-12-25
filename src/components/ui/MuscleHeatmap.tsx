@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import type { VolumeBucket } from '../../engine/recomp';
-import type { MuscleGroupLevel } from '../../engine/standards';
+import { STRENGTH_TIERS, type MuscleGroupLevel } from '../../engine/standards';
 
 type HeatmapMode = 'volume' | 'strength';
 
@@ -367,26 +367,15 @@ export const MuscleHeatmap: React.FC<MuscleHeatmapProps> = ({
           </>
         ) : (
           <>
-            <span className="flex items-center gap-1.5">
-              <span className="h-2 w-2 rounded-full bg-[#8E8E93]" />
-              Basis
-            </span>
-            <span className="flex items-center gap-1.5">
-              <span className="h-2 w-2 rounded-full bg-[#0A84FF]" />
-              Normal
-            </span>
-            <span className="flex items-center gap-1.5">
-              <span className="h-2 w-2 rounded-full bg-[#32ADE6]" />
-              Fortg.
-            </span>
-            <span className="flex items-center gap-1.5">
-              <span className="h-2 w-2 rounded-full bg-[#30D158]" />
-              Stark
-            </span>
-            <span className="flex items-center gap-1.5">
-              <span className="h-2 w-2 rounded-full bg-[#FFD60A]" />
-              Elite
-            </span>
+            {STRENGTH_TIERS.map((t) => (
+              <span key={t.id} className="flex items-center gap-1.5">
+                <span
+                  className="h-2 w-2 rounded-full"
+                  style={{ backgroundColor: t.color }}
+                />
+                {t.shortLabel}
+              </span>
+            ))}
           </>
         )}
       </div>

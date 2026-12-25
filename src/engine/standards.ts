@@ -27,6 +27,7 @@ export interface StrengthTierMeta {
   label: string;
   shortLabel: string;
   color: string;
+  borderColor: string;
   bgClass: string;
   textClass: string;
 }
@@ -37,45 +38,50 @@ export const STRENGTH_TIERS: StrengthTierMeta[] = [
     index: 0,
     label: 'Einsteiger',
     shortLabel: 'Basis',
-    color: '#8E8E93',
-    bgClass: 'bg-white/10',
-    textClass: 'text-[#AEAEB2]',
+    color: '#8e95a0',
+    borderColor: 'rgba(142, 149, 160, 0.20)',
+    bgClass: 'bg-white/[0.045]',
+    textClass: 'text-white/85',
   },
   {
     id: 'average',
     index: 1,
     label: 'Durchschnitt',
     shortLabel: 'Normal',
-    color: '#0A84FF',
-    bgClass: 'bg-[#0A84FF]/15',
-    textClass: 'text-[#0A84FF]',
+    color: '#b6c2d4',
+    borderColor: 'rgba(182, 194, 212, 0.22)',
+    bgClass: 'bg-white/[0.045]',
+    textClass: 'text-white/90',
   },
   {
     id: 'intermediate',
     index: 2,
     label: 'Fortgeschritten',
     shortLabel: 'Fortg.',
-    color: '#32ADE6',
-    bgClass: 'bg-[#32ADE6]/15',
-    textClass: 'text-[#5AC8FA]',
+    color: '#cf9f72',
+    borderColor: 'rgba(207, 159, 114, 0.26)',
+    bgClass: 'bg-white/[0.045]',
+    textClass: 'text-white/90',
   },
   {
     id: 'athletic',
     index: 3,
     label: 'Athletisch',
     shortLabel: 'Stark',
-    color: '#30D158',
-    bgClass: 'bg-[#30D158]/15',
-    textClass: 'text-[#30D158]',
+    color: '#d6e0ef',
+    borderColor: 'rgba(214, 224, 239, 0.28)',
+    bgClass: 'bg-white/[0.045]',
+    textClass: 'text-white/90',
   },
   {
     id: 'elite',
     index: 4,
     label: 'Elite',
     shortLabel: 'Elite',
-    color: '#FFD60A',
-    bgClass: 'bg-[#FFD60A]/15',
-    textClass: 'text-[#FFD60A]',
+    color: '#e8c97a',
+    borderColor: 'rgba(232, 201, 122, 0.32)',
+    bgClass: 'bg-white/[0.045]',
+    textClass: 'text-white/95',
   },
 ];
 
@@ -269,6 +275,7 @@ export function evaluateStrengthLevel(params: {
           weightUnit: exercise.weightUnit,
           userBodyweightKg,
           bodyweightFactor: exercise.bodyweightFactor,
+          isTimeBased: exercise.isTimeBased,
         });
 
   const floorStart = Math.max(1, tAvg * 0.45);
@@ -653,6 +660,7 @@ export function calculateSinceDayOneGains(
     for (const entry of log.entries) {
       if (entry.sets.length === 0) continue;
       const ex = exercisesMap.get(entry.exerciseId);
+      if (ex?.isTimeBased) continue;
       const isAssisted = ex?.weightUnit === 'assisted';
       const w = isAssisted
         ? Math.min(...entry.sets.map((s) => s.weightKg))
@@ -666,6 +674,7 @@ export function calculateSinceDayOneGains(
               weightUnit: ex?.weightUnit,
               userBodyweightKg,
               bodyweightFactor: ex?.bodyweightFactor,
+              isTimeBased: ex?.isTimeBased,
             }),
           ),
         );
@@ -721,14 +730,21 @@ export function getTodayTargetsInReach(params: {
   logs: WorkoutLog[];
   exercisesMap: Map<string, Exercise>;
   userBodyweightKg?: number;
+  female?: boolean;
 }): TodayMission[] {
-  const { template, logs, exercisesMap, userBodyweightKg = 80 } = params;
+  const {
+    template,
+    logs,
+    exercisesMap,
+    female = false,
+    userBodyweightKg = female ? 64 : 80,
+  } = params;
   const missions: TodayMission[] = [];
   const seenIds = new Set<string>();
 
   for (const slot of template.slots) {
     const ex = exercisesMap.get(slot.primaryExerciseId);
-    if (!ex || seenIds.has(ex.id)) continue;
+    if (!ex || ex.isTimeBased || seenIds.has(ex.id)) continue;
     const hist = getHistoryForExercise(ex.id, logs);
     if (hist.length === 0) continue;
 
@@ -741,6 +757,9 @@ export function getTodayTargetsInReach(params: {
       weightUnit: ex.weightUnit,
       defaultStartKg: ex.defaultStartKg,
       userBodyweightKg,
+      female,
+      primaryMuscle: ex.primaryMuscle,
+      isTimeBased: ex.isTimeBased,
     });
 
     if (prog.status === 'increase_weight' && prog.badgeText) {
@@ -764,6 +783,7 @@ export function getTodayTargetsInReach(params: {
         reps: bestSet.reps,
         e1RmOverride: latest.bestE1Rm,
         userBodyweightKg,
+        female,
       });
       if (level.nextTier && level.deltaReps !== null && level.deltaReps <= 3) {
         seenIds.add(ex.id);

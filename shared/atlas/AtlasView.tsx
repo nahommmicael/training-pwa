@@ -55,6 +55,7 @@ export function AtlasView({
     last: number;
     moved: boolean;
   }>();
+  const pendingTapRef = useRef<{ x: number; y: number } | null>(null);
   const angleRef = useRef(0);
   const lastQuadrantRef = useRef(0);
   const levels = regionKeys
@@ -137,6 +138,7 @@ export function AtlasView({
             onPointerDown={(e) => {
               if (!e.isPrimary || e.button !== 0) return;
               e.currentTarget.setPointerCapture(e.pointerId);
+              pendingTapRef.current = null;
               drag.current = {
                 id: e.pointerId,
                 x: e.clientX,
@@ -169,12 +171,39 @@ export function AtlasView({
               }
               d.last = e.clientX;
             }}
-            onPointerCancel={() => (drag.current = undefined)}
-            onClick={(e) => {
+            onPointerUp={(e) => {
               const d = drag.current;
-              if (!d) return;
               drag.current = undefined;
-              if (!d.moved && Math.hypot(e.clientX - d.x, e.clientY - d.y) < 7) {
+              try {
+                if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+                  e.currentTarget.releasePointerCapture(e.pointerId);
+                }
+              } catch {
+                /* ignore */
+              }
+              if (
+                d &&
+                d.id === e.pointerId &&
+                !d.moved &&
+                Math.hypot(e.clientX - d.x, e.clientY - d.y) < 7
+              ) {
+                pendingTapRef.current = { x: e.clientX, y: e.clientY };
+              } else {
+                pendingTapRef.current = null;
+              }
+            }}
+            onLostPointerCapture={() => {
+              drag.current = undefined;
+            }}
+            onPointerCancel={() => {
+              drag.current = undefined;
+              pendingTapRef.current = null;
+            }}
+            onClick={(e) => {
+              const tap = pendingTapRef.current;
+              pendingTapRef.current = null;
+              drag.current = undefined;
+              if (tap && Math.hypot(e.clientX - tap.x, e.clientY - tap.y) < 12) {
                 const id = engine?.hit(e.clientX, e.clientY);
                 if (id) select(id);
               }

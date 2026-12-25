@@ -142,4 +142,35 @@ describe('Hevy / Strong / App CSV Transfer (Etappe B1)', () => {
       .map(([alias, id]) => `${alias} -> ${id}`);
     expect(missing).toEqual([]);
   });
+
+  it('handles time-based (Plank) and assisted/bodyweight exercises accurately in buildImportPayload', () => {
+    const csv = [
+      'Date;Workout Name;Duration;Exercise Name;Set Order;Weight (kg);Reps;Distance;Seconds;Notes;Workout Notes;RPE',
+      '2026-12-18 18:00:00;Core & Pull;40m;Plank;1;0;60;;;;;8',
+      '2026-12-18 18:00:00;Core & Pull;40m;Pull Up (Assisted);1;20;10;;;;;8',
+    ].join('\n');
+
+    const preview = parseWorkoutCsv(csv, SEED_EXERCISES, []);
+    const { newLogs } = buildImportPayload({
+      preview,
+      mappingOverrides: {},
+      catalog: SEED_EXERCISES,
+      existingLogs: [],
+      userBodyweightKg: 75,
+    });
+
+    expect(newLogs).toHaveLength(1);
+    const plankEntry = newLogs[0].entries.find((e) => e.exerciseId === 'plank')!;
+    const assistedEntry = newLogs[0].entries.find(
+      (e) => e.exerciseId === 'assisted_pullup',
+    )!;
+
+    // Plank: 0 e1RM, 0 tonnage contribution
+    expect(plankEntry.bestE1Rm).toBe(0);
+    expect(plankEntry.isPr).toBe(false);
+
+    // Assisted Pull-Up at 75 kg BW with 20 kg assist = 55 kg effective load -> 55 * 10 = 550 kg volume, e1RM = 73.3
+    expect(assistedEntry.bestE1Rm).toBeCloseTo(73.3, 1);
+    expect(newLogs[0].totalVolumeKg).toBe(550);
+  });
 });

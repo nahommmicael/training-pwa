@@ -375,7 +375,13 @@ export interface BackupV2Payload {
   activeWorkout?: ActiveWorkout | null;
   settings: Pick<
     AppSettings,
-    'soundEnabled' | 'soundVolume' | 'installHintDismissed'
+    | 'soundEnabled'
+    | 'soundVolume'
+    | 'installHintDismissed'
+    | 'language'
+    | 'hapticsEnabled'
+    | 'trackedMeasures'
+    | 'preferredFreeWeekdays'
   >;
 }
 

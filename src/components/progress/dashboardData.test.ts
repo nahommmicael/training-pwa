@@ -285,4 +285,40 @@ describe('bestWorkingSet, Readiness & Symmetrie', () => {
     expect(res.pushPct + res.pullPct).toBe(100);
     expect(res.quadPct + res.hamPct).toBe(100);
   });
+
+  it('verzerrt Push:Pull nicht durch Mehrfach-Sekundärmuskeln beim Rudern oder Unterkörper-RDLs', () => {
+    // 3 Sätze Brustpresse (chest + front_delts + triceps) vs. 3 Sätze Rudern (upper_back + lats + rear_delts + biceps)
+    // plus 3 Sätze RDL (hamstrings + glutes + upper_back) -> Oberkörper Push:Pull muss exakt 50:50 bleiben!
+    const sum = summarize([
+      {
+        day: localDay(Date.now()),
+        entries: [
+          {
+            name: 'Schräg-Brustpresse',
+            main: 'chest',
+            secondary: ['front_delts', 'triceps'],
+            sets: 3,
+          },
+          {
+            name: 'Brustgestütztes Rudern',
+            main: 'upper_back',
+            secondary: ['lats', 'rear_delts', 'biceps'],
+            sets: 3,
+          },
+          {
+            name: 'Rumänisches Kreuzheben',
+            main: 'hamstrings',
+            secondary: ['glutes', 'upper_back'],
+            sets: 3,
+          },
+        ],
+      },
+    ]);
+    const res = symmetry(sum);
+    expect(res.push).toBe(4.5);
+    expect(res.pull).toBe(4.5);
+    expect(res.pushPct).toBe(50);
+    expect(res.pullPct).toBe(50);
+    expect(res.pushPullStatus).toBeNull();
+  });
 });

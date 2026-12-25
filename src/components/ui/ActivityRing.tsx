@@ -25,8 +25,11 @@ export const ActivityRing: React.FC<ActivityRingProps> = ({
   }, [ratio]);
 
   const offset = circumference * (1 - animatedRatio);
-  const isClosed = completed >= target;
-  const ringColor = isClosed ? '#30D158' : '#0A84FF';
+  const isClosed = target > 0 && completed >= target;
+  const ringColor = isClosed ? '#30D158' : 'var(--app-action, #7eb2e8)';
+  const trackColor = isClosed
+    ? 'rgba(48, 209, 88, 0.14)'
+    : 'rgba(var(--app-action-rgb, 126, 178, 232), 0.14)';
 
   return (
     <div
@@ -44,7 +47,7 @@ export const ActivityRing: React.FC<ActivityRingProps> = ({
           cy={size / 2}
           r={radius}
           fill="none"
-          stroke="rgba(255,255,255,0.10)"
+          stroke={trackColor}
           strokeWidth={strokeWidth}
         />
         <circle
@@ -61,8 +64,8 @@ export const ActivityRing: React.FC<ActivityRingProps> = ({
             transition:
               'stroke-dashoffset 700ms cubic-bezier(0.22, 1, 0.36, 1), stroke 300ms ease',
             filter: isClosed
-              ? 'drop-shadow(0 0 6px rgba(48, 209, 88, 0.55))'
-              : 'drop-shadow(0 0 5px rgba(10, 132, 255, 0.35))',
+              ? 'drop-shadow(0 0 6px rgba(48, 209, 88, 0.45))'
+              : 'drop-shadow(0 0 5px rgba(var(--app-action-rgb, 126, 178, 232), 0.32))',
           }}
         />
       </svg>

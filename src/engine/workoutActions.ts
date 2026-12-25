@@ -182,6 +182,7 @@ export function buildActiveSetsForExercise(params: {
     userBodyweightKg,
     female,
     primaryMuscle: exercise.primaryMuscle,
+    isTimeBased: exercise.isTimeBased,
   });
 
   let startWeight = startWeightOverrideKg ?? prog.suggestedWeightKg;

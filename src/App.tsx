@@ -11,6 +11,7 @@ import {
   calculateWeeklyStreak,
   compareWithPreviousTemplateSession,
 } from './engine/standards';
+import { computeWeeklySchedule } from './engine/schedule';
 import type { Exercise, LocalProfile } from './types/training';
 import { BottomTabBar, type AppTab } from './components/layout/BottomTabBar';
 import { FloatingRestTimer } from './components/layout/FloatingRestTimer';
@@ -272,11 +273,11 @@ function AppInner() {
     [previewLoadPreset, exercisesMap],
   );
 
-  const userBodyweightKg = useMemo(
-    () => getLatestUserBodyweightKg(bodyMetrics),
-    [bodyMetrics],
-  );
   const female = activeProfile?.bodyForm === 'female';
+  const userBodyweightKg = useMemo(
+    () => getLatestUserBodyweightKg(bodyMetrics, female),
+    [bodyMetrics, female],
+  );
 
   // Stilles Preloading (3D-Mesh + Dashboard-Chunk) nach dem ersten Paint auf dem Startscreen
   useEffect(() => {
@@ -429,7 +430,28 @@ function AppInner() {
       }
 
       const nextLogs = [...logs, res.log];
-      const weekStats = calculateWeeklyStreak(nextLogs);
+      const latestSettings = (await db.settings.get('app')) ?? settings;
+      const weekSchedule = computeWeeklySchedule({
+        now: new Date(res.log.finishedAt),
+        logs: nextLogs,
+        templates,
+        nextTemplateId: latestSettings.nextTemplateId,
+        templateQueue: latestSettings.templateQueue,
+        hasCustomQueue: latestSettings.hasCustomQueue,
+        weeklyOverride: latestSettings.weeklyOverride,
+        postponedDates: latestSettings.postponedDates,
+        forcedTrainingDates: latestSettings.forcedTrainingDates,
+        trainingWeekdays: latestSettings.trainingWeekdays,
+        planStartDateKey: latestSettings.planStartDateKey,
+        exercisesMap,
+        preferredFreeWeekdays: latestSettings.preferredFreeWeekdays,
+      });
+      const weekTarget = Math.max(1, weekSchedule.weekTarget);
+      const weekStats = calculateWeeklyStreak(
+        nextLogs,
+        res.log.finishedAt,
+        Math.max(1, Math.min(3, weekTarget)),
+      );
       const afterLevels = calculateMuscleGroupLevels(nextLogs, exercises, userBodyweightKg, female);
       // Nur bei bereits eingestuften Nutzern einen echten Aufstieg auslösen (Tag-1-Einstufung ohne künstliches "Einsteiger → ...").
       const tierUp =
@@ -449,6 +471,7 @@ function AppInner() {
         prs: res.prs,
         comparison,
         weekCompletedCount: weekStats.currentWeekCount,
+        weekTarget,
         ghostWinsCount,
         tierUp: tierUp
           ? {
@@ -570,6 +593,13 @@ function AppInner() {
                   logs={demoPreview ? demoPreview.logs : logs}
                   bodyMetrics={demoPreview ? demoPreview.metrics : bodyMetrics}
                   settings={settings}
+                  female={
+                    devDemoMode === 'female'
+                      ? true
+                      : devDemoMode === 'male'
+                        ? false
+                        : female
+                  }
                   activeWorkout={demoPreview ? null : activeWorkout ?? null}
                   onResumeWorkout={() => setWorkoutMinimized(false)}
                 />

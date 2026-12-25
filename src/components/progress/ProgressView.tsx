@@ -48,7 +48,12 @@ import { ModalSheet } from '../ui/ModalSheet';
 import { MuscleHeatmap } from '../ui/MuscleHeatmap';
 import { NumberPadSheet } from '../ui/NumberPadSheet';
 import { RollingNumber } from '../ui/RollingNumber';
-import { StrengthTierBar } from '../ui/StrengthTierBar';
+import {
+  MATERIAL_TIER_GRADIENT,
+  MATERIAL_TIER_TRACK_GRADIENT,
+  StrengthTierBar,
+  StrengthTierPill,
+} from '../ui/StrengthTierBar';
 import { VolumeZoneBar } from '../ui/VolumeZoneBar';
 
 import { bestWorkingSet, profileRows } from './dashboardData';
@@ -154,6 +159,7 @@ export const ProgressView: React.FC<ProgressViewProps> = ({
     () => (demoMode === 'real' ? null : buildDemoProfile(demoMode, exercisesMap)),
     [demoMode, exercisesMap],
   );
+  const isPreviewReadOnly = demoMode !== 'real' || overrideLogs !== null;
   const activeLogs = overrideLogs !== null ? overrideLogs : demoData ? demoData.logs : logs;
   const activeMetrics = demoData ? demoData.metrics : bodyMetrics;
   const isFemaleScale = useMemo(() => {
@@ -300,6 +306,7 @@ export const ProgressView: React.FC<ProgressViewProps> = ({
                     weightUnit: activeExercise.weightUnit,
                     userBodyweightKg: userBw,
                     bodyweightFactor: activeExercise.bodyweightFactor,
+                    isTimeBased: activeExercise.isTimeBased,
                   }),
                 ),
               ),
@@ -313,8 +320,15 @@ export const ProgressView: React.FC<ProgressViewProps> = ({
     [activeExercise, activeLogs],
   );
   const activePlateau = useMemo(
-    () => detectPlateau(activeExerciseHistoryNewest, activeExercise?.weightUnit ?? 'total'),
-    [activeExerciseHistoryNewest, activeExercise],
+    () =>
+      activeExercise?.isTimeBased
+        ? false
+        : detectPlateau(
+            activeExerciseHistoryNewest,
+            activeExercise?.weightUnit ?? 'total',
+            userBw,
+          ),
+    [activeExerciseHistoryNewest, activeExercise, userBw],
   );
 
   const todayStr = toLocalDateKey(new Date());
@@ -338,7 +352,7 @@ export const ProgressView: React.FC<ProgressViewProps> = ({
   };
 
   const handleEditLoggedSet = async (val: number) => {
-    if (!editSetState) return;
+    if (isPreviewReadOnly || !editSetState) return;
     const targetLog = logs.find((l) => l.id === editSetState.logId);
     if (!targetLog) return;
 
@@ -358,6 +372,7 @@ export const ProgressView: React.FC<ProgressViewProps> = ({
             weightUnit: ex?.weightUnit,
             userBodyweightKg: userBw,
             bodyweightFactor: ex?.bodyweightFactor,
+            isTimeBased: ex?.isTimeBased,
           }),
         ),
       );
@@ -390,6 +405,7 @@ export const ProgressView: React.FC<ProgressViewProps> = ({
   };
 
   const handleDeleteLog = async (logId: string) => {
+    if (isPreviewReadOnly) return;
     await db.workoutLogs.delete(logId);
     setSelectedLog(null);
   };
@@ -511,11 +527,10 @@ export const ProgressView: React.FC<ProgressViewProps> = ({
                       : 'Bereit für Tag 1'}
                   </h2>
                   {muscleRankings.ratedGroupsCount > 0 && (
-                    <span
-                      className={`rounded-full px-2.5 py-0.5 text-[11px] font-semibold tabular-nums ${muscleRankings.overallTier.bgClass} ${muscleRankings.overallTier.textClass}`}
-                    >
-                      Score {Math.round(muscleRankings.overallPct)} / 100
-                    </span>
+                    <StrengthTierPill
+                      tier={muscleRankings.overallTier}
+                      label={`Score ${Math.round(muscleRankings.overallPct)} / 100`}
+                    />
                   )}
                 </div>
               </div>
@@ -541,15 +556,13 @@ export const ProgressView: React.FC<ProgressViewProps> = ({
                           +{g.gainPctSinceStart} %
                         </span>
                       )}
-                      <span
-                        className={`rounded-full px-2 py-0.5 text-[11px] font-semibold ${
-                          g.hasData
-                            ? `${g.tier.bgClass} ${g.tier.textClass}`
-                            : 'bg-white/[0.06] text-ink-tertiary'
-                        }`}
-                      >
-                        {g.hasData ? g.tier.label : 'Offen'}
-                      </span>
+                      {g.hasData ? (
+                        <StrengthTierPill tier={g.tier} />
+                      ) : (
+                        <span className="rounded-full bg-white/[0.045] border border-white/[0.08] px-2.5 py-0.5 text-[11px] font-semibold text-ink-tertiary">
+                          Offen
+                        </span>
+                      )}
                     </div>
                   </div>
 
@@ -557,8 +570,7 @@ export const ProgressView: React.FC<ProgressViewProps> = ({
                     <div
                       className="absolute inset-0 opacity-20"
                       style={{
-                        background:
-                          'linear-gradient(90deg, #636366 0%, #0A84FF 28%, #32ADE6 52%, #30D158 76%, #FFD60A 100%)',
+                        background: MATERIAL_TIER_TRACK_GRADIENT,
                       }}
                     />
                     {g.hasData && (
@@ -573,8 +585,7 @@ export const ProgressView: React.FC<ProgressViewProps> = ({
                           className="h-full rounded-full"
                           style={{
                             width: `${(100 / Math.max(6, g.progressPct)) * 100}%`,
-                            background:
-                              'linear-gradient(90deg, #8E8E93 0%, #0A84FF 28%, #32ADE6 52%, #30D158 76%, #FFD60A 100%)',
+                            background: MATERIAL_TIER_GRADIENT,
                           }}
                         />
                       </div>
@@ -744,7 +755,7 @@ export const ProgressView: React.FC<ProgressViewProps> = ({
                     {isEn ? 'Overall strength' : 'Gesamt-Kraftlevel'}
                   </p>
                   <p className="mt-1 text-[20px] font-bold text-white">
-                    {muscleRankings.overallTier.label} ·{' '}
+                    {localizeTierLabel(muscleRankings.overallTier.label, language)} ·{' '}
                     <span
                       className="tabular-nums"
                       style={{
@@ -856,6 +867,8 @@ export const ProgressView: React.FC<ProgressViewProps> = ({
                     stepKg: ex.stepKg,
                     weightUnit: ex.weightUnit,
                     userBodyweightKg: userBw,
+                    female: isFemaleScale,
+                    primaryMuscle: ex.primaryMuscle,
                   });
               const lvl = evaluateStrengthLevel({
                 exercise: ex,
@@ -886,7 +899,13 @@ export const ProgressView: React.FC<ProgressViewProps> = ({
                       </p>
                       <p className="text-[12px] text-ink-secondary tabular-nums mt-0.5">
                         {latest && bestSet
-                          ? `${isEn ? 'Latest' : 'Aktuell'}: ${formatWeight(bestSet.weightKg)} kg × ${bestSet.reps}`
+                          ? ex.isTimeBased
+                            ? `${isEn ? 'Latest' : 'Aktuell'}: ${
+                                bestSet.weightKg > 0
+                                  ? `${formatWeight(bestSet.weightKg)} kg × `
+                                  : ''
+                              }${bestSet.reps} ${isEn ? 'sec' : 'Sek.'}`
+                            : `${isEn ? 'Latest' : 'Aktuell'}: ${formatWeight(bestSet.weightKg)} kg × ${bestSet.reps}`
                           : refWeight > 0
                             ? `${isEn ? 'Ref Day 1' : 'Richtwert Tag 1'}: ${formatWeight(refWeight)} kg`
                             : m.workout.bodyweight}
@@ -894,15 +913,13 @@ export const ProgressView: React.FC<ProgressViewProps> = ({
                     </div>
 
                     <div className="flex items-center gap-2 shrink-0">
-                      <span
-                        className={`rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${
-                          latest
-                            ? `${lvl.tier.bgClass} ${lvl.tier.textClass}`
-                            : 'bg-white/[0.06] text-ink-secondary'
-                        }`}
-                      >
-                        {latest ? localizeTierLabel(lvl.tier.label, language) : 'Start'}
-                      </span>
+                      {latest && !ex.isTimeBased ? (
+                        <StrengthTierPill tier={lvl.tier} />
+                      ) : (
+                        <span className="rounded-full bg-white/[0.045] border border-white/[0.09] px-2.5 py-0.5 text-[11px] font-semibold text-ink-secondary">
+                          {ex.isTimeBased ? (isEn ? 'Time' : 'Zeit') : 'Start'}
+                        </span>
+                      )}
                       <ChevronRight
                         className={`h-4 w-4 transition-transform ${
                           isSelected ? 'text-white rotate-90' : 'text-ink-tertiary'
@@ -928,8 +945,8 @@ export const ProgressView: React.FC<ProgressViewProps> = ({
                         {exSeries.length === 0 && (
                           <p className="text-[11px] text-ink-tertiary pt-1">
                             {isEn
-                              ? 'Preview based on Day-1 reference — updates with your real level after your first session.'
-                              : 'Vorschau auf Basis des Richtwerts – nach dem 1. Training zeigt der Balken deinen echten Stand.'}
+                              ? 'Preview based on Day-1 reference. Updates with your real level after your first session.'
+                              : 'Vorschau auf Basis des Richtwerts. Nach dem 1. Training zeigt der Balken deinen echten Stand.'}
                           </p>
                         )}
                       </div>
@@ -1106,13 +1123,43 @@ export const ProgressView: React.FC<ProgressViewProps> = ({
           selectedLog
             ? `${formatDate(selectedLog.finishedAt)} · ${selectedLog.totalSets} ${
                 selectedLog.totalSets === 1 ? m.common.setSingular : m.common.setPlural
-              } · ${isEn ? 'Tap to edit' : 'Tippen zum Bearbeiten'}`
+              } · ${
+                isPreviewReadOnly
+                  ? isEn
+                    ? 'Preview mode'
+                    : 'Vorschau-Modus'
+                  : isEn
+                    ? 'Tap to edit'
+                    : 'Tippen zum Bearbeiten'
+              }`
             : undefined
         }
       >
         {selectedLog && (
           <div className="space-y-3 pb-3">
-            {selectedLog.entries.map((entry, eIdx) => (
+            {isPreviewReadOnly && (
+              <div
+                role="status"
+                className="rounded-2xl bg-white/[0.04] border border-white/[0.09] px-3.5 py-2.5 flex items-center justify-between gap-2 text-[12px] text-ink-secondary"
+              >
+                <span className="font-semibold text-white/90">
+                  {isEn ? 'Preview mode' : 'Vorschau-Modus'}
+                </span>
+                <span>
+                  {isEn
+                    ? 'Sample history is read-only'
+                    : 'Beispieldaten schreibgeschützt'}
+                </span>
+              </div>
+            )}
+            {selectedLog.entries.map((entry, eIdx) => {
+              const entryEx = exercisesMap.get(entry.exerciseId);
+              const setRepUnit = entryEx?.isTimeBased
+                ? isEn
+                  ? 'sec'
+                  : 'Sek.'
+                : m.common.repsShort;
+              return (
               <div
                 key={`${entry.exerciseId}_${eIdx}`}
                 className="rounded-2xl bg-white/[0.06] p-3 space-y-2"
@@ -1139,7 +1186,9 @@ export const ProgressView: React.FC<ProgressViewProps> = ({
                       <div className="flex items-center gap-2">
                         <button
                           type="button"
-                          onClick={() =>
+                          disabled={isPreviewReadOnly}
+                          onClick={() => {
+                            if (isPreviewReadOnly) return;
                             setEditSetState({
                               logId: selectedLog.id,
                               entryIdx: eIdx,
@@ -1147,37 +1196,40 @@ export const ProgressView: React.FC<ProgressViewProps> = ({
                               field: 'weight',
                               value: s.weightKg,
                               title: `${localizeExerciseName(entry.exerciseId, entry.exerciseName, language)} · ${m.workout.setLabel} ${sIdx + 1}`,
-                            })
-                          }
-                          className="rounded-lg bg-white/[0.09] px-2.5 py-1 font-medium text-white tabular-nums"
+                            });
+                          }}
+                          className="rounded-lg bg-white/[0.09] px-2.5 py-1 font-medium text-white tabular-nums disabled:opacity-60 disabled:cursor-default"
                         >
                           {formatWeight(s.weightKg)} kg
                         </button>
                         <span className="text-ink-tertiary">×</span>
                         <button
                           type="button"
-                          onClick={() =>
+                          disabled={isPreviewReadOnly}
+                          onClick={() => {
+                            if (isPreviewReadOnly) return;
                             setEditSetState({
                               logId: selectedLog.id,
                               entryIdx: eIdx,
                               setIdx: sIdx,
                               field: 'reps',
                               value: s.reps,
-                              title: `${m.common.repsShort} · ${m.workout.setLabel} ${sIdx + 1}`,
-                            })
-                          }
-                          className="rounded-lg bg-white/[0.09] px-2.5 py-1 font-medium text-white tabular-nums"
+                              title: `${setRepUnit} · ${m.workout.setLabel} ${sIdx + 1}`,
+                            });
+                          }}
+                          className="rounded-lg bg-white/[0.09] px-2.5 py-1 font-medium text-white tabular-nums disabled:opacity-60 disabled:cursor-default"
                         >
-                          {s.reps} {m.common.repsShort}
+                          {s.reps} {setRepUnit}
                         </button>
                       </div>
                     </div>
                   ))}
                 </div>
               </div>
-            ))}
+              );
+            })}
 
-            {deleteId === selectedLog.id ? (
+            {!isPreviewReadOnly && deleteId === selectedLog.id ? (
               <div className="space-y-2 text-center">
                 <p>
                   {isEn
@@ -1197,8 +1249,12 @@ export const ProgressView: React.FC<ProgressViewProps> = ({
             ) : (
               <button
                 type="button"
-                onClick={() => confirmDelete(selectedLog.id)}
-                className="w-full h-12 rounded-full bg-white/[0.08] text-[14px] font-medium text-accent-red flex items-center justify-center gap-2"
+                disabled={isPreviewReadOnly}
+                onClick={() => {
+                  if (isPreviewReadOnly) return;
+                  confirmDelete(selectedLog.id);
+                }}
+                className="w-full h-12 rounded-full bg-white/[0.08] text-[14px] font-medium text-accent-red flex items-center justify-center gap-2 disabled:opacity-35 disabled:pointer-events-none"
               >
                 <Trash2 className="h-4 w-4" />
                 {isEn ? 'Delete workout entry' : 'Eintrag aus Historie löschen'}

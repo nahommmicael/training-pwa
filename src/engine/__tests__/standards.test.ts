@@ -284,4 +284,107 @@ describe('80-kg strength standards & motivation engine', () => {
     expect(cmp.volumeDeltaPct).toBe(40);
     expect(cmp.newlyGreenMuscles).toContain('Brust (Fokus Obere)');
   });
+
+  it('ignores time-based exercises (Plank) in calculateSinceDayOneGains and scales female getTodayTargetsInReach', () => {
+    const t1 = new Date('2026-12-10T18:00:00Z').getTime();
+    const t2 = new Date('2026-12-17T18:00:00Z').getTime();
+    const plankLogs: WorkoutLog[] = [
+      {
+        id: 'p1',
+        templateId: 'torso_a',
+        templateTitle: 'Core',
+        startedAt: t1 - 1200000,
+        finishedAt: t1,
+        durationSec: 1200,
+        lowSleepMode: false,
+        totalVolumeKg: 0,
+        totalSets: 2,
+        entries: [
+          {
+            exerciseId: 'plank',
+            exerciseName: 'Unterarmstütz (Plank)',
+            primaryMuscle: 'abs',
+            sets: [
+              { weightKg: 0, reps: 45, rir: 'optimal' },
+              { weightKg: 0, reps: 45, rir: 'optimal' },
+            ],
+            bestE1Rm: 0,
+            isPr: false,
+          },
+        ],
+      },
+      {
+        id: 'p2',
+        templateId: 'torso_a',
+        templateTitle: 'Core',
+        startedAt: t2 - 1200000,
+        finishedAt: t2,
+        durationSec: 1200,
+        lowSleepMode: false,
+        totalVolumeKg: 0,
+        totalSets: 2,
+        entries: [
+          {
+            exerciseId: 'plank',
+            exerciseName: 'Unterarmstütz (Plank)',
+            primaryMuscle: 'abs',
+            sets: [
+              { weightKg: 0, reps: 60, rir: 'optimal' },
+              { weightKg: 0, reps: 60, rir: 'optimal' },
+            ],
+            bestE1Rm: 0,
+            isPr: false,
+          },
+        ],
+      },
+    ];
+
+    const gains = calculateSinceDayOneGains(plankLogs, exMap, 64);
+    expect(gains.topGains).toEqual([]);
+
+    // Female 64 kg lifter at 30 kg x 10 (40.0 e1RM) on Incline Chest Press is +2 reps away from female Intermediate (41.5 e1RM),
+    // whereas an 80 kg male at 30 kg x 10 is far below male Average (57 e1RM).
+    const femaleNearTierLog: WorkoutLog = {
+      id: 'f1',
+      templateId: 'torso_a',
+      templateTitle: 'TORSO A',
+      startedAt: t2 - 1800000,
+      finishedAt: t2,
+      durationSec: 1800,
+      lowSleepMode: false,
+      totalVolumeKg: 900,
+      totalSets: 3,
+      entries: [
+        {
+          exerciseId: 'incline_chest_press',
+          exerciseName: 'Schräg-Brustpresse am Gerät',
+          primaryMuscle: 'chest_upper',
+          sets: [
+            { weightKg: 30, reps: 10, rir: 'optimal' },
+            { weightKg: 30, reps: 10, rir: 'optimal' },
+            { weightKg: 30, reps: 10, rir: 'optimal' },
+          ],
+          bestE1Rm: 40,
+          isPr: false,
+        },
+      ],
+    };
+
+    const femaleMissions = getTodayTargetsInReach({
+      template: SEED_TEMPLATES[0],
+      logs: [femaleNearTierLog],
+      exercisesMap: exMap,
+      userBodyweightKg: 64,
+      female: true,
+    });
+    const maleMissions = getTodayTargetsInReach({
+      template: SEED_TEMPLATES[0],
+      logs: [femaleNearTierLog],
+      exercisesMap: exMap,
+      userBodyweightKg: 80,
+      female: false,
+    });
+    expect(femaleMissions.some((m) => m.exerciseId === 'incline_chest_press')).toBe(true);
+    expect(maleMissions.some((m) => m.exerciseId === 'incline_chest_press')).toBe(false);
+  });
 });
