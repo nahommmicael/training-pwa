@@ -76,6 +76,7 @@ interface PlanAndDataViewProps {
 
 const STEP_OPTIONS = [1, 1.25, 2, 2.5, 5];
 const BODY_FORM_ORDER: Array<'male' | 'female' | 'neutral'> = ['male', 'female', 'neutral'];
+const DEMO_MODE_ORDER: DemoProfileKind[] = ['real', 'male', 'female'];
 
 export const PlanAndDataView: React.FC<PlanAndDataViewProps> = ({
   templates,
@@ -747,6 +748,56 @@ export const PlanAndDataView: React.FC<PlanAndDataViewProps> = ({
                     type="button"
                     aria-pressed={active}
                     onClick={() => onChangeBodyForm(code)}
+                    className="relative z-10 min-h-10 rounded-full px-2 text-[12.5px] font-semibold transition-colors"
+                    style={{
+                      color: active ? '#0b0c0f' : 'rgba(255, 255, 255, 0.72)',
+                    }}
+                  >
+                    {label}
+                  </button>
+                );
+              })}
+            </SlidingSegmentedControl>
+          </div>
+        )}
+
+        {onChangeDemoMode && (
+          <div className="rounded-2xl bg-black/40 px-3.5 py-3 space-y-2">
+            <div>
+              <p className="text-[14px] font-medium text-white">
+                {language === 'en' ? 'Example personas (preview)' : 'Beispiel-Personas (Vorschau)'}
+              </p>
+              <p className="text-[11px] text-ink-secondary">
+                {language === 'en'
+                  ? 'Shows 8 weeks of sample training in the atlas & app · your real data stays untouched'
+                  : 'Zeigt 8 Wochen Trainingsdaten im 3D-Atlas & Startscreen · deine Daten bleiben unangetastet'}
+              </p>
+            </div>
+            <SlidingSegmentedControl
+              index={Math.max(0, DEMO_MODE_ORDER.indexOf(demoMode))}
+              count={3}
+              label={language === 'en' ? 'Example personas' : 'Beispiel-Personas'}
+              role="group"
+              className="relative grid grid-cols-3 rounded-full bg-white/[0.06] p-0.5"
+              pillClassName="absolute top-0.5 bottom-0.5 left-0.5 w-[calc((100%-4px)/3)] rounded-full segment-pill-inset"
+              pillStyle={{
+                backgroundColor: 'var(--app-action)',
+              }}
+            >
+              {(
+                [
+                  ['real', language === 'en' ? 'My data' : 'Meine Daten'],
+                  ['male', language === 'en' ? 'Male' : 'Mann'],
+                  ['female', language === 'en' ? 'Female' : 'Frau'],
+                ] as Array<[DemoProfileKind, string]>
+              ).map(([code, label]) => {
+                const active = demoMode === code;
+                return (
+                  <button
+                    key={code}
+                    type="button"
+                    aria-pressed={active}
+                    onClick={() => onChangeDemoMode(code)}
                     className="relative z-10 min-h-10 rounded-full px-2 text-[12.5px] font-semibold transition-colors"
                     style={{
                       color: active ? '#0b0c0f' : 'rgba(255, 255, 255, 0.72)',

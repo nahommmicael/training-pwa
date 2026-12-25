@@ -191,43 +191,99 @@ export function renderOnboardingReveal(
 
   const scene = new T.Scene();
   const camera = new T.PerspectiveCamera(22, 1, 10, 1600);
-  // Generous full-body framing (head & feet clear with breathing room, sharp texture density)
-  camera.position.set(0, 4, 640);
+  // Generous full-body framing (+8-9% breathing room top & bottom)
+  camera.position.set(0, 4, 710);
   camera.lookAt(0, -4, 0);
+
+  const zoneCount = regionKeys.length + 1;
+  // Realistic balanced thermal levels (1..4) across the 18 anatomical muscle groups
+  const revealLevels = regionKeys.map((_, i) => {
+    const pattern = [4, 3, 3, 2, 2, 3, 4, 2, 2, 3, 1, 2, 1, 4, 3, 3, 2, 2];
+    return female ? (i === 13 || i === 14 ? 4 : pattern[i % pattern.length]) : pattern[i % pattern.length];
+  });
+  const revealTargets = new Array<number>(zoneCount).fill(0);
+  revealLevels.forEach((lvl, i) => {
+    revealTargets[i + 1] = HEAT_BY_LEVEL[lvl] ?? 0.34;
+  });
 
   const initialTint = readStoneTint(canvas);
   const mat = new T.ShaderMaterial({
     uniforms: {
       baseTint: { value: new T.Vector3(...initialTint) },
-      waveProgress: { value: reduced ? 0.62 : 0 },
+      waveProgress: { value: reduced ? 0.72 : 0 },
       staticMode: { value: reduced ? 1 : 0 },
       recBlue: { value: readRecBlue(canvas) },
+      targetHeats: { value: revealTargets },
     },
     vertexShader: `
+ attribute vec3 muscleIdx;
+ attribute vec3 muscleWt;
+ uniform float targetHeats[${zoneCount}];
+ uniform float waveProgress;
+ uniform float staticMode;
  varying vec3 normalV;
  varying vec3 vObjPos;
+ varying float vHeat;
+ varying float vCoverage;
+
+ vec2 zoneReveal(float idx, float weight) {
+  int i = int(clamp(floor(idx + 0.5), 0.0, ${zoneCount - 1}.0));
+  float targetH = targetHeats[i];
+  // Silky overlapping per-muscle thermal bloom (wide ramp, no abrupt threshold pop)
+  float delay = (idx - 1.0) * 0.015;
+  float lin = staticMode > 0.5 ? 1.0 : clamp((waveProgress - delay) / 0.62, 0.0, 1.0);
+  float grow = lin * lin * (3.0 - 2.0 * lin);
+  float smoothGrow = grow * grow * (3.0 - 2.0 * grow);
+  // Gentle fade-down at the very end so the transition settles softly
+  float tail = staticMode > 0.5 ? 0.88 : (1.0 - smoothstep(0.84, 1.0, waveProgress) * 0.24);
+  float h = targetH * smoothGrow * tail;
+  float mask = weight * step(0.01, targetH) * smoothGrow * tail;
+  return vec2(h * mask, mask);
+ }
+
  void main(){
   normalV = normalMatrix * normal;
   vObjPos = position;
+  vec2 field = zoneReveal(muscleIdx.x, muscleWt.x)
+             + zoneReveal(muscleIdx.y, muscleWt.y)
+             + zoneReveal(muscleIdx.z, muscleWt.z);
+  vHeat = field.x;
+  vCoverage = field.y;
   gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
  }`,
     fragmentShader: `
  uniform vec3 baseTint;
- uniform float waveProgress;
- uniform float staticMode;
  uniform float recBlue;
  varying vec3 normalV;
  varying vec3 vObjPos;
+ varying float vHeat;
+ varying float vCoverage;
  ${HEATMAP_GLSL_HELPERS}
+ vec3 applyThermal(vec3 baseSurface, float h, float cov, float keyWrap, float facing, float fresnel) {
+  vec3 heatCol = thermalColor(h);
+  float glowStrength = smoothstep(0.04, 1.0, h);
+  float haloMask = smoothstep(0.015, 0.90, cov) * mix(0.55, 1.0, smoothstep(0.12, 0.34, h));
+  float coreMask = pow(max(0.0, smoothstep(0.08, 1.0, cov)), 1.35);
+  float hotCore = coreMask * pow(max(0.0, glowStrength), 1.35);
+  vec3 radiantCol = mix(heatCol, vec3(1.0, 0.95, 0.80), hotCore * 0.38);
+  float sculptLift = 0.68 + 0.32 * keyWrap;
+  vec3 subsurfaceTint = heatCol * (0.16 + 0.24 * glowStrength) * haloMask * sculptLift;
+  vec3 innerEmissive = radiantCol * (0.28 + 0.72 * pow(max(0.0, glowStrength), 1.05)) * coreMask * (0.76 + 0.24 * facing);
+  vec3 thermalRim = heatCol * fresnel * (0.24 + 0.56 * glowStrength) * haloMask;
+  vec3 outCol = mix(baseSurface, baseSurface * 0.62 + subsurfaceTint, haloMask * 0.72) + innerEmissive + thermalRim;
+  return outCol / (1.0 + max(outCol - 0.88, 0.0) * 0.45);
+ }
+
  void main(){
   vec3 n = normalize(normalV);
 
-  float stoneMacro = vnoise3(vObjPos * 16.0);
-  float stoneMid = vnoise3(vObjPos * 42.0 + vec3(4.1, 1.7, 2.9));
-  float stoneFine = vnoise3(vObjPos * 115.0 + vec3(9.3, 5.2, 7.1));
-  float mineralGrain = stoneMacro * 0.42 + stoneMid * 0.34 + stoneFine * 0.24;
+  // Crisp carved-basalt mineral micro-texture tuned for locked 60/120fps on iOS
+  float stoneMacro = vnoise3(vObjPos * 18.0);
+  float stoneMid = vnoise3(vObjPos * 48.0 + vec3(4.1, 1.7, 2.9));
+  float stoneFine = vnoise3(vObjPos * 135.0 + vec3(9.3, 5.2, 7.1));
+  float mineralGrain = stoneMacro * 0.36 + stoneMid * 0.34 + stoneFine * 0.30;
 
-  vec3 grainN = normalize(n + vec3(stoneFine - 0.5, stoneMid - 0.5, 0.0) * 0.09);
+  vec3 grainN = normalize(n + vec3(stoneFine - 0.5, stoneMid - 0.5, 0.0) * 0.13);
 
   // Crisp gallery key + architectural rim separation against dark obsidian
   vec3 keyDir = normalize(vec3(-0.46, 0.68, 0.56));
@@ -238,54 +294,36 @@ export function renderOnboardingReveal(
   float fillWrap = clamp((dot(grainN, fillDir) + 0.08) / 1.08, 0.0, 1.0);
   float hemi = 0.5 + 0.5 * grainN.y;
   float facing = clamp(grainN.z, 0.0, 1.0);
-  float fresnel = pow(max(0.0, 1.0 - facing), 2.65);
+  float fresnel = pow(max(0.0, 1.0 - facing), 2.6);
 
-  float edgeDepth = mix(0.38, 1.0, pow(max(0.0, facing), 0.52));
-  float sculptLight = (0.08 + 0.90 * pow(keyWrap, 1.24) + 0.12 * fillWrap + 0.06 * hemi) * edgeDepth;
+  float edgeDepth = mix(0.36, 1.0, pow(max(0.0, facing), 0.5));
+  float sculptLight = (0.07 + 0.92 * pow(keyWrap, 1.26) + 0.11 * fillWrap + 0.06 * hemi) * edgeDepth;
 
-  float grainShade = mix(0.84, 1.14, mineralGrain);
+  float grainShade = mix(0.80, 1.18, mineralGrain);
   vec3 basaltAlbedo = baseTint * 0.88 * grainShade;
   vec3 surface = basaltAlbedo * sculptLight;
 
   vec3 halfVec = normalize(keyDir + vec3(0.0, 0.0, 1.0));
-  float roughSpec = pow(max(0.0, dot(grainN, halfVec)), 46.0);
-  float micaFlecks = pow(max(0.0, stoneFine), 6.0) * keyWrap * 0.04;
-  surface += mix(vec3(0.58, 0.62, 0.68), baseTint * 2.1, 0.4) * (roughSpec * 0.04 + micaFlecks);
+  float roughSpec = pow(max(0.0, dot(grainN, halfVec)), 54.0);
+  float micaFlecks = pow(max(0.0, stoneFine), 5.6) * keyWrap * 0.055;
+  surface += mix(vec3(0.62, 0.66, 0.72), baseTint * 2.1, 0.38) * (roughSpec * 0.05 + micaFlecks);
 
   float backRim = pow(max(0.0, dot(grainN, rimDir)), 2.1);
-  surface += mix(vec3(0.54, 0.58, 0.64), baseTint * 2.0, 0.45) * (fresnel * 0.28 + backRim * 0.16);
+  surface += mix(vec3(0.56, 0.60, 0.66), baseTint * 2.0, 0.44) * (fresnel * 0.30 + backRim * 0.17);
 
-  // Bottom-to-top thermal scan using thermalColor() (no pow(negative) for iOS Metal safety)
-  float yNorm = clamp((vObjPos.y + 0.95) / 1.90, 0.0, 1.0);
-  float thermalH = mix(0.26, 0.90, smoothstep(0.06, 0.90, yNorm));
-  vec3 sweepCol = thermalColor(thermalH);
+  surface = surface / (1.0 + surface * 0.24);
 
-  if (staticMode > 0.5) {
-    // Calm static thermal state for prefers-reduced-motion
-    float staticBody = smoothstep(0.08, 0.85, yNorm) * (1.0 - smoothstep(0.86, 1.0, yNorm));
-    float staticGlow = staticBody * (0.14 * keyWrap + 0.34 * fresnel + 0.10 * backRim);
-    surface += sweepCol * staticGlow;
-  } else {
-    float scanT = smoothstep(0.05, 0.88, waveProgress);
-    float waveY = mix(-1.05, 1.08, scanT);
-    float dyFront = (vObjPos.y - waveY) / 0.17;
-    float frontBand = exp(-(dyFront * dyFront));
-    float wake = smoothstep(waveY + 0.06, waveY - 0.14, vObjPos.y)
-               * (1.0 - smoothstep(waveY - 0.14, waveY - 0.58, vObjPos.y));
-    float env = smoothstep(0.04, 0.16, waveProgress) * (1.0 - smoothstep(0.76, 0.98, waveProgress));
-    float scanMask = clamp(frontBand + wake * 0.55, 0.0, 1.0) * env;
-    float contourLift = 0.24 * keyWrap + 0.58 * fresnel + 0.18 * backRim + 0.12 * facing;
-    surface = mix(surface, surface * 0.72 + sweepCol * (0.20 + 0.22 * thermalH) * (0.65 + 0.35 * keyWrap), scanMask * 0.62);
-    surface += sweepCol * scanMask * contourLift * 0.72;
+  // Real per-muscle thermal heatmap glow (identical to in-app Muscle Atlas)
+  if (vCoverage > 0.015) {
+    surface = applyThermal(surface, vHeat / vCoverage, vCoverage, keyWrap, facing, fresnel);
   }
 
-  surface = surface / (1.0 + max(surface - 0.88, 0.0) * 0.42);
   gl_FragColor = vec4(surface, 1.0);
   #include <colorspace_fragment>
  }`,
   });
 
-  const DURATION_MS = 3000;
+  const DURATION_MS = 3400;
   let model: T.Mesh | null = null;
   let disposed = false;
   let finished = false;
@@ -303,6 +341,7 @@ export function renderOnboardingReveal(
     const w = canvas.clientWidth;
     const h = canvas.clientHeight;
     if (!w || !h) return;
+    // 2x DPR cap keeps edges crisp while rendering 2.25x fewer fragment pixels than 3x for silky 60/120Hz
     renderer.setPixelRatio(Math.min(2, window.devicePixelRatio || 1));
     renderer.setSize(w, h, false);
     camera.aspect = w / h;
@@ -329,15 +368,16 @@ export function renderOnboardingReveal(
   const draw = (now: number) => {
     if (disposed) return;
     if (!startTs) startTs = now;
-    const elapsed = now - startTs;
-    const t = Math.min(1, Math.max(0, elapsed / DURATION_MS));
-    const easeOut = 1 - Math.pow(1 - t, 3);
+    const elapsed = Math.max(0, now - startTs);
+    const t = Math.min(1, elapsed / DURATION_MS);
+    // Quintic smoothstep: accelerates gently from stillness instead of snapping on frame 1
+    const smooth = t * t * t * (t * (t * 6 - 15) + 10);
 
-    camera.position.set(0, 4 * (1 - easeOut), 640 + (685 - 640) * easeOut);
+    camera.position.set(0, 4 * (1 - smooth), 710 + (748 - 710) * smooth);
     camera.lookAt(0, -4, 0);
 
     if (model) {
-      model.rotation.y = -0.3 + (0.16 - -0.3) * easeOut;
+      model.rotation.y = -0.3 + (0.16 - -0.3) * smooth;
     }
     mat.uniforms.waveProgress.value = t;
     try {
@@ -370,7 +410,7 @@ export function renderOnboardingReveal(
       }
 
       if (reduced) {
-        camera.position.set(0, 0, 685);
+        camera.position.set(0, 0, 748);
         camera.lookAt(0, -4, 0);
         try {
           renderer.render(scene, camera);
@@ -382,7 +422,8 @@ export function renderOnboardingReveal(
         return;
       }
 
-      startTs = performance.now();
+      // Reset startTs so frame 1 always begins cleanly at t = 0.0 after shader compile/upload
+      startTs = 0;
       frame = requestAnimationFrame(draw);
     })
     .catch(() => {
@@ -607,11 +648,11 @@ export function renderAtlas(canvas: HTMLCanvasElement, female: boolean, fallback
   // Radiant inner-ember Heatmap Glow / Calm Recovery Surface with clean mode crossfade
   vec3 thermalSurf = surface;
   if (vVolCoverage > 0.015) {
-   thermalSurf = applyThermal(surface, vVolHeat / vVolCoverage, keyWrap, facing, fresnel);
+   thermalSurf = applyThermal(surface, vVolHeat / vVolCoverage, vVolCoverage, keyWrap, facing, fresnel);
   }
   vec3 recoverySurf = surface;
   if (vRecCoverage > 0.015) {
-   recoverySurf = applyRecovery(surface, vRecHeat / vRecCoverage, keyWrap, facing, fresnel);
+   recoverySurf = applyRecovery(surface, vRecHeat / vRecCoverage, vRecCoverage, keyWrap, facing, fresnel);
   }
   surface = mix(thermalSurf, recoverySurf, mode);
 

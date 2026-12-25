@@ -24,7 +24,7 @@ import { ProgressView } from './components/progress/ProgressView';
 import { PlanAndDataView } from './components/plan/PlanAndDataView';
 import { DesignLabV3View } from './components/lab/DesignLabV3View';
 import { OnboardingFlow, OnboardingRevealOverlay } from './components/onboarding/OnboardingFlow';
-import type { DemoProfileKind } from './components/progress/demoProfiles';
+import { buildDemoProfile, type DemoProfileKind } from './components/progress/demoProfiles';
 import { shouldShowInitialOnboarding } from './db/onboardingCommit';
 import { I18nProvider } from './i18n';
 import { AuthProvider, useAuth } from './cloud/AuthContext';
@@ -185,6 +185,11 @@ function AppInner() {
     for (const ex of exercises) map.set(ex.id, ex);
     return map;
   }, [exercises]);
+
+  const demoPreview = useMemo(
+    () => (devDemoMode === 'real' ? null : buildDemoProfile(devDemoMode, exercisesMap)),
+    [devDemoMode, exercisesMap],
+  );
 
   const userBodyweightKg = useMemo(
     () => getLatestUserBodyweightKg(bodyMetrics),
@@ -449,10 +454,10 @@ function AppInner() {
                 <HomeView
                   templates={templates}
                   exercisesMap={exercisesMap}
-                  logs={logs}
-                  bodyMetrics={bodyMetrics}
+                  logs={demoPreview ? demoPreview.logs : logs}
+                  bodyMetrics={demoPreview ? demoPreview.metrics : bodyMetrics}
                   settings={settings}
-                  activeWorkout={activeWorkout ?? null}
+                  activeWorkout={demoPreview ? null : activeWorkout ?? null}
                   onResumeWorkout={() => setWorkoutMinimized(false)}
                 />
               ))}
@@ -504,6 +509,30 @@ function AppInner() {
           </>
         )}
       </div>
+
+      {!showOnboarding && demoPreview && (
+        <div className="fixed inset-x-0 top-0 z-40 pt-safe flex justify-center pointer-events-none px-4">
+          <div className="pointer-events-auto mt-1.5 inline-flex items-center gap-2 rounded-full bg-[#14161c]/90 backdrop-blur-md border border-white/[0.14] px-3 py-1 shadow-[0_8px_24px_rgba(0,0,0,0.45)]">
+            <span
+              className="h-1.5 w-1.5 rounded-full"
+              style={{ backgroundColor: 'var(--app-action)' }}
+            />
+            <span className="text-[11.5px] font-medium text-white/90">
+              {settings.language === 'en'
+                ? `Preview: ${devDemoMode === 'female' ? 'Female demo' : 'Male demo'}`
+                : `Vorschau: ${devDemoMode === 'female' ? 'Frau (Demo)' : 'Mann (Demo)'}`}
+            </span>
+            <button
+              type="button"
+              onClick={() => setDevDemoMode('real')}
+              className="text-[11.5px] font-semibold pl-1 border-l border-white/[0.15] active:opacity-70"
+              style={{ color: 'var(--app-action)' }}
+            >
+              {settings.language === 'en' ? 'Exit' : 'Beenden'}
+            </button>
+          </div>
+        </div>
+      )}
 
       {!showOnboarding && (
         <>
