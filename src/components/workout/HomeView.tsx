@@ -607,17 +607,21 @@ export const HomeView: React.FC<HomeViewProps> = ({
 
       {/* Labor-Style 7-Day Week Panel with Main-App Glass Surface */}
       <section className="apple-surface rounded-[24px] p-4 space-y-3 cascade-2">
-        <div className="flex items-center justify-end gap-2">
-          {streakStats.streakWeeks > 0 && (
-            <span className="text-[12px] text-ink-secondary tabular-nums">
-              {streakStats.streakWeeks}{' '}
-              {language === 'en' ? 'wk streak' : 'Wo. Serie'}
-            </span>
-          )}
+        <div className="flex items-center justify-between gap-3">
+          <div className="flex items-baseline gap-2 min-w-0">
+            <h2 className="text-[15px] font-semibold tracking-[-0.015em] text-white">
+              {language === 'en' ? 'This week' : 'Diese Woche'}
+            </h2>
+            {streakStats.streakWeeks > 0 && (
+              <span className="text-[12px] font-medium text-ink-secondary tabular-nums truncate">
+                {streakStats.streakWeeks} {language === 'en' ? 'wk streak' : 'Wo. in Folge'}
+              </span>
+            )}
+          </div>
           <button
             type="button"
             onClick={() => setWeekPlannerOpen(true)}
-            className="inline-flex min-h-[40px] -my-2 px-1 items-center gap-1.5 text-[13px] font-semibold active:opacity-70 transition-opacity"
+            className="inline-flex min-h-[40px] -my-2 px-1 items-center gap-1.5 text-[13px] font-semibold active:opacity-70 transition-opacity shrink-0"
             style={{ color: 'var(--app-action)' }}
           >
             <CalendarDays className="h-4 w-4" />
@@ -1040,20 +1044,23 @@ export const HomeView: React.FC<HomeViewProps> = ({
                 <Target className="h-3.5 w-3.5 text-accent-green" />
                 {m.home.inReach}
               </div>
-              {todayMissions.map((m) => (
+              {todayMissions.map((mission) => (
                 <div
-                  key={m.exerciseName}
+                  key={mission.exerciseId}
                   className="flex items-center justify-between gap-2 text-[12px]"
                 >
-                  <span className="text-ink-secondary truncate">{m.exerciseName}</span>
+                  <div className="min-w-0">
+                    <p className="text-ink-secondary truncate">{mission.exerciseName}</p>
+                    <p className="text-[10.5px] text-ink-tertiary truncate">{mission.detail}</p>
+                  </div>
                   <span
-                    className={`shrink-0 rounded-full px-2 py-0.5 text-[11px] font-semibold ${
-                      m.accent === 'green'
+                    className={`shrink-0 rounded-full px-2 py-0.5 text-[11px] font-semibold tabular-nums ${
+                      mission.accent === 'green'
                         ? 'bg-accent-green/15 text-accent-green'
                         : 'bg-[#32ADE6]/15 text-[#5AC8FA]'
                     }`}
                   >
-                    {m.tag}
+                    {mission.tag}
                   </span>
                 </div>
               ))}

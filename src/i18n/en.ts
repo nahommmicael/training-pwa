@@ -147,7 +147,7 @@ export const en: Messages = {
     normal: 'Normal',
     lowSleep: 'Low Sleep',
     express: 'Express',
-    inReach: 'In reach today',
+    inReach: 'Next targets',
     showLess: 'Show less',
     showMore: 'Show more',
     comebackTitle: 'Adjust starting load',

@@ -616,30 +616,54 @@ export function renderAtlas(canvas: HTMLCanvasElement, female: boolean, fallback
   }
 
   if (activeTier > 1.5) {
-    // Organische, hauchfeine Mineral-/Kintsugi-Adern im 3D-Raum
-    float warp = vnoise3(vObjPos * 5.2 + vec3(2.3, 6.1, 1.4)) * 0.34;
-    float nVeinA = abs(vnoise3(vObjPos * 7.8 + vec3(warp, warp * 0.7, 3.1)) - 0.5);
-    float nVeinB = abs(vnoise3(vObjPos * 12.5 + vec3(7.4, warp, 2.2)) - 0.5);
-    float fineVein = smoothstep(0.032, 0.004, nVeinA) * 0.85 + smoothstep(0.024, 0.003, nVeinB) * 0.45;
-    float sharpVein = clamp(fineVein, 0.0, 1.0);
-    float veinLight = 0.42 + 0.58 * keyWrap + 0.35 * fresnel;
+    // Anisotrope, domain-gewarpte Marmor-/Kintsugi-Adern (keine geschlossenen Ringe / Netz-Optik)
+    vec3 pFrac = vec3(
+      vObjPos.x * 0.85 + vObjPos.y * 0.36,
+      vObjPos.y * 0.34 - vObjPos.x * 0.16,
+      vObjPos.z * 0.78
+    );
+    float fbmA =
+      vnoise3(pFrac * 3.1 + vec3(1.4, 2.7, 0.9)) * 0.55 +
+      vnoise3(pFrac * 6.8 + vec3(5.2, 1.3, 4.1)) * 0.30 +
+      vnoise3(pFrac * 14.2 + vec3(2.8, 6.4, 7.3)) * 0.15;
+    float fbmB =
+      vnoise3(pFrac * 4.7 + vec3(8.3, 3.2, 2.5)) * 0.62 +
+      vnoise3(pFrac * 11.4 + vec3(3.1, 7.6, 5.4)) * 0.38;
 
-    // Stufe 2: kühle Silber-Platin-Adern
+    // Gebrochene, schräg laufende Gesteinsrisse mit sanfter Organik-Maske (Adern laufen aus statt Ringe)
+    float seamA = abs(sin((pFrac.x * 3.2 + pFrac.y * 1.9 + pFrac.z * 1.1) + fbmA * 4.6));
+    float seamB = abs(sin((pFrac.x * -2.4 + pFrac.y * 3.6 - pFrac.z * 1.5) + fbmB * 5.2));
+    float maskA = smoothstep(0.40, 0.74, vnoise3(vObjPos * 2.2 + vec3(3.7, 1.1, 5.3)));
+    float maskB = smoothstep(0.46, 0.82, vnoise3(vObjPos * 2.9 + vec3(9.1, 4.2, 2.6)));
+
+    float primaryCrack = smoothstep(0.055, 0.008, seamA) * maskA;
+    float fineCrack = smoothstep(0.036, 0.005, seamB) * maskB * 0.62;
+    float veinMask = clamp(primaryCrack + fineCrack, 0.0, 1.0);
+
+    // Feine, richtungsabhängige Metallreflexion (wirkt gebürstet/eingelegt statt aufgemalt)
+    float microBreak = mix(0.68, 1.18, stoneFine);
+    float metalGlint = (0.34 + 0.56 * keyWrap + 0.38 * fresnel + pow(max(0.0, dot(grainN, halfVec)), 36.0) * 0.65) * microBreak;
+
+    // Stufe 2: kühle, hauchfeine Silber-/Platin-Adern
     float w2 = smoothstep(1.5, 2.0, activeTier) * (1.0 - smoothstep(2.5, 3.0, activeTier));
-    surface += vec3(0.74, 0.79, 0.86) * sharpVein * veinLight * 0.16 * w2 * heatDamp;
+    vec3 silverCol = vec3(0.78, 0.82, 0.88);
+    surface += silverCol * veinMask * metalGlint * 0.22 * w2 * heatDamp;
+    surface += silverCol * (fresnel * 0.06 + roughSpec * 0.04) * w2 * heatDamp;
 
-    // Stufe 3: warme Bronze-/Champagner-Steinadern + metallischer Kantenreflex
+    // Stufe 3: warme Bronze-/Champagner-Adern + satinierter Kantenreflex
     float w3 = smoothstep(2.5, 3.0, activeTier) * (1.0 - smoothstep(3.5, 4.0, activeTier));
-    vec3 bronzeCol = vec3(0.82, 0.63, 0.45);
-    surface += bronzeCol * sharpVein * veinLight * 0.24 * w3 * heatDamp;
+    vec3 bronzeCol = vec3(0.84, 0.64, 0.44);
+    surface += bronzeCol * veinMask * metalGlint * 0.30 * w3 * heatDamp;
     surface += bronzeCol * (fresnel * 0.09 + roughSpec * 0.06) * w3 * heatDamp;
 
-    // Stufe 4: präzise Kintsugi-Goldadern + feiner goldener Rim-Schimmer
+    // Stufe 4: präzises Kintsugi-Gold (nur die edelsten Haarlinien + feiner goldener Rim-Schimmer)
     float w4 = smoothstep(3.5, 4.0, activeTier);
-    vec3 goldCol = vec3(0.95, 0.77, 0.36);
-    float goldVein = smoothstep(0.036, 0.004, nVeinA) + smoothstep(0.026, 0.003, nVeinB) * 0.55;
-    surface += goldCol * clamp(goldVein, 0.0, 1.0) * (0.55 + 0.65 * keyWrap + 0.45 * fresnel) * 0.34 * w4 * heatDamp;
-    surface += goldCol * (fresnel * 0.14 + backRim * 0.08 + roughSpec * 0.07) * w4 * heatDamp;
+    vec3 goldCol = vec3(0.95, 0.78, 0.38);
+    float goldCore = smoothstep(0.048, 0.005, seamA) * maskA + smoothstep(0.030, 0.004, seamB) * maskB * 0.55;
+    float goldHalo = smoothstep(0.11, 0.015, seamA) * maskA * 0.22;
+    surface += goldCol * clamp(goldCore, 0.0, 1.0) * (metalGlint * 0.42 + 0.08) * w4 * heatDamp;
+    surface += vec3(0.72, 0.54, 0.24) * goldHalo * keyWrap * w4 * heatDamp;
+    surface += goldCol * (fresnel * 0.13 + backRim * 0.07 + roughSpec * 0.07) * w4 * heatDamp;
   }
 
   // Soft contrast curve on the dark basalt base (keeps sculpted stone identical)

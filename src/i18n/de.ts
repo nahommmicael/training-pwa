@@ -145,7 +145,7 @@ export const de = {
     normal: 'Normal',
     lowSleep: 'Wenig Schlaf',
     express: 'Express',
-    inReach: 'Heute in Reichweite',
+    inReach: 'Nächste Schritte',
     showLess: 'Weniger anzeigen',
     showMore: 'Mehr anzeigen',
     comebackTitle: 'Startlast anpassen',

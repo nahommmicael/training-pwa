@@ -706,6 +706,7 @@ export function calculateSinceDayOneGains(
 }
 
 export interface TodayMission {
+  exerciseId: string;
   exerciseName: string;
   tag: string;
   detail: string;
@@ -713,7 +714,7 @@ export interface TodayMission {
 }
 
 /**
- * #6 "Heute in Reichweite": Top 1-2 closest missions for the upcoming workout
+ * Top 1-2 closest progression targets for the upcoming workout (deduplicated per exerciseId)
  */
 export function getTodayTargetsInReach(params: {
   template: WorkoutTemplate;
@@ -723,10 +724,11 @@ export function getTodayTargetsInReach(params: {
 }): TodayMission[] {
   const { template, logs, exercisesMap, userBodyweightKg = 80 } = params;
   const missions: TodayMission[] = [];
+  const seenIds = new Set<string>();
 
   for (const slot of template.slots) {
     const ex = exercisesMap.get(slot.primaryExerciseId);
-    if (!ex) continue;
+    if (!ex || seenIds.has(ex.id)) continue;
     const hist = getHistoryForExercise(ex.id, logs);
     if (hist.length === 0) continue;
 
@@ -742,10 +744,12 @@ export function getTodayTargetsInReach(params: {
     });
 
     if (prog.status === 'increase_weight' && prog.badgeText) {
+      seenIds.add(ex.id);
       missions.push({
+        exerciseId: ex.id,
         exerciseName: ex.name,
-        tag: `Aufstieg ${prog.badgeText}`,
-        detail: `Heute neues Arbeitsgewicht knacken`,
+        tag: `↑ ${prog.badgeText}`,
+        detail: `Wdh.-Ziel erreicht`,
         accent: 'green',
       });
       continue;
@@ -762,10 +766,12 @@ export function getTodayTargetsInReach(params: {
         userBodyweightKg,
       });
       if (level.nextTier && level.deltaReps !== null && level.deltaReps <= 3) {
+        seenIds.add(ex.id);
         missions.push({
+          exerciseId: ex.id,
           exerciseName: ex.name,
-          tag: `Kurz vor ${level.nextTier.label}`,
-          detail: `Nur noch +${level.deltaReps} Wdh. für die nächste Stufe`,
+          tag: `Fast ${level.nextTier.label}`,
+          detail: `Noch +${level.deltaReps} Wdh. bis ${level.nextTier.label}`,
           accent: 'cyan',
         });
       }

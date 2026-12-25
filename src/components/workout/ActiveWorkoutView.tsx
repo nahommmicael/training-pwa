@@ -1187,6 +1187,26 @@ export const ActiveWorkoutView: React.FC<ActiveWorkoutViewProps> = ({
                       )}
                     </span>
 
+                    {isActiveFocus && progression && progression.status !== 'first_time' && (
+                      <span
+                        className={`shrink-0 rounded-full px-2 py-0.5 text-[10.5px] font-semibold tabular-nums ${
+                          progression.status === 'increase_weight'
+                            ? 'bg-accent-green/15 text-accent-green'
+                            : progression.isPlateau || progression.status === 'consolidate'
+                              ? 'bg-status-warn/15 text-status-warn'
+                              : 'bg-white/[0.08] text-white/75'
+                        }`}
+                      >
+                        {progression.status === 'increase_weight'
+                          ? `↑ ${progression.badgeText ?? 'Erhöhen'} · Wdh.-Ziel erreicht`
+                          : progression.isPlateau
+                            ? 'Halten · Technik / Erholung'
+                            : progression.status === 'consolidate'
+                              ? 'Halten · sauber festigen'
+                              : 'Halten · +1 Wdh.'}
+                      </span>
+                    )}
+
                     {currentExercise.weightUnit === 'bodyweight_plus' &&
                       set.weightKg === 0 && (
                         <span className="text-[12px] text-ink-secondary">

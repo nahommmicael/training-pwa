@@ -2971,7 +2971,17 @@ function DeviceDetailSheet({
           : (alternatives[s.primaryExerciseId] ?? []),
       ),
     ),
-  ].filter((altId) => allowedExercise(d, altId) && machine(altId) !== id);
+  ].filter((altId) => {
+    if (!allowedExercise(d, altId) || machine(altId) === id) return false;
+    // Prevent creating duplicate primary exercises inside the same workout unit
+    return !templatePlan.units.some((u) => {
+      const unitContainsDevice = u.slots.some((s) => machine(s.primaryExerciseId) === id);
+      if (!unitContainsDevice) return false;
+      return u.slots.some(
+        (s) => machine(s.primaryExerciseId) !== id && s.primaryExerciseId === altId,
+      );
+    });
+  });
 
   const isLater = d.available[id] === 'Unsicher';
 

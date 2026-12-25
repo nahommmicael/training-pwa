@@ -398,10 +398,10 @@ export function MuscleAtlas({
           >
             {prestigeLabel ??
               (isEn
-                ? ['Basalt', 'Sculpture · Quartz', 'Sculpture · Silver', 'Sculpture · Bronze', 'Sculpture · Kintsugi'][
+                ? ['Basalt', 'Average (Quartz)', 'Interm. (Silver)', 'Athletic (Bronze)', 'Elite (Kintsugi)'][
                     Math.min(4, Math.max(0, Math.round(prestigeTier)))
                   ]
-                : ['Basalt', 'Skulptur · Quarz', 'Skulptur · Silber', 'Skulptur · Bronze', 'Skulptur · Kintsugi'][
+                : ['Basalt', 'Durchschnitt (Quarz)', 'Fortg. (Silber)', 'Athletisch (Bronze)', 'Elite (Kintsugi)'][
                     Math.min(4, Math.max(0, Math.round(prestigeTier)))
                   ])}
           </span>
