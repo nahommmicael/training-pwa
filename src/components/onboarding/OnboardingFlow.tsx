@@ -215,17 +215,17 @@ export const OnboardingRevealOverlay: React.FC<OnboardingRevealOverlayProps> = (
               textShadow: '0 1px 16px rgba(8, 9, 12, 0.9)',
             }}
           >
-            {isEn ? 'Your Atlas' : 'Dein Muskelatlas'}
+            {isEn ? 'Your Muscle Atlas' : 'Dein Muskelatlas'}
           </p>
           <p
-            className="text-[25px] font-bold tracking-[-0.032em] text-white leading-[1.15]"
+            className="text-[23px] font-semibold tracking-[-0.025em] text-white leading-[1.2]"
             style={{
               textShadow: '0 2px 24px rgba(0, 0, 0, 0.9), 0 0 48px rgba(8, 9, 12, 0.78)',
             }}
           >
             {isEn
-              ? 'Built with every workout.'
-              : 'Wächst mit jedem Training.'}
+              ? 'Load, recovery, and progress at a glance.'
+              : 'Belastung, Erholung und Fortschritt im Blick.'}
           </p>
         </div>
 
@@ -1465,8 +1465,8 @@ function WeekStep({
           badge={language === 'en' ? 'Optional' : 'Optional'}
           hint={
             language === 'en'
-              ? 'Skipped when shifting if possible — change later under “Plan week” & in Settings.'
-              : 'Werden beim Verschieben möglichst ausgespart — später jederzeit unter „Woche planen“ & in den Einstellungen änderbar.'
+              ? 'Skipped when shifting if possible. Change later under “Plan week” & in Settings.'
+              : 'Werden beim Verschieben möglichst ausgespart. Später jederzeit unter „Woche planen“ & in den Einstellungen änderbar.'
           }
           onChange={(next) => patch({ preferredFreeWeekdays: next })}
         />
@@ -1475,7 +1475,7 @@ function WeekStep({
       {home && d.frequency !== 3 ? (
         <div className="apple-surface rounded-[22px] p-4 space-y-4">
           <p className="text-[13px] leading-relaxed text-ink-secondary">
-            Für zu Hause haben wir geprüfte 3-Tage-Vorlagen — oder wähle deine Ausstattung und
+            Für zu Hause haben wir geprüfte 3-Tage-Vorlagen. Oder wähle deine Ausstattung und
             erstelle einen eigenen Plan.
           </p>
           <ExtraKitSection d={d} patch={patch} />
@@ -1486,7 +1486,7 @@ function WeekStep({
         </p>
       ) : homeGuidedReady ? (
         <p className="rounded-2xl border border-white/[0.08] bg-white/[0.04] px-3.5 py-2.5 text-[13px] text-ink-secondary">
-          Für zu Hause haben wir 2 geprüfte Vorlagen (Ganzkörper &amp; Glutes/Core) — ohne
+          Für zu Hause haben wir 2 geprüfte Vorlagen (Ganzkörper &amp; Glutes/Core), ganz ohne
           Studio-Geräte.
         </p>
       ) : (
@@ -1748,7 +1748,7 @@ function ReplacementStep({
             ? 'Alle betroffenen Übungen sind geklärt.'
             : `Für ${conflicts.length} ${
                 conflicts.length === 1 ? 'fehlendes Gerät' : 'fehlende Geräte'
-              } brauchst du eine Alternative — danach geht es direkt weiter.`}
+              } brauchst du eine Alternative. Danach geht es direkt weiter.`}
         </p>
       </div>
 

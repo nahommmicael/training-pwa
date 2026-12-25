@@ -105,15 +105,20 @@ export async function scheduleRestTimerNotification(params: {
   if (!granted) return;
 
   const isEn = language === 'en';
+  const cleanName = exerciseName.trim();
   try {
     await LocalNotifications.schedule({
       notifications: [
         {
           id: REST_TIMER_NOTIFICATION_ID,
-          title: isEn ? 'Rest complete' : 'Pause vorbei',
-          body: isEn
-            ? `Next set: ${exerciseName}`
-            : `Weiter mit ${exerciseName}`,
+          title: isEn ? 'Next set' : 'Nächster Satz',
+          body: cleanName
+            ? isEn
+              ? `Rest is up. Continue with ${cleanName}.`
+              : `Pause ist um. Weiter mit ${cleanName}.`
+            : isEn
+              ? 'Rest is up. Ready for your next set.'
+              : 'Pause ist um. Bereit für deinen nächsten Satz.',
           schedule: { at: new Date(endsAt), allowWhileIdle: true },
           sound: soundEnabled ? 'default' : undefined,
         },

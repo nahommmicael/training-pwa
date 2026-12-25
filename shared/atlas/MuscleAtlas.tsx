@@ -557,8 +557,8 @@ export function MuscleAtlas({
             <p className="dash-note">
               {mode === 'recovery'
                 ? isEn
-                  ? 'All muscles are fresh — after your first workout the atlas tracks your recovery.'
-                  : 'Alle Muskeln sind frisch — nach deiner ersten Einheit zeigt der Atlas deine Erholung.'
+                  ? 'All muscles are fresh. After your first workout the atlas tracks your recovery.'
+                  : 'Alle Muskeln sind frisch. Nach deiner ersten Einheit zeigt der Atlas deine Erholung.'
                 : isEn
                   ? 'Trained muscle groups will light up after your first logged workout.'
                   : 'Nach deiner ersten Einheit mit Satzdaten leuchten die trainierten Bereiche auf.'}
@@ -586,8 +586,8 @@ export function MuscleAtlas({
           </p>
           <p>
             {isEn
-              ? 'Secondary muscles (like triceps during chest presses) are credited as 0.5 fractional sets in effective weekly volume — matching recent hypertrophy meta-analyses (Pelland et al., 2025).'
-              : 'Mitbeteiligte Muskeln (z. B. Trizeps beim Brustdrücken) fließen im effektiven Wochenvolumen als 0,5-Fractional-Sätze ein – entsprechend aktueller Hypertrophie-Metaanalysen (Pelland et al., 2025).'}
+              ? 'Secondary muscles (like triceps during chest presses) are credited as 0.5 fractional sets in effective weekly volume, matching recent hypertrophy meta-analyses (Pelland et al., 2025).'
+              : 'Mitbeteiligte Muskeln (z. B. Trizeps beim Brustdrücken) fließen im effektiven Wochenvolumen als 0,5-Fractional-Sätze ein, entsprechend aktueller Hypertrophie-Metaanalysen (Pelland et al., 2025).'}
           </p>
         </SheetFrame>
       ) : (
