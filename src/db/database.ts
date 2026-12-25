@@ -123,6 +123,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   planCalibrationVersion: CURRENT_PLAN_CALIBRATION_VERSION,
   soundEnabled: true,
   soundVolume: 0.75,
+  hapticsEnabled: true,
   workoutsSinceBackup: 0,
   installHintDismissed: false,
   postponedDates: [],

@@ -25,6 +25,7 @@ import {
   parseWorkoutCsv,
   type CsvImportPreview,
 } from '../../engine/csvTransfer';
+import { haptics, setHapticsEnabled } from '../../engine/haptics';
 import { playTimerChime, unlockAudio } from '../../engine/hardware';
 import { formatWeight } from '../../engine/progression';
 import { toLocalDateKey } from '../../engine/schedule';
@@ -114,7 +115,7 @@ export const PlanAndDataView: React.FC<PlanAndDataViewProps> = ({
   onChangeBodyForm,
   devPrestigeTier = null,
   onChangeDevPrestigeTier,
-  devVeinIntensity = 0.55,
+  devVeinIntensity = 0.35,
   onChangeDevVeinIntensity,
   onPlayPrestigeWave,
   onPlayOnboardingReveal,
@@ -886,8 +887,8 @@ export const PlanAndDataView: React.FC<PlanAndDataViewProps> = ({
                           [null, 'Auto'],
                           [0, '0 · Basalt'],
                           [1, '1 · Quarz'],
-                          [2, '2 · Silber'],
-                          [3, '3 · Bronze'],
+                          [2, '2 · Bronze'],
+                          [3, '3 · Silber'],
                           [4, '4 · Gold'],
                         ] as Array<[number | null, string]>
                       ).map(([val, label]) => {
@@ -1233,6 +1234,41 @@ export const PlanAndDataView: React.FC<PlanAndDataViewProps> = ({
               </span>
             </div>
           )}
+
+          <div className="flex items-center justify-between gap-3 pt-2.5 border-t border-white/[0.06]">
+            <div className="min-w-0">
+              <p className="text-[14px] font-medium text-white">
+                {language === 'en' ? 'Haptic feedback' : 'Haptisches Feedback'}
+              </p>
+              <p className="text-[11px] text-ink-secondary">
+                {language === 'en'
+                  ? 'Tactile cues for sets, progression & milestones'
+                  : 'Feine Impulse bei Sätzen, Progression & Level-Ups'}
+              </p>
+            </div>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={settings.hapticsEnabled ?? true}
+              aria-label={language === 'en' ? 'Toggle haptic feedback' : 'Haptisches Feedback umschalten'}
+              onClick={() => {
+                const next = !(settings.hapticsEnabled ?? true);
+                setHapticsEnabled(next);
+                if (next) haptics.selection();
+                void db.settings.put({
+                  ...settings,
+                  hapticsEnabled: next,
+                });
+              }}
+              className={`flex h-6 w-10 shrink-0 items-center rounded-full p-0.5 transition-colors ${
+                (settings.hapticsEnabled ?? true)
+                  ? 'bg-accent-green justify-end'
+                  : 'bg-surface-3 justify-start'
+              }`}
+            >
+              <div className="h-5 w-5 rounded-full bg-white shadow" />
+            </button>
+          </div>
         </div>
 
         <div className="grid grid-cols-2 gap-2.5">
@@ -1368,8 +1404,8 @@ export const PlanAndDataView: React.FC<PlanAndDataViewProps> = ({
                     [null, 'Auto (echt)'],
                     [0, 'Stufe 0'],
                     [1, 'Stufe 1 · Quarz'],
-                    [2, 'Stufe 2 · Silber'],
-                    [3, 'Stufe 3 · Bronze'],
+                    [2, 'Stufe 2 · Bronze'],
+                    [3, 'Stufe 3 · Silber'],
                     [4, 'Stufe 4 · Gold'],
                   ] as Array<[number | null, string]>
                 ).map(([tierVal, label]) => {

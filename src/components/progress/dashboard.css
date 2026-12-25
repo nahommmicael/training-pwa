@@ -165,6 +165,12 @@
   overflow: hidden;
   font-variant-numeric: tabular-nums;
 }
+.progress-modern .week-insight-btn {
+  width: 100%;
+  min-height: 0;
+  text-align: left;
+  cursor: pointer;
+}
 .progress-modern .row b {
   font-size: 0.86rem;
   white-space: nowrap;
@@ -482,6 +488,49 @@
   padding: 11px 0;
   min-height: 44px;
   font-size: 0.9rem;
+}
+.progress-modern .tier-highlight-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 10px;
+  border-top: var(--hair);
+  padding: 11px 0;
+}
+.progress-modern .tier-highlight-copy {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+.progress-modern .tier-highlight-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.78rem;
+  font-weight: 640;
+  letter-spacing: 0.01em;
+}
+.progress-modern .tier-highlight-title i {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+.progress-modern .tier-highlight-copy small {
+  color: rgba(255, 255, 255, 0.78);
+  font-size: 0.82rem;
+  line-height: 1.35;
+}
+.progress-modern .tier-highlight-close {
+  width: 28px;
+  height: 28px;
+  min-width: 28px;
+  min-height: 28px;
+  border-radius: 999px;
+  display: grid;
+  place-items: center;
+  color: var(--secondary);
+  background: rgba(255, 255, 255, 0.05);
 }
 .progress-modern .record-value {
   font-size: 0.84rem;
@@ -1106,7 +1155,7 @@
   border-radius: 50%;
   pointer-events: none;
 }
-/* Präzisions-Sockelring unter der Skulptur (Stufe 1..4: Quarz, Silber, Bronze, Champagner-Gold) */
+/* Präzisions-Sockelring unter der Skulptur (Stufe 1..4: Quarz, Bronze, Silber, Champagner-Gold) */
 .progress-modern .atlas-stage[data-live='true'][data-tier='1']::after,
 .progress-modern .atlas-stage[data-live='true'][data-tier='2']::after,
 .progress-modern .atlas-stage[data-live='true'][data-tier='3']::after,
@@ -1133,12 +1182,12 @@
   --pedestal-glow: rgba(196, 210, 232, 0.08);
 }
 .progress-modern .atlas-stage[data-live='true'][data-tier='2']::after {
-  --pedestal-ring: rgba(212, 222, 238, 0.34);
-  --pedestal-glow: rgba(212, 222, 238, 0.12);
-}
-.progress-modern .atlas-stage[data-live='true'][data-tier='3']::after {
   --pedestal-ring: rgba(214, 170, 126, 0.38);
   --pedestal-glow: rgba(214, 170, 126, 0.14);
+}
+.progress-modern .atlas-stage[data-live='true'][data-tier='3']::after {
+  --pedestal-ring: rgba(218, 228, 244, 0.42);
+  --pedestal-glow: rgba(218, 228, 244, 0.15);
 }
 .progress-modern .atlas-stage[data-live='true'][data-tier='4']::after {
   --pedestal-ring: rgba(236, 204, 132, 0.48);

@@ -97,7 +97,7 @@ export const ProgressView: React.FC<ProgressViewProps> = ({
   templates,
   forcedPrestigeTier = null,
   prestigeWaveTrigger = 0,
-  veinIntensity = 0.55,
+  veinIntensity = 0.35,
   demoMode: controlledDemoMode,
   onChangeDemoMode,
   forcedBodyModel,

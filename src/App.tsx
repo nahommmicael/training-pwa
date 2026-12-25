@@ -43,9 +43,9 @@ import { markLocalStateDirty } from './cloud/syncEngine';
 import {
   cancelRestTimerNotification,
   configureNativeStatusBar,
-  hapticImpact,
-  hapticNotification,
+  haptics,
   scheduleRestTimerNotification,
+  setHapticsEnabled,
 } from './engine/nativeBridge';
 import {
   StoneAppBackground,
@@ -89,11 +89,11 @@ function AppInner() {
   const [devDemoMode, setDevDemoMode] = useState<DemoProfileKind>('real');
   const [devVeinIntensity, setDevVeinIntensityState] = useState<number>(() => {
     try {
-      const raw = sessionStorage.getItem('dev-vein-intensity');
+      const raw = sessionStorage.getItem('dev-vein-intensity-v2');
       const n = raw != null ? Number(raw) : NaN;
-      return Number.isFinite(n) ? Math.max(0, Math.min(1, n)) : 0.55;
+      return Number.isFinite(n) ? Math.max(0, Math.min(1, n)) : 0.35;
     } catch {
-      return 0.55;
+      return 0.35;
     }
   });
   const [devRevealOpen, setDevRevealOpen] = useState(false);
@@ -126,9 +126,9 @@ function AppInner() {
     setPreviewBodyModel('auto');
     setPreviewAtlasMode('auto');
     setPreviewLoadPreset('auto');
-    setDevVeinIntensityState(0.55);
+    setDevVeinIntensityState(0.35);
     try {
-      sessionStorage.removeItem('dev-vein-intensity');
+      sessionStorage.removeItem('dev-vein-intensity-v2');
     } catch {
       /* ignore */
     }
@@ -138,7 +138,7 @@ function AppInner() {
     const clamped = Math.max(0, Math.min(1, value));
     setDevVeinIntensityState(clamped);
     try {
-      sessionStorage.setItem('dev-vein-intensity', String(clamped));
+      sessionStorage.setItem('dev-vein-intensity-v2', String(clamped));
     } catch {
       /* ignore */
     }
@@ -204,6 +204,10 @@ function AppInner() {
       void cancelRestTimerNotification();
     }
   }, [restEndsAt, restExerciseName, settings.language, settings.soundEnabled]);
+
+  useEffect(() => {
+    setHapticsEnabled(settings.hapticsEnabled ?? true);
+  }, [settings.hapticsEnabled]);
 
   useEffect(() => {
     if (!hasActiveWorkout) setWorkoutMinimized(false);
@@ -454,8 +458,10 @@ function AppInner() {
             }
           : undefined,
       });
-      if (res.prs.length > 0 || tierUp) hapticNotification('success');
-      else hapticImpact('medium');
+      haptics.workoutFinished({
+        hasPr: res.prs.length > 0,
+        hasTierUp: Boolean(tierUp),
+      });
     }
     markLocalStateDirty();
     void syncNow();
@@ -727,6 +733,24 @@ function AppInner() {
           toLabel={tierUpgradeAnim.toLabel}
           isEn={settings.language === 'en'}
           onDone={() => {
+            const targetProfile = progressProfile ?? settings.activeProfileId ?? 'local';
+            const payload = {
+              tier: Math.min(4, Math.max(1, Math.round(tierUpgradeAnim.toTier))),
+              at: Date.now(),
+            };
+            try {
+              localStorage.setItem(
+                `atlas-prestige-highlight:${targetProfile}`,
+                JSON.stringify(payload),
+              );
+              window.dispatchEvent(
+                new CustomEvent('atlas-tier-highlight', {
+                  detail: { profile: targetProfile, ...payload },
+                }),
+              );
+            } catch {
+              /* ignore */
+            }
             setTierUpgradeAnim(null);
             setActiveTab('progress');
           }}

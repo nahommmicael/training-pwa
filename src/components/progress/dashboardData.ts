@@ -388,26 +388,202 @@ export function measurements(metrics: BodyMetric[], today: number, period: Perio
   return { weight, waist: byMeasure.waist, byMeasure };
 }
 
-const WEEKDAY_ADVERBS = [
-  'sonntags',
-  'montags',
-  'dienstags',
-  'mittwochs',
-  'donnerstags',
-  'freitags',
-  'samstags',
+const WEEKDAY_ADVERBS_DE = [
+  'Sonntags',
+  'Montags',
+  'Dienstags',
+  'Mittwochs',
+  'Donnerstags',
+  'Freitags',
+  'Samstags',
 ];
+const WEEKDAY_ADVERBS_EN = [
+  'Sundays',
+  'Mondays',
+  'Tuesdays',
+  'Wednesdays',
+  'Thursdays',
+  'Fridays',
+  'Saturdays',
+];
+const REGIONS_EN: Record<Region, string> = {
+  chest: 'Chest',
+  lats: 'Lats',
+  upper_back: 'Upper Back',
+  traps: 'Traps',
+  lower_back: 'Lower Back',
+  front_delts: 'Front Delts',
+  side_delts: 'Side Delts',
+  rear_delts: 'Rear Delts',
+  biceps: 'Biceps',
+  triceps: 'Triceps',
+  forearms: 'Forearms',
+  abs: 'Abs',
+  obliques: 'Obliques',
+  glutes: 'Glutes',
+  quads: 'Quads',
+  hamstrings: 'Hamstrings',
+  adductors: 'Adductors',
+  calves: 'Calves',
+};
 
-function formatDurationFact(totalSec: number): string {
-  if (totalSec >= 3600) {
-    const hours = totalSec / 3600;
-    const label = hours.toLocaleString('de-DE', {
-      minimumFractionDigits: hours < 10 ? 1 : 0,
-      maximumFractionDigits: hours < 10 ? 1 : 0,
+function formatTonnage(kg: number, lang: 'de' | 'en'): string {
+  const locale = lang === 'en' ? 'en-US' : 'de-DE';
+  if (kg >= 1000) {
+    const tons = kg / 1000;
+    const label = tons.toLocaleString(locale, {
+      minimumFractionDigits: tons < 100 ? 1 : 0,
+      maximumFractionDigits: tons < 100 ? 1 : 0,
     });
-    return `${label}\u00a0Std.`;
+    return `${label}\u00a0t`;
   }
-  return `${Math.max(1, Math.round(totalSec / 60))}\u00a0Min.`;
+  return `${Math.round(kg).toLocaleString(locale)}\u00a0kg`;
+}
+
+export function weeklyInsightsList(input: {
+  recent: Array<{ day: number; log: WorkoutLog }>;
+  summary: Summary;
+  goal: number;
+  completedThisWeek: number;
+  weekSets: number;
+  period: Period;
+  totalSessions: number;
+  today: number;
+  lang?: 'de' | 'en';
+}): string[] {
+  const { recent, summary, period, totalSessions, lang = 'de' } = input;
+  const isEn = lang === 'en';
+  const locale = isEn ? 'en-US' : 'de-DE';
+
+  if (totalSessions === 0) {
+    return [
+      isEn
+        ? 'After your first workout, real stats from your sessions appear here.'
+        : 'Nach deiner ersten Einheit siehst du hier echte Kennzahlen aus deinem Training.',
+    ];
+  }
+  if (recent.length === 0) {
+    return [
+      isEn
+        ? 'No workout logged in this timeframe yet.'
+        : 'In diesem Zeitraum noch keine Einheit eingetragen.',
+    ];
+  }
+
+  const periodDe = period === 'all' ? 'insgesamt' : `in ${period} Tagen`;
+  const periodEn = period === 'all' ? 'overall' : `in ${period} days`;
+  const timed = recent.filter((r) => r.log.durationSec >= 60);
+  const totalSec = timed.reduce((sum, r) => sum + r.log.durationSec, 0);
+  const totalVolKg = recent.reduce((sum, r) => sum + Math.max(0, r.log.totalVolumeKg || 0), 0);
+  const totalReps = recent.reduce(
+    (sum, r) =>
+      sum +
+      r.log.entries.reduce(
+        (eSum, entry) => eSum + entry.sets.reduce((sSum, s) => sSum + Math.max(0, s.reps || 0), 0),
+        0,
+      ),
+    0,
+  );
+  const prSessions = recent.filter((r) => r.log.entries.some((e) => e.isPr)).length;
+  const top = summary.rows[0];
+  const facts: string[] = [];
+
+  // 1. Stärkster Wochentag nach Leistung (Volumen/Einheit statt bloßer Häufigkeit)
+  if (recent.length >= 6 && totalVolKg > 0) {
+    const overallAvgVol = totalVolKg / recent.length;
+    const byDay = Array.from({ length: 7 }, () => ({ vol: 0, n: 0 }));
+    for (const r of recent) {
+      const dow = new Date(r.log.finishedAt).getDay();
+      byDay[dow].vol += Math.max(0, r.log.totalVolumeKg || 0);
+      byDay[dow].n += 1;
+    }
+    let bestDow = -1;
+    let bestRatio = 1.08; // mind. +8 % stärker als der eigene Schnitt
+    for (let d = 0; d < 7; d++) {
+      if (byDay[d].n < 2) continue;
+      const ratio = byDay[d].vol / byDay[d].n / overallAvgVol;
+      if (ratio > bestRatio) {
+        bestRatio = ratio;
+        bestDow = d;
+      }
+    }
+    if (bestDow >= 0) {
+      const pct = Math.round((bestRatio - 1) * 100);
+      facts.push(
+        isEn
+          ? `${WEEKDAY_ADVERBS_EN[bestDow]} are your strongest sessions: +${pct} % more volume per workout.`
+          : `${WEEKDAY_ADVERBS_DE[bestDow]} lieferst du am stärksten ab: +${pct} % mehr Volumen pro Einheit.`,
+      );
+    }
+  }
+
+  // 2. Bewegte Tonnage + Schnitt pro Training
+  if (totalVolKg >= 1500) {
+    const avgVol = totalVolKg / recent.length;
+    facts.push(
+      isEn
+        ? `${formatTonnage(totalVolKg, 'en')} lifted across ${recent.length} ${recent.length === 1 ? 'workout' : 'workouts'}. Avg: ${formatTonnage(avgVol, 'en')} per session.`
+        : `${formatTonnage(totalVolKg, 'de')} in ${recent.length} ${recent.length === 1 ? 'Einheit' : 'Einheiten'} bewegt. Schnitt: ${formatTonnage(avgVol, 'de')} pro Training.`,
+    );
+  }
+
+  // 3. Trainingsdichte: kg pro Trainingsminute + Wiederholungen
+  if (totalSec >= 300 && totalVolKg >= 500 && totalReps >= 30) {
+    const kgPerMin = Math.round(totalVolKg / (totalSec / 60));
+    if (kgPerMin >= 15) {
+      facts.push(
+        isEn
+          ? `Averaging ${kgPerMin.toLocaleString(locale)}\u00a0kg per training minute (${totalReps.toLocaleString(locale)} reps).`
+          : `Im Schnitt ${kgPerMin.toLocaleString(locale)}\u00a0kg pro Trainingsminute bewegt (${totalReps.toLocaleString(locale)}\u00a0Wdh.).`,
+      );
+    }
+  }
+
+  // 4. PR-Trefferquote
+  if (recent.length >= 3 && prSessions >= 2) {
+    facts.push(
+      isEn
+        ? `Hit at least one new personal record in ${prSessions} of ${recent.length} workouts.`
+        : `In ${prSessions} von ${recent.length} Einheiten mindestens einen neuen Rekord aufgestellt.`,
+    );
+  }
+
+  // 5. Muskel-Konzentration in Prozent
+  if (summary.total >= 12 && top && top.sets >= 4) {
+    const pct = Math.round((top.sets / summary.total) * 100);
+    if (pct >= 12) {
+      facts.push(
+        isEn
+          ? `${pct} % of your direct sets ${periodEn} went to ${REGIONS_EN[top.id]} (${top.sets} sets).`
+          : `${pct} % deiner direkten Sätze gingen ${periodDe} in ${regions[top.id]} (${top.sets}\u00a0Sätze).`,
+      );
+    }
+  }
+
+  // 6. Dauer-Spannweite (nur wenn echte Spanne vorhanden)
+  if (timed.length >= 4) {
+    const mins = timed.map((r) => Math.max(1, Math.round(r.log.durationSec / 60)));
+    const minM = Math.min(...mins);
+    const maxM = Math.max(...mins);
+    const avgM = Math.round(totalSec / timed.length / 60);
+    if (maxM - minM >= 12) {
+      facts.push(
+        isEn
+          ? `Shortest session: ${minM}\u00a0min, longest: ${maxM}\u00a0min (avg ${avgM}\u00a0min).`
+          : `Kürzeste Einheit: ${minM}\u00a0Min., längste: ${maxM}\u00a0Min. (Schnitt ${avgM}\u00a0Min.).`,
+      );
+    }
+  }
+
+  if (facts.length === 0) {
+    facts.push(
+      isEn
+        ? `${recent.length} ${recent.length === 1 ? 'workout' : 'workouts'} logged ${periodEn}.`
+        : `${recent.length} ${recent.length === 1 ? 'Einheit' : 'Einheiten'} ${periodDe} dokumentiert.`,
+    );
+  }
+
+  return facts;
 }
 
 export function weeklyInsight(input: {
@@ -419,70 +595,9 @@ export function weeklyInsight(input: {
   period: Period;
   totalSessions: number;
   today: number;
+  lang?: 'de' | 'en';
 }): string {
-  const { recent, summary, goal, completedThisWeek, weekSets, period, totalSessions, today } =
-    input;
-  if (totalSessions === 0) {
-    return 'Nach deiner ersten Einheit siehst du hier kurze Fakten zu Zeit und Fortschritt.';
-  }
-  if (recent.length === 0) {
-    return 'In diesem Zeitraum noch keine Einheit — starte, wenn es für dich passt.';
-  }
-
-  const periodText = period === 'all' ? 'insgesamt' : `in ${period} Tagen`;
-  const timed = recent.filter((r) => r.log.durationSec >= 60);
-  const totalSec = timed.reduce((sum, r) => sum + r.log.durationSec, 0);
-  const top = summary.rows[0];
-  const facts: string[] = [];
-
-  if (goal > 0 && completedThisWeek >= goal) {
-    const suffix =
-      weekSets > 0
-        ? ` Diese Woche ${weekSets}\u00a0Arbeitssätze geschafft.`
-        : totalSec >= 60
-          ? ` ${formatDurationFact(totalSec)} ${periodText}.`
-          : '';
-    facts.push(`Wochenziel erfüllt (${completedThisWeek}/${goal}).${suffix}`);
-  } else if (goal > 0 && completedThisWeek > 0) {
-    const left = goal - completedThisWeek;
-    const goalPart =
-      left === 1
-        ? 'Noch 1 Einheit bis zum Wochenziel.'
-        : `Noch ${left} Einheiten bis zum Wochenziel.`;
-    const extra = top && top.sets >= 3 ? ` Fokus: ${regions[top.id]} (${top.sets}\u00a0Sätze).` : '';
-    facts.push(`${goalPart}${extra}`);
-  }
-
-  if (totalSec >= 60) {
-    const countLabel = recent.length === 1 ? '1 Einheit' : `${recent.length} Einheiten`;
-    facts.push(`Du hast ${periodText} ${formatDurationFact(totalSec)} trainiert (${countLabel}).`);
-  }
-
-  if (top && top.sets >= 3) {
-    facts.push(
-      `Stärkster Fokus ${periodText}: ${regions[top.id]} mit ${top.sets} direkten Sätzen.`,
-    );
-  }
-
-  if (timed.length >= 4) {
-    const counts = new Array<number>(7).fill(0);
-    for (const r of timed) counts[new Date(r.log.finishedAt).getDay()]++;
-    const bestDay = counts.reduce((best, n, i) => (n > counts[best] ? i : best), 0);
-    const avgMin = Math.round(totalSec / timed.length / 60);
-    if (counts[bestDay] >= 2) {
-      facts.push(
-        `Meistens trainierst du ${WEEKDAY_ADVERBS[bestDay]} — im Schnitt ${avgMin}\u00a0Min.`,
-      );
-    }
-  }
-
-  if (facts.length === 0) {
-    return `${recent.length} ${recent.length === 1 ? 'Einheit' : 'Einheiten'} ${periodText} dokumentiert.`;
-  }
-
-  // Bei erfülltem Wochenziel im aktuellen Kontext bleibt die Erfolgsmeldung vorn;
-  // sonst rotieren echte Fakten ruhig pro Tag und Zeitraum.
-  if (goal > 0 && completedThisWeek >= goal && period === 7) return facts[0];
-  const offset = period === 'all' ? 3 : period === 90 ? 2 : period === 28 ? 1 : 0;
-  return facts[(Math.abs(today) + offset) % facts.length];
+  const facts = weeklyInsightsList(input);
+  const offset = input.period === 'all' ? 3 : input.period === 90 ? 2 : input.period === 28 ? 1 : 0;
+  return facts[(Math.abs(input.today) + offset) % facts.length];
 }

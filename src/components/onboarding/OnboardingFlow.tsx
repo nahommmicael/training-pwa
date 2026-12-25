@@ -33,7 +33,7 @@ import { useI18n } from '../../i18n';
 import { importFullBackup } from '../../db/backup';
 import { commitOnboardingPlan } from '../../db/onboardingCommit';
 import { getTemplateShortCode } from '../../engine/schedule';
-import { hapticSelection } from '../../engine/nativeBridge';
+import { hapticSelection, haptics } from '../../engine/nativeBridge';
 import { MUSCLE_LABELS, type MuscleGroup } from '../../types/training';
 import {
   allowedExercise,
@@ -136,10 +136,12 @@ export const OnboardingRevealOverlay: React.FC<OnboardingRevealOverlayProps> = (
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const [fadingOut, setFadingOut] = useState(false);
   const doneRef = useRef(false);
+  const hapticRef = useRef<{ cancel(): void } | null>(null);
 
   const finishImmediately = () => {
     if (doneRef.current) return;
     doneRef.current = true;
+    hapticRef.current?.cancel();
     onDone();
   };
 
@@ -148,6 +150,7 @@ export const OnboardingRevealOverlay: React.FC<OnboardingRevealOverlayProps> = (
     if (!el) return;
     let aborted = false;
     let handle: { dispose(): void } | undefined;
+    hapticRef.current = haptics.sculptureReveal();
     const reduced =
       typeof window !== 'undefined' &&
       window.matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -169,6 +172,8 @@ export const OnboardingRevealOverlay: React.FC<OnboardingRevealOverlayProps> = (
     return () => {
       aborted = true;
       window.clearTimeout(fadeTimer);
+      hapticRef.current?.cancel();
+      hapticRef.current = null;
       handle?.dispose();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps

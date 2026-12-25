@@ -130,8 +130,9 @@ describe('Produktverlauf', () => {
       totalSessions: d.totalSessions,
       today: now,
     });
-    expect(done).toContain('Wochenziel erfüllt (3/3)');
-    expect(done).toContain('12\u00a0Arbeitssätze');
+    expect(done.length).toBeGreaterThan(15);
+    expect(done).not.toContain('—');
+    expect(done).toMatch(/kg|Wdh\.|t |Rekord|Sätze|Einheit/);
 
     const span = weeklyInsight({
       recent: d.recent,
@@ -145,6 +146,7 @@ describe('Produktverlauf', () => {
     });
     expect(span.length).toBeGreaterThan(10);
     expect(span.length).toBeLessThan(95);
+    expect(span).not.toContain('—');
   });
 });
 

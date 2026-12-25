@@ -1,7 +1,16 @@
 import { Capacitor } from '@capacitor/core';
-import { Haptics, ImpactStyle, NotificationType } from '@capacitor/haptics';
 import { LocalNotifications } from '@capacitor/local-notifications';
 import { StatusBar, Style } from '@capacitor/status-bar';
+export {
+  beginHapticSelection,
+  endHapticSelection,
+  hapticImpact,
+  hapticNotification,
+  hapticSelection,
+  haptics,
+  isHapticsEnabled,
+  setHapticsEnabled,
+} from './haptics';
 
 export const REST_TIMER_NOTIFICATION_ID = 1001;
 
@@ -11,49 +20,6 @@ export function isNativeIos(): boolean {
   } catch {
     return false;
   }
-}
-
-export function hapticImpact(style: 'light' | 'medium' | 'heavy' = 'light'): void {
-  if (!Capacitor.isNativePlatform()) return;
-  const map: Record<'light' | 'medium' | 'heavy', ImpactStyle> = {
-    light: ImpactStyle.Light,
-    medium: ImpactStyle.Medium,
-    heavy: ImpactStyle.Heavy,
-  };
-  void Haptics.impact({ style: map[style] }).catch(() => {});
-}
-
-export function hapticNotification(
-  type: 'success' | 'warning' | 'error' = 'success',
-): void {
-  if (!Capacitor.isNativePlatform()) return;
-  const map: Record<'success' | 'warning' | 'error', NotificationType> = {
-    success: NotificationType.Success,
-    warning: NotificationType.Warning,
-    error: NotificationType.Error,
-  };
-  void Haptics.notification({ type: map[type] }).catch(() => {});
-}
-
-let selectionDepth = 0;
-
-export function beginHapticSelection(): void {
-  if (!Capacitor.isNativePlatform()) return;
-  if (selectionDepth++ === 0) void Haptics.selectionStart().catch(() => {});
-}
-
-export function endHapticSelection(): void {
-  if (!Capacitor.isNativePlatform() || selectionDepth === 0) return;
-  if (--selectionDepth === 0) void Haptics.selectionEnd().catch(() => {});
-}
-
-export function hapticSelection(): void {
-  if (!Capacitor.isNativePlatform()) return;
-  // A standalone tap needs its own generator; scrubbing keeps one prepared.
-  const standalone = selectionDepth === 0;
-  if (standalone) beginHapticSelection();
-  void Haptics.selectionChanged().catch(() => {});
-  if (standalone) endHapticSelection();
 }
 
 export async function configureNativeStatusBar(): Promise<void> {

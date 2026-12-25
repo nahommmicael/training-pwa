@@ -275,6 +275,8 @@ export interface AppSettings {
   soundEnabled: boolean;
   /** Chime volume 0.1..1.0 (default 0.75) */
   soundVolume?: number;
+  /** Tactile haptic feedback across native iOS/Android (default true) */
+  hapticsEnabled?: boolean;
   workoutsSinceBackup: number;
   lastBackupAt?: number;
   installHintDismissed: boolean;

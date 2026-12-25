@@ -10,6 +10,7 @@ import {
   Plus,
   SlidersHorizontal,
   TrendingUp,
+  X,
 } from 'lucide-react';
 import { MuscleAtlas, dayText } from '../../../shared/atlas/MuscleAtlas';
 import { AtlasContext, type AtlasOptions } from '../../../shared/atlas/ui';
@@ -19,8 +20,13 @@ import { ActivityRing } from '../ui/ActivityRing';
 import { ModalSheet } from '../ui/ModalSheet';
 import { NumberPadSheet } from '../ui/NumberPadSheet';
 import { computeWeeklySchedule, toLocalDateKey } from '../../engine/schedule';
-import { calculateMuscleGroupLevels, calculateWeeklyStreak } from '../../engine/standards';
+import {
+  calculateMuscleGroupLevels,
+  calculateWeeklyStreak,
+  getStrengthTierFact,
+} from '../../engine/standards';
 import { formatWeight } from '../../engine/progression';
+import { haptics } from '../../engine/haptics';
 import { getLatestUserBodyweightKg } from '../../engine/workoutActions';
 import {
   CIRCUMFERENCE_META,
@@ -35,7 +41,7 @@ import {
 import {
   dashboardData,
   measurements,
-  weeklyInsight,
+  weeklyInsightsList,
   localDay,
   dateLabel,
   dayNumber,
@@ -288,6 +294,41 @@ function BodyPlot({ points, unit }: { points: BodyPoint[]; unit: 'kg' | 'cm' }) 
   );
 }
 
+const TIER_HIGHLIGHT_TTL_MS = 2 * 60 * 60 * 1000;
+const TIER_MATERIALS_DE = ['Basalt', 'Quarz', 'Bronze', 'Silber', 'Gold'];
+const TIER_MATERIALS_EN = ['Basalt', 'Quartz', 'Bronze', 'Silver', 'Gold'];
+const TIER_ACCENTS = ['#8e95a0', '#b6c2d4', '#cf9f72', '#d6e0ef', '#e8c97a'];
+
+type StoredTierHighlight = { tier: number; at: number };
+
+function tierHighlightKey(profile: string | number): string {
+  return `atlas-prestige-highlight:${profile}`;
+}
+
+function readTierHighlight(profile: string | number): StoredTierHighlight | null {
+  try {
+    const raw = localStorage.getItem(tierHighlightKey(profile));
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<StoredTierHighlight>;
+    if (
+      typeof parsed.tier !== 'number' ||
+      !Number.isFinite(parsed.tier) ||
+      parsed.tier < 1 ||
+      typeof parsed.at !== 'number' ||
+      !Number.isFinite(parsed.at)
+    ) {
+      return null;
+    }
+    if (Date.now() - parsed.at >= TIER_HIGHLIGHT_TTL_MS) {
+      localStorage.removeItem(tierHighlightKey(profile));
+      return null;
+    }
+    return { tier: Math.min(4, Math.max(1, Math.round(parsed.tier))), at: parsed.at };
+  } catch {
+    return null;
+  }
+}
+
 export default function Dashboard({
   settings,
   logs,
@@ -301,7 +342,7 @@ export default function Dashboard({
   forcedPrestigeTier = null,
   prestigeWaveTrigger = 0,
   forcedAtlasMode,
-  veinIntensity = 0.55,
+  veinIntensity = 0.35,
 }: Props) {
   const { m, language, locale } = useI18n();
   const isEn = language === 'en';
@@ -356,6 +397,50 @@ export default function Dashboard({
     return levels.ratedGroupsCount === 0 ? 0 : levels.overallTier.index;
   }, [logs, exercises, userBw, isFemale]);
   const [autoWaveKey, setAutoWaveKey] = useState(0);
+  const [tierHighlight, setTierHighlight] = useState<StoredTierHighlight | null>(() =>
+    readTierHighlight(profile),
+  );
+
+  useEffect(() => {
+    setTierHighlight(readTierHighlight(profile));
+    const onHighlight = (e: Event) => {
+      const detail = (e as CustomEvent<{ profile?: string; tier?: number; at?: number }>).detail;
+      if (!detail || (detail.profile != null && String(detail.profile) !== String(profile))) return;
+      if (typeof detail.tier === 'number' && typeof detail.at === 'number') {
+        setTierHighlight({
+          tier: Math.min(4, Math.max(1, Math.round(detail.tier))),
+          at: detail.at,
+        });
+      } else {
+        setTierHighlight(readTierHighlight(profile));
+      }
+    };
+    window.addEventListener('atlas-tier-highlight', onHighlight);
+    return () => window.removeEventListener('atlas-tier-highlight', onHighlight);
+  }, [profile]);
+
+  useEffect(() => {
+    if (!tierHighlight) return;
+    const remaining = TIER_HIGHLIGHT_TTL_MS - (Date.now() - tierHighlight.at);
+    if (remaining <= 0) {
+      setTierHighlight(null);
+      try {
+        localStorage.removeItem(tierHighlightKey(profile));
+      } catch {
+        /* ignore */
+      }
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      setTierHighlight(null);
+      try {
+        localStorage.removeItem(tierHighlightKey(profile));
+      } catch {
+        /* ignore */
+      }
+    }, remaining);
+    return () => window.clearTimeout(timer);
+  }, [tierHighlight, profile]);
 
   useEffect(() => {
     if (isDemo || forcedPrestigeTier != null) return;
@@ -366,6 +451,12 @@ export default function Dashboard({
         const prev = Number(raw);
         if (Number.isFinite(prev) && computedPrestigeTier > prev) {
           setAutoWaveKey((k) => k + 1);
+          const nextHl: StoredTierHighlight = {
+            tier: Math.min(4, Math.max(1, Math.round(computedPrestigeTier))),
+            at: Date.now(),
+          };
+          localStorage.setItem(tierHighlightKey(profile), JSON.stringify(nextHl));
+          setTierHighlight(nextHl);
         }
       }
       localStorage.setItem(storageKey, String(computedPrestigeTier));
@@ -373,6 +464,15 @@ export default function Dashboard({
       /* ignore */
     }
   }, [profile, computedPrestigeTier, isDemo, forcedPrestigeTier]);
+
+  const dismissTierHighlight = () => {
+    setTierHighlight(null);
+    try {
+      localStorage.removeItem(tierHighlightKey(profile));
+    } catch {
+      /* ignore */
+    }
+  };
 
   const effectivePrestigeTier =
     forcedPrestigeTier != null ? forcedPrestigeTier : computedPrestigeTier;
@@ -414,9 +514,10 @@ export default function Dashboard({
   const completedThisWeek = weeks[0]?.count ?? 0;
   const weekSets = weeks[0]?.sets ?? 0;
   const goalReached = goal > 0 && completedThisWeek >= goal;
-  const insight = useMemo(
+  const [factStep, setFactStep] = useState(0);
+  const insights = useMemo(
     () =>
-      weeklyInsight({
+      weeklyInsightsList({
         recent,
         summary,
         goal,
@@ -425,9 +526,12 @@ export default function Dashboard({
         period,
         totalSessions,
         today,
+        lang: language,
       }),
-    [recent, summary, goal, completedThisWeek, weekSets, period, totalSessions, today],
+    [recent, summary, goal, completedThisWeek, weekSets, period, totalSessions, today, language],
   );
+  const insightOffset = period === 'all' ? 3 : period === 90 ? 2 : period === 28 ? 1 : 0;
+  const insight = insights[(Math.abs(today) + insightOffset + factStep) % insights.length];
 
   const weightPoints: BodyPoint[] = useMemo(
     () =>
@@ -582,15 +686,21 @@ export default function Dashboard({
           </span>
         </button>
 
-        <p className="week-insight">
-          {isEn
-            ? goalReached
-              ? `${completedThisWeek}/${goal} sessions done · ${weekSets} sets this week.`
-              : totalSessions === 0
-                ? 'Start your first workout to track weekly progress.'
-                : `${completedThisWeek}/${goal} sessions this week · ${totalSessions} total.`
-            : insight}
-        </p>
+        {insights.length > 1 ? (
+          <button
+            type="button"
+            className="week-insight week-insight-btn"
+            onClick={() => {
+              haptics.selection();
+              setFactStep((s) => s + 1);
+            }}
+            aria-label={isEn ? 'Show next training stat' : 'Nächsten Trainingsfakt anzeigen'}
+          >
+            {insight}
+          </button>
+        ) : (
+          <p className="week-insight">{insight}</p>
+        )}
 
         {/* 12-week consistency strip (minimal dots/bars) */}
         {totalSessions > 0 && (
@@ -609,6 +719,34 @@ export default function Dashboard({
             </div>
           </div>
         )}
+
+        {tierHighlight && (() => {
+          const matName = (isEn ? TIER_MATERIALS_EN : TIER_MATERIALS_DE)[tierHighlight.tier];
+          const accent = TIER_ACCENTS[tierHighlight.tier];
+          const fact = getStrengthTierFact(tierHighlight.tier, isEn ? 'en' : 'de');
+          return (
+            <div className="tier-highlight-row" role="status">
+              <div className="tier-highlight-copy">
+                <span className="tier-highlight-title" style={{ color: accent }}>
+                  <i
+                    aria-hidden="true"
+                    style={{ background: accent, boxShadow: `0 0 8px ${accent}99` }}
+                  />
+                  {isEn ? `New strength tier · ${matName}` : `Neues Kraftlevel · ${matName}`}
+                </span>
+                <small>{fact.headline}</small>
+              </div>
+              <button
+                type="button"
+                className="tier-highlight-close"
+                aria-label={isEn ? 'Dismiss notice' : 'Hinweis ausblenden'}
+                onClick={dismissTierHighlight}
+              >
+                <X size={14} />
+              </button>
+            </div>
+          );
+        })()}
 
         {record && (
           <button
@@ -674,6 +812,7 @@ export default function Dashboard({
           prestigeTier={effectivePrestigeTier}
           prestigeWaveKey={effectivePrestigeWaveKey}
           veinIntensity={veinIntensity}
+          onRotateSnap={() => haptics.atlasSnap()}
           formatExerciseName={(name) => localizeExerciseByName(name, language)}
         />
       </AtlasContext.Provider>

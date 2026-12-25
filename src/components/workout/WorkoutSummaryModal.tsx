@@ -53,14 +53,16 @@ export const WorkoutSummaryModal: React.FC<WorkoutSummaryModalProps> = ({
   const tierMaterial =
     tierUp &&
     (language === 'en'
-      ? ['Basalt', 'Quartz', 'Silver', 'Bronze', 'Gold'][Math.min(4, Math.max(0, tierUp.tierIndex))]
-      : ['Basalt', 'Quarz', 'Silber', 'Bronze', 'Gold'][Math.min(4, Math.max(0, tierUp.tierIndex))]);
+      ? ['Basalt', 'Quartz', 'Bronze', 'Silver', 'Gold'][Math.min(4, Math.max(0, tierUp.tierIndex))]
+      : ['Basalt', 'Quarz', 'Bronze', 'Silber', 'Gold'][Math.min(4, Math.max(0, tierUp.tierIndex))]);
   const tierAccent =
     tierUp && tierUp.tierIndex >= 4
       ? { bg: 'rgba(242, 196, 92, 0.13)', border: 'rgba(242, 196, 92, 0.34)', text: '#f2cb72' }
-      : tierUp && tierUp.tierIndex >= 3
-        ? { bg: 'rgba(214, 162, 115, 0.13)', border: 'rgba(214, 162, 115, 0.32)', text: '#dfb388' }
-        : { bg: 'rgba(196, 210, 228, 0.11)', border: 'rgba(196, 210, 228, 0.28)', text: '#dce6f2' };
+      : tierUp && tierUp.tierIndex === 3
+        ? { bg: 'rgba(214, 224, 239, 0.13)', border: 'rgba(214, 224, 239, 0.32)', text: '#dce6f4' }
+        : tierUp && tierUp.tierIndex === 2
+          ? { bg: 'rgba(214, 162, 115, 0.13)', border: 'rgba(214, 162, 115, 0.32)', text: '#dfb388' }
+          : { bg: 'rgba(196, 210, 228, 0.11)', border: 'rgba(196, 210, 228, 0.28)', text: '#dce6f2' };
 
   return (
     <ModalSheet

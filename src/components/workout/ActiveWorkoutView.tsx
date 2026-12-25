@@ -15,7 +15,7 @@ import {
 } from 'lucide-react';
 import { db } from '../../db/database';
 import { unlockAudio, useScreenWakeLock } from '../../engine/hardware';
-import { hapticImpact, hapticNotification, hapticSelection } from '../../engine/nativeBridge';
+import { haptics, hapticSelection } from '../../engine/nativeBridge';
 import {
   applyFollowSetAdjustment,
   calibrateStartWeight,
@@ -299,7 +299,7 @@ export const ActiveWorkoutView: React.FC<ActiveWorkoutViewProps> = ({
 
   const stepSet = async (setId: string, field: 'weightKg' | 'reps', delta: number) => {
     unlockAudio();
-    hapticImpact('light');
+    haptics.stepperTick();
     await updateActive(prev => ({
       ...prev,
       exercises: prev.exercises.map((exercise, index) => index !== currentIdx ? exercise : {
@@ -319,10 +319,27 @@ export const ActiveWorkoutView: React.FC<ActiveWorkoutViewProps> = ({
       const otherSetsAllDone = currentItem.sets.every(
         (s) => s.id === set.id || s.completed,
       );
-      if (otherSetsAllDone) hapticNotification('success');
-      else hapticImpact('medium');
-    } else if (justCompletedSetId === set.id) {
-      setJustCompletedSetId(null);
+      const setE1 = calculateE1Rm(set.weightKg, set.reps, {
+        weightUnit: currentExercise.weightUnit,
+        userBodyweightKg,
+        bodyweightFactor: currentExercise.bodyweightFactor,
+      });
+      const isPr = prevBestE1Rm > 0 && setE1 > prevBestE1Rm;
+      const setTier = evaluateStrengthLevel({
+        exercise: currentExercise,
+        weightKg: set.weightKg,
+        reps: set.reps,
+        e1RmOverride: setE1,
+        userBodyweightKg,
+        female,
+      }).tier;
+      const isLevelUp = prevBestTierIdx >= 0 && setTier.index > prevBestTierIdx;
+      haptics.setComplete({ allSetsDone: otherSetsAllDone, isPr, isLevelUp });
+    } else {
+      haptics.setUnchecked();
+      if (justCompletedSetId === set.id) {
+        setJustCompletedSetId(null);
+      }
     }
 
     await updateSet(
@@ -359,7 +376,7 @@ export const ActiveWorkoutView: React.FC<ActiveWorkoutViewProps> = ({
   };
 
   const markTooEasyAndBumpNext = async (completedSetId: string) => {
-    hapticSelection();
+    haptics.progressionApplied('up');
     unlockAudio();
     const delta =
       currentExercise.weightUnit === 'assisted'
@@ -387,7 +404,7 @@ export const ActiveWorkoutView: React.FC<ActiveWorkoutViewProps> = ({
     completedSetId: string,
     alsoDropNextWeight: boolean = false,
   ) => {
-    hapticSelection();
+    haptics.progressionApplied('down');
     unlockAudio();
     const dropDelta =
       currentExercise.weightUnit === 'assisted'
@@ -428,6 +445,7 @@ export const ActiveWorkoutView: React.FC<ActiveWorkoutViewProps> = ({
   };
 
   const reduceFollowingSetsWeight = async (completedSetId: string) => {
+    haptics.progressionApplied('down');
     unlockAudio();
     const dropDelta =
       currentExercise.weightUnit === 'assisted'

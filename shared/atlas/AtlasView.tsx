@@ -29,6 +29,7 @@ type Props = {
   prestigeTier?: number;
   prestigeWaveKey?: number;
   veinIntensity?: number;
+  onRotateSnap?: () => void;
 };
 export function AtlasView({
   summary,
@@ -40,13 +41,22 @@ export function AtlasView({
   readiness,
   prestigeTier = 0,
   prestigeWaveKey = 0,
-  veinIntensity = 0.55,
+  veinIntensity = 0.35,
+  onRotateSnap,
 }: Props) {
   const { female } = useAtlas();
   const canvas = useRef<HTMLCanvasElement>(null);
   const [failed, fail] = useState(false);
   const [engine, ready] = useState<ReturnType<typeof renderAtlas>>();
-  const drag = useRef<{ id: number; x: number; y: number; last: number; moved: boolean }>();
+  const drag = useRef<{
+    id: number;
+    x: number;
+    y: number;
+    last: number;
+    moved: boolean;
+  }>();
+  const angleRef = useRef(0);
+  const lastQuadrantRef = useRef(0);
   const levels = regionKeys
     .map((id) => {
       if (mode === 'recovery' && readiness) {
@@ -148,7 +158,15 @@ export function AtlasView({
                 if (dx < 5) return;
               }
               d.moved = true;
-              engine?.rotate(((e.clientX - d.last) * Math.PI * 1.6) / e.currentTarget.clientWidth);
+              const deltaRad =
+                ((e.clientX - d.last) * Math.PI * 1.6) / e.currentTarget.clientWidth;
+              engine?.rotate(deltaRad);
+              angleRef.current += deltaRad;
+              const quad = Math.round(angleRef.current / (Math.PI / 2));
+              if (quad !== lastQuadrantRef.current) {
+                lastQuadrantRef.current = quad;
+                onRotateSnap?.();
+              }
               d.last = e.clientX;
             }}
             onPointerCancel={() => (drag.current = undefined)}
@@ -168,14 +186,24 @@ export function AtlasView({
             <button
               className="turn left"
               aria-label="90 Grad nach links drehen"
-              onClick={() => engine.step(-1)}
+              onClick={() => {
+                engine.step(-1);
+                lastQuadrantRef.current -= 1;
+                angleRef.current = lastQuadrantRef.current * (Math.PI / 2);
+                onRotateSnap?.();
+              }}
             >
               <ChevronLeft size={20} />
             </button>
             <button
               className="turn right"
               aria-label="90 Grad nach rechts drehen"
-              onClick={() => engine.step(1)}
+              onClick={() => {
+                engine.step(1);
+                lastQuadrantRef.current += 1;
+                angleRef.current = lastQuadrantRef.current * (Math.PI / 2);
+                onRotateSnap?.();
+              }}
             >
               <ChevronRight size={20} />
             </button>
@@ -184,7 +212,15 @@ export function AtlasView({
       </div>
       <div className="atlas-tools">
         {!failed && engine && (
-          <button aria-label="Zur Vorderansicht" onClick={() => engine.step(0)}>
+          <button
+            aria-label="Zur Vorderansicht"
+            onClick={() => {
+              engine.step(0);
+              lastQuadrantRef.current = Math.round(angleRef.current / (2 * Math.PI)) * 4;
+              angleRef.current = lastQuadrantRef.current * (Math.PI / 2);
+              onRotateSnap?.();
+            }}
+          >
             <Rotate3D size={18} />
             360° · Wischen
           </button>

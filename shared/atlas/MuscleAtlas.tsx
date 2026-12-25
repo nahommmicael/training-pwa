@@ -272,7 +272,8 @@ export function MuscleAtlas({
   prestigeTier = 0,
   prestigeLabel,
   prestigeWaveKey = 0,
-  veinIntensity = 0.55,
+  veinIntensity = 0.35,
+  onRotateSnap,
 }: {
   summary: Summary;
   previous?: Summary;
@@ -287,6 +288,7 @@ export function MuscleAtlas({
   prestigeLabel?: string;
   prestigeWaveKey?: number;
   veinIntensity?: number;
+  onRotateSnap?: () => void;
 }) {
   const isEn = lang === 'en';
   const [list, setList] = useState(false);
@@ -380,17 +382,17 @@ export function MuscleAtlas({
             t >= 4
               ? '#e8c97a'
               : t === 3
-                ? '#cf9f72'
+                ? '#d6e0ef'
                 : t === 2
-                  ? '#cfd9e8'
+                  ? '#cf9f72'
                   : '#b6c2d4';
           const borderColor =
             t >= 4
               ? 'rgba(232, 201, 122, 0.28)'
               : t === 3
-                ? 'rgba(207, 159, 114, 0.26)'
+                ? 'rgba(214, 224, 239, 0.26)'
                 : t === 2
-                  ? 'rgba(207, 217, 232, 0.22)'
+                  ? 'rgba(207, 159, 114, 0.24)'
                   : 'rgba(182, 194, 212, 0.18)';
           return (
             <button
@@ -428,8 +430,8 @@ export function MuscleAtlas({
               />
               {prestigeLabel ??
                 (isEn
-                  ? ['Basalt', 'Average (Quartz)', 'Interm. (Silver)', 'Athletic (Bronze)', 'Elite (Gold)'][t]
-                  : ['Basalt', 'Durchschnitt (Quarz)', 'Fortg. (Silber)', 'Athletisch (Bronze)', 'Elite (Gold)'][t])}
+                  ? ['Basalt', 'Average (Quartz)', 'Interm. (Bronze)', 'Athletic (Silver)', 'Elite (Gold)'][t]
+                  : ['Basalt', 'Durchschnitt (Quarz)', 'Fortg. (Bronze)', 'Athletisch (Silber)', 'Elite (Gold)'][t])}
             </button>
           );
         })()}
@@ -494,6 +496,7 @@ export function MuscleAtlas({
               prestigeTier={prestigeTier}
               prestigeWaveKey={prestigeWaveKey}
               veinIntensity={veinIntensity}
+              onRotateSnap={onRotateSnap}
               select={(id) => (mode === 'recovery' || summary.hasData) && select(id)}
             />
           </div>
@@ -611,15 +614,15 @@ export function MuscleAtlas({
           ? [
               { name: 'Beginner', mat: 'Basalt', dot: '#7d828c', pct: 'Foundation', fact: 'Your foundation is set. Every session builds from here.' },
               { name: 'Average', mat: 'Quartz', dot: '#b6c2d4', pct: 'Top 60 %', fact: 'Solidly above beginner level in the strength standard.' },
-              { name: 'Intermediate', mat: 'Silver', dot: '#cfd9e8', pct: 'Top 35 %', fact: 'Stronger than roughly 65 % of gym lifters.' },
-              { name: 'Athletic', mat: 'Bronze', dot: '#cf9f72', pct: 'Top 15 %', fact: 'Stronger than roughly 85 % of gym lifters.' },
+              { name: 'Intermediate', mat: 'Bronze', dot: '#cf9f72', pct: 'Top 35 %', fact: 'Stronger than roughly 65 % of gym lifters.' },
+              { name: 'Athletic', mat: 'Silver', dot: '#d6e0ef', pct: 'Top 15 %', fact: 'Stronger than roughly 85 % of gym lifters.' },
               { name: 'Elite', mat: 'Gold', dot: '#e8c97a', pct: 'Top 5 %', fact: 'Stronger than roughly 95 % of gym lifters.' },
             ]
           : [
               { name: 'Einsteiger', mat: 'Basalt', dot: '#7d828c', pct: 'Basis', fact: 'Deine Basis steht. Jede Einheit bringt dich weiter.' },
               { name: 'Durchschnitt', mat: 'Quarz', dot: '#b6c2d4', pct: 'Top 60 %', fact: 'Solide über dem Einsteiger-Niveau im Kraftvergleich.' },
-              { name: 'Fortgeschritten', mat: 'Silber', dot: '#cfd9e8', pct: 'Top 35 %', fact: 'Stärker als rund 65 % der Trainierenden.' },
-              { name: 'Athletisch', mat: 'Bronze', dot: '#cf9f72', pct: 'Top 15 %', fact: 'Stärker als rund 85 % der Trainierenden.' },
+              { name: 'Fortgeschritten', mat: 'Bronze', dot: '#cf9f72', pct: 'Top 35 %', fact: 'Stärker als rund 65 % der Trainierenden.' },
+              { name: 'Athletisch', mat: 'Silber', dot: '#d6e0ef', pct: 'Top 15 %', fact: 'Stärker als rund 85 % der Trainierenden.' },
               { name: 'Elite', mat: 'Gold', dot: '#e8c97a', pct: 'Top 5 %', fact: 'Stärker als rund 95 % der Trainierenden.' },
             ];
         const current = tiers[t];

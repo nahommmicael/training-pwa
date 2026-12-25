@@ -2,7 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { Check, Timer, Volume2, VolumeX, X } from 'lucide-react';
 import type { RestTimerState } from '../../types/training';
 import { playTimerChime, unlockAudio } from '../../engine/hardware';
-import { hapticImpact, hapticNotification } from '../../engine/nativeBridge';
+import { haptics } from '../../engine/nativeBridge';
 import { useI18n } from '../../i18n';
 
 interface FloatingRestTimerProps {
@@ -55,7 +55,7 @@ export const FloatingRestTimer: React.FC<FloatingRestTimerProps> = ({
       if (remMs === 0 && chimedEndsAtRef.current !== timer.endsAt) {
         chimedEndsAtRef.current = timer.endsAt;
         playTimerChime(soundEnabled, soundVolume);
-        hapticNotification('success');
+        haptics.restTimerDone();
       }
       if (remMs > 0) {
         frameId = window.requestAnimationFrame(update);
@@ -210,7 +210,7 @@ export const FloatingRestTimer: React.FC<FloatingRestTimerProps> = ({
                   type="button"
                   onClick={() => {
                     unlockAudio();
-                    hapticImpact('light');
+                    haptics.stepperTick();
                     onAdjustSeconds(-15);
                   }}
                   className="h-8 px-2.5 rounded-full bg-white/[0.07] border border-white/[0.09] text-[12px] font-medium text-white tabular-nums active:bg-white/[0.16]"
@@ -221,7 +221,7 @@ export const FloatingRestTimer: React.FC<FloatingRestTimerProps> = ({
                   type="button"
                   onClick={() => {
                     unlockAudio();
-                    hapticImpact('light');
+                    haptics.stepperTick();
                     onAdjustSeconds(15);
                   }}
                   className="h-8 px-2.5 rounded-full bg-white/[0.07] border border-white/[0.09] text-[12px] font-medium text-white tabular-nums active:bg-white/[0.16]"
