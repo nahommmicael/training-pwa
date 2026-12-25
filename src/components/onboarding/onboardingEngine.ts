@@ -77,21 +77,35 @@ export const splitGear = 'Maschinen, Kabelzug mit Griffen, Schrägbank, Kurzhant
 
 export const alternatives: Record<string, string[]> = {
   leg_press_mid: ['hack_squat'],
+  hack_squat: ['leg_press_mid'],
   leg_press_high: ['leg_press_mid'],
   hip_thrust_machine: ['glute_hyperextension', 'leg_press_high'],
+  glute_hyperextension: ['hip_thrust_machine'],
   hip_abduction_machine: ['bulgarian_split_squat'],
+  bulgarian_split_squat: ['hip_abduction_machine'],
   horizontal_chest_press: ['incline_chest_press'],
   incline_chest_press: ['horizontal_chest_press'],
   chest_supported_machine_row: ['seated_cable_row_close'],
+  seated_cable_row_close: ['chest_supported_machine_row', 'lat_pulldown_wide'],
   lat_machine: ['lat_pulldown_wide', 'close_grip_pulldown'],
+  lat_pulldown_wide: ['lat_machine', 'close_grip_pulldown'],
+  close_grip_pulldown: ['lat_pulldown_wide', 'lat_machine'],
   seated_leg_curl: ['lying_leg_curl'],
+  lying_leg_curl: ['seated_leg_curl'],
   machine_lateral_raise: ['incline_db_lateral_raise'],
+  incline_db_lateral_raise: ['machine_lateral_raise'],
   ab_crunch_machine: ['kneeling_cable_crunch'],
+  kneeling_cable_crunch: ['ab_crunch_machine'],
   standing_calf_raise: ['leg_press_calf_raise'],
+  leg_press_calf_raise: ['standing_calf_raise'],
   overhead_cable_triceps: ['cable_triceps_pushdown_rope'],
+  cable_triceps_pushdown_rope: ['overhead_cable_triceps'],
   preacher_curl: ['bayesian_cable_curl'],
+  bayesian_cable_curl: ['preacher_curl'],
   shoulder_press_machine: ['seated_db_shoulder_press'],
+  seated_db_shoulder_press: ['shoulder_press_machine'],
   reverse_pec_deck: ['face_pulls'],
+  face_pulls: ['reverse_pec_deck'],
 };
 
 // ---- 8 Vorlagen (für 'split' wird TORSO B gezielt entschärft) ----
@@ -648,7 +662,9 @@ export function evaluateDraft(d: OnboardingDraft) {
       }
       if (!Object.hasOwn(gear, machine(id))) continue;
       const status = d.available[machine(id)];
-      const unknown = !status || status === 'Unsicher';
+      // „Unsicher“ = bewusst behalten → erzeugt keinen Konflikt und blockiert nie.
+      if (status === 'Unsicher') continue;
+      const unknown = !status;
       const options = alts.filter((a) => allowedExercise(d, a) && !['Fehlt', 'Passt für mich nicht'].includes(d.available[machine(a)]));
       if (!unknown && options.includes(swap) && usableExercise(d, swap)) {
         changes.push({ key, from: id, to: swap });

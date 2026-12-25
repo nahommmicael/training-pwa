@@ -646,7 +646,8 @@ export default function Dashboard({
               <span>{isEn ? 'Pull' : 'Ziehen'} <strong>{bodySymmetry.pullPct} %</strong></span>
             </div>
             <div className="symmetry-track" aria-hidden="true">
-              <i style={{ width: `${bodySymmetry.pushPct}%` }} />
+              <i style={{ flexGrow: bodySymmetry.pushPct, flexBasis: 0 }} />
+              <i style={{ flexGrow: bodySymmetry.pullPct, flexBasis: 0 }} />
             </div>
           </div>
         )}
@@ -657,7 +658,8 @@ export default function Dashboard({
               <span>{isEn ? 'Hamstrings' : 'Beinbeuger'} <strong>{bodySymmetry.hamPct} %</strong></span>
             </div>
             <div className="symmetry-track" aria-hidden="true">
-              <i style={{ width: `${bodySymmetry.quadPct}%` }} />
+              <i style={{ flexGrow: bodySymmetry.quadPct, flexBasis: 0 }} />
+              <i style={{ flexGrow: bodySymmetry.hamPct, flexBasis: 0 }} />
             </div>
           </div>
         )}

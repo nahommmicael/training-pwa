@@ -266,4 +266,21 @@ describe('bestWorkingSet, Readiness & Symmetrie', () => {
     expect(res.pushPullStatus).toBe('push');
     expect(res.quadHamStatus).toBe('quad');
   });
+
+  it('liefert eine geschlossene 2-Segment-Waage (Summe = 100)', () => {
+    const sum = summarize([
+      {
+        day: localDay(Date.now()),
+        entries: [
+          { name: 'chest', main: 'chest', secondary: [], sets: 10 },
+          { name: 'lat', main: 'lats', secondary: [], sets: 4 },
+          { name: 'quad', main: 'quads', secondary: [], sets: 8 },
+          { name: 'ham', main: 'hamstrings', secondary: [], sets: 2 },
+        ],
+      },
+    ]);
+    const res = symmetry(sum);
+    expect(res.pushPct + res.pullPct).toBe(100);
+    expect(res.quadPct + res.hamPct).toBe(100);
+  });
 });

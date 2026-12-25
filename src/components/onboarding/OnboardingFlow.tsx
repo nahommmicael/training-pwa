@@ -16,7 +16,6 @@ import {
 } from 'lucide-react';
 import { ModalSheet } from '../ui/ModalSheet';
 import {
-  isLightStone,
   STONE_LABELS,
   STONE_LABELS_EN,
   STONE_ORDER,
@@ -27,6 +26,7 @@ import { useI18n } from '../../i18n';
 import { importFullBackup } from '../../db/backup';
 import { commitOnboardingPlan } from '../../db/onboardingCommit';
 import { getTemplateShortCode } from '../../engine/schedule';
+import { hapticSelection } from '../../engine/nativeBridge';
 import { MUSCLE_LABELS, type MuscleGroup } from '../../types/training';
 import {
   allowedExercise,
@@ -141,6 +141,7 @@ export const OnboardingFlow: React.FC<OnboardingFlowProps> = ({
   const [handoff, setHandoff] = useState<{
     planName: string;
     meta: string;
+    beat: 'preparing' | 'ready';
   } | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [backupStatus, setBackupStatus] = useState<string | null>(null);
@@ -244,6 +245,7 @@ export const OnboardingFlow: React.FC<OnboardingFlowProps> = ({
       const unitsCount = preview.plan.units.length;
       setHandoff({
         planName,
+        beat: 'preparing',
         meta: `${daysCount} ${daysCount === 1 ? 'Tag' : 'Tage'} · ${unitsCount} ${
           unitsCount === 1 ? 'Einheit' : 'Einheiten'
         } · lokal gespeichert`,
@@ -262,10 +264,19 @@ export const OnboardingFlow: React.FC<OnboardingFlowProps> = ({
   };
   useEffect(() => {
     if (!handoff) return;
-    const t = window.setTimeout(finishHandoff, 1100);
+    // Beat 1 (~1,2 s): ruhiges Auflösen. Beat 2 (~1,6 s): Ready-Karte. Tap überspringt jederzeit.
+    const ms = handoff.beat === 'preparing' ? 1200 : 1600;
+    if (handoff.beat === 'preparing') {
+      const t = window.setTimeout(
+        () => setHandoff((h) => (h ? { ...h, beat: 'ready' } : h)),
+        ms,
+      );
+      return () => window.clearTimeout(t);
+    }
+    const t = window.setTimeout(finishHandoff, ms);
     return () => window.clearTimeout(t);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [handoff]);
+  }, [handoff?.beat]);
 
   const handleBackupFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -320,22 +331,38 @@ export const OnboardingFlow: React.FC<OnboardingFlowProps> = ({
             'radial-gradient(120% 70% at 50% 42%, rgba(var(--app-action-rgb, 126, 178, 232), 0.16), rgba(6, 7, 10, 0.5) 72%)',
         }}
       >
-        <div className="animate-apple-resolve space-y-3 max-w-xs">
-          <p className="text-[12px] font-semibold uppercase tracking-[0.18em]" style={{ color: 'var(--app-action)' }}>
-            {isEn ? 'Ready to train' : 'Bereit zum Start'}
-          </p>
-          <h1 className="text-[31px] leading-[1.12] font-semibold tracking-[-0.025em] text-white">
-            {handoff.planName}
-          </h1>
-          <p className="text-[14px] text-white/75 tabular-nums">{handoff.meta}</p>
-          <p className="text-[11px] text-white/45">{isEn ? 'Tap to continue' : 'Tippen zum Fortfahren'}</p>
-        </div>
+        {handoff.beat === 'preparing' ? (
+          <div className="animate-apple-resolve space-y-3 max-w-xs">
+            <p className="text-[12px] font-semibold uppercase tracking-[0.18em] animate-accent-pulse" style={{ color: 'var(--app-action)' }}>
+              {isEn ? 'Preparing your plan …' : 'Plan wird vorbereitet …'}
+            </p>
+            <p className="text-[11px] text-white/45">{isEn ? 'Tap to skip' : 'Tippen zum Überspringen'}</p>
+          </div>
+        ) : (
+          <div className="animate-apple-resolve space-y-3 max-w-xs">
+            <p className="text-[12px] font-semibold uppercase tracking-[0.18em]" style={{ color: 'var(--app-action)' }}>
+              {isEn ? 'Ready to train' : 'Bereit zum Start'}
+            </p>
+            <h1 className="text-[31px] leading-[1.12] font-semibold tracking-[-0.025em] text-white">
+              {handoff.planName}
+            </h1>
+            <p className="text-[14px] text-white/75 tabular-nums">{handoff.meta}</p>
+            <p className="text-[11px] text-white/45">{isEn ? 'Tap to continue' : 'Tippen zum Fortfahren'}</p>
+          </div>
+        )}
       </button>
     );
   }
 
   return (
     <div className="min-h-[100dvh] px-4 pt-safe pb-12 max-w-md mx-auto flex flex-col">
+      {/* Fixierter Safe-Area-Schutz: kein Titel rutscht unter die transparente iOS-Status-Bar */}
+      <div
+        aria-hidden="true"
+        className="pointer-events-none fixed inset-x-0 top-0 z-30 bg-gradient-to-b from-[#08090c]/95 via-[#08090c]/80 to-transparent backdrop-blur-md"
+        style={{ height: 'calc(var(--safe-top) + 52px)' }}
+      />
+
       {/* Hidden JSON restore input for Welcome screen */}
       <input
         ref={fileInputRef}
@@ -452,9 +479,7 @@ export const OnboardingFlow: React.FC<OnboardingFlowProps> = ({
                       onClick={() => onSelectStone(id)}
                       className={`app-stone-tile relative flex flex-col justify-between min-h-[108px] rounded-[20px] p-3.5 text-left transition-all active:scale-[0.98] ${
                         active
-                          ? isLightStone(id)
-                            ? 'ring-2 ring-black/70 shadow-[0_12px_30px_rgba(0,0,0,0.48)]'
-                            : 'ring-2 ring-white/90 shadow-[0_12px_30px_rgba(0,0,0,0.48)]'
+                          ? 'ring-2 ring-white/90 shadow-[0_12px_30px_rgba(0,0,0,0.48)]'
                           : 'border border-white/[0.12] opacity-85 hover:opacity-100'
                       }`}
                     >
@@ -468,18 +493,10 @@ export const OnboardingFlow: React.FC<OnboardingFlowProps> = ({
                         </span>
                       </div>
                       <div>
-                        <span
-                          className={`block text-[15px] font-semibold drop-shadow ${
-                            isLightStone(id) ? 'text-[#241d18]' : 'text-white'
-                          }`}
-                        >
+                        <span className="block text-[15px] font-semibold text-white drop-shadow">
                           {stoneLabels[id]}
                         </span>
-                        <span
-                          className={`block text-[11.5px] drop-shadow ${
-                            isLightStone(id) ? 'text-[rgba(36,29,24,0.72)]' : 'text-white/75'
-                          }`}
-                        >
+                        <span className="block text-[11.5px] text-white/75 drop-shadow">
                           {STONE_SUBTITLES[id]}
                         </span>
                       </div>
@@ -714,6 +731,7 @@ export const OnboardingFlow: React.FC<OnboardingFlowProps> = ({
         {current.screen === 'replacement' && (
           <ReplacementStep
             d={d}
+            patch={patch}
             evaluated={evaluated}
             onOpenSwap={(slotId) => setSheet({ type: 'swap', slotId })}
             onCheckGear={() => go('gear')}
@@ -1364,50 +1382,63 @@ function GearStep({
 
   const renderDeviceRow = (key: string) => {
     const value = d.available[key];
+    const isAvailable = value === 'Vorhanden';
     const excluded = Object.keys(alternatives).some(
       (id) => machine(id) === key && !allowedExercise(d, id),
     );
     return (
-      <button
-        key={key}
-        type="button"
-        onClick={() => onOpenDevice(key)}
-        className="w-full min-h-11 flex items-center gap-2.5 px-3.5 py-2.5 text-left active:bg-white/[0.04] transition"
-      >
-        <span
-          aria-hidden="true"
-          className="h-5 w-5 rounded-full flex items-center justify-center shrink-0"
+      <div key={key} className="flex items-stretch gap-1.5 px-2.5 py-2">
+        {/* 1-Tap-Toggle direkt am Kreis-Icon (Vorhanden ↔ Fehlt) */}
+        <button
+          type="button"
+          aria-pressed={isAvailable}
+          aria-label={`${gear[key][0]} als ${isAvailable ? 'fehlt' : 'vorhanden'} markieren`}
+          onClick={() => {
+            hapticSelection();
+            patch({
+              available: {
+                ...d.available,
+                [key]: isAvailable ? 'Fehlt' : 'Vorhanden',
+              },
+            });
+          }}
+          className="h-11 w-12 shrink-0 rounded-full flex items-center justify-center active:scale-95 transition"
           style={{
-            backgroundColor:
-              value === 'Vorhanden'
-                ? 'rgba(var(--app-action-rgb, 10, 132, 255), 0.22)'
-                : 'rgba(255, 255, 255, 0.06)',
-            border:
-              value === 'Vorhanden'
-                ? '1px solid rgba(var(--app-action-rgb, 10, 132, 255), 0.65)'
-                : '1px solid rgba(255, 255, 255, 0.14)',
-            color: value === 'Vorhanden' ? 'var(--app-action)' : 'rgba(255,255,255,0.65)',
+            backgroundColor: isAvailable
+              ? 'rgba(var(--app-action-rgb, 10, 132, 255), 0.22)'
+              : 'rgba(255, 255, 255, 0.06)',
+            border: isAvailable
+              ? '1px solid rgba(var(--app-action-rgb, 10, 132, 255), 0.65)'
+              : '1px solid rgba(255, 255, 255, 0.14)',
+            color: isAvailable ? 'var(--app-action)' : 'rgba(255,255,255,0.65)',
           }}
         >
-          {value === 'Vorhanden' ? (
-            <Check className="h-3.5 w-3.5" strokeWidth={2.5} />
-          ) : value === 'Fehlt' ? (
-            <Minus className="h-3.5 w-3.5" />
-          ) : null}
-        </span>
-
-        <span className="flex-1 min-w-0">
-          <span className="block text-[14px] font-medium text-white truncate">
-            {gear[key][0]}
-          </span>
-          {(excluded || (value && value !== 'Vorhanden')) && (
-            <span className="block text-[12px] text-status-warn/90">
-              {excluded ? 'Persönlicher Ausschluss' : value}
-            </span>
+          {isAvailable ? (
+            <Check className="h-4 w-4" strokeWidth={2.5} />
+          ) : (
+            <Minus className="h-4 w-4" />
           )}
-        </span>
-        <ChevronRight className="h-4 w-4 text-ink-tertiary shrink-0" />
-      </button>
+        </button>
+
+        {/* gerätename + status + chevron → Detail-Sheet */}
+        <button
+          type="button"
+          onClick={() => onOpenDevice(key)}
+          className="flex-1 min-h-11 flex items-center gap-2 px-2 text-left rounded-xl active:bg-white/[0.04] transition"
+        >
+          <span className="flex-1 min-w-0">
+            <span className="block text-[14px] font-medium text-white truncate">
+              {gear[key][0]}
+            </span>
+            {(excluded || (value && value !== 'Vorhanden')) && (
+              <span className="block text-[12px] text-status-warn/90">
+                {excluded ? 'Persönlicher Ausschluss' : value}
+              </span>
+            )}
+          </span>
+          <ChevronRight className="h-4 w-4 text-ink-tertiary shrink-0" />
+        </button>
+      </div>
     );
   };
 
@@ -1493,6 +1524,8 @@ function GearStep({
 }
 
 function ReplacementStep({
+  d,
+  patch,
   evaluated,
   onOpenSwap,
   onCheckGear,
@@ -1501,6 +1534,7 @@ function ReplacementStep({
   onFree,
 }: {
   d: OnboardingDraft;
+  patch: (u: Partial<OnboardingDraft>) => void;
   evaluated: ReturnType<typeof evaluateDraft>;
   onOpenSwap: (slotId: string) => void;
   onCheckGear: () => void;
@@ -1536,22 +1570,25 @@ function ReplacementStep({
             · {gear[machine(c.id)]?.[0] ?? c.id}
           </div>
           <h2 className="text-[17px] font-semibold text-white">{exercise(c.id).name}</h2>
-          {c.options.length ? (
-            <button
-              type="button"
-              onClick={() => onOpenSwap(c.key)}
-              className="w-full h-11 rounded-full bg-white text-black text-[14px] font-semibold active:scale-[0.985] transition"
-            >
-              Alternative wählen
-              {c.options.length === 1 ? ` · ${gear[machine(c.options[0])]?.[0] ?? ''}` : ''}
-            </button>
-          ) : (
-            <p className="text-[13px] text-status-warn/90">
-              {c.id === 'lat_machine'
-                ? 'Für den vertikalen Zug fehlt eine geeignete Latzugmaschine oder ein Kabelzug mit passendem Griff.'
-                : 'Kein geprüfter Ersatz verfügbar.'}
-            </p>
-          )}
+          <button
+            type="button"
+            onClick={() => onOpenSwap(c.key)}
+            className="w-full h-11 rounded-full bg-white text-black text-[14px] font-semibold active:scale-[0.985] transition"
+          >
+            Alternative wählen
+            {c.options.length === 1 ? ` · ${gear[machine(c.options[0])]?.[0] ?? ''}` : ''}
+          </button>
+          <button
+            type="button"
+            onClick={() =>
+              patch({
+                available: { ...d.available, [machine(c.id)]: 'Unsicher' },
+              })
+            }
+            className="w-full h-10 rounded-full border border-white/[0.12] bg-white/[0.06] text-[13px] font-semibold text-white active:scale-[0.985] transition"
+          >
+            Übung vorerst behalten
+          </button>
         </section>
       ))}
 
@@ -1635,7 +1672,7 @@ function SummaryStep({
   const devices = requiredGear(buildTemplatePlan(guidedTemplate(d.frequency, d.goal))).filter((k) =>
     Object.hasOwn(gear, k),
   );
-  const openDevices = devices.filter((k) => !d.available[k] || d.available[k] === 'Unsicher');
+  const openDevices = devices.filter((k) => !d.available[k]);
   const proposed = d.frequency > 0 ? examples[Math.min(6, d.frequency - 1)] : undefined;
   const expShort =
     ['Einstieg', 'Nach Pause', 'Regelmäßig', 'Unsicher'][
@@ -1665,7 +1702,7 @@ function SummaryStep({
       title: 'Ausstattung',
       info: openDevices.length
         ? `${openDevices.length} offen`
-        : conflicts.length
+        : conflicts.some((c) => !c.unknown)
           ? 'Anpassung nötig'
           : `${devices.length} Geräte geprüft`,
       onClick: onEditGear,
@@ -1734,7 +1771,7 @@ function SummaryStep({
         onClick={onContinue}
         className="w-full h-[52px] rounded-full bg-white text-black text-[16px] font-semibold disabled:opacity-35 active:scale-[0.985] transition"
       >
-        {conflicts.length ? 'Ersatz wählen' : 'Trainingsplan finden'}
+        {conflicts.some((c) => !c.unknown) ? 'Ersatz wählen' : 'Trainingsplan finden'}
       </button>
 
       <AltPathLinks onTemplates={onTemplates} onFree={onFree} />
@@ -2374,44 +2411,58 @@ function DeviceDetailSheet({
             value={d.available[id] ?? ''}
             onChange={(value) => patch({ available: { ...d.available, [id]: value } })}
           />
+          <p className="text-[12px] leading-relaxed text-ink-secondary">
+            {d.available[id] === 'Vorhanden'
+              ? 'Bleibt in deinem Plan.'
+              : d.available[id] === 'Fehlt' || d.available[id] === 'Passt für mich nicht'
+                ? 'Wir schlagen automatisch passenden Ersatz vor.'
+                : 'Bleibt vorerst im Plan — kannst du später im Studio mit 1 Tipp tauschen.'}
+          </p>
         </section>
 
-        <section className="space-y-2">
-          <h3 className="text-[12px] font-semibold uppercase tracking-wider text-ink-tertiary">
-            Persönliche Ausschlüsse
-          </h3>
-          <div className="rounded-2xl bg-white/[0.04] border border-white/[0.07] divide-y divide-white/[0.06]">
-            {ids.map((x) => {
-              const avoided = d.avoid.includes(x);
-              return (
-                <button
-                  key={x}
-                  type="button"
-                  onClick={() => patch({ avoid: toggleItem(d.avoid, x) })}
-                  className="w-full px-3.5 py-3 flex items-center justify-between gap-2 text-left"
-                >
-                  <span>
-                    <span className="block text-[14px] font-medium text-white">Übung meiden</span>
-                    <span className="block text-[12px] text-ink-secondary">
-                      {exercise(x).name}
+        <MotionDetails
+          className="rounded-2xl bg-white/[0.03] border border-white/[0.07]"
+          summaryClassName="flex items-center justify-between w-full cursor-pointer list-none px-3.5 py-3 text-[14px] font-semibold text-white"
+          summary={<>
+            <span>Erweitert</span>
+            <ChevronDown className="h-4 w-4 text-ink-secondary motion-details-chevron" />
+          </>}
+        >
+          <div className="px-3.5 pb-3 space-y-1.5">
+            <p className="text-[12px] text-ink-secondary">Persönliche Ausschlüsse</p>
+            <div className="rounded-2xl bg-white/[0.04] border border-white/[0.07] divide-y divide-white/[0.06]">
+              {ids.map((x) => {
+                const avoided = d.avoid.includes(x);
+                return (
+                  <button
+                    key={x}
+                    type="button"
+                    onClick={() => patch({ avoid: toggleItem(d.avoid, x) })}
+                    className="w-full px-3.5 py-3 flex items-center justify-between gap-2 text-left"
+                  >
+                    <span>
+                      <span className="block text-[14px] font-medium text-white">Übung meiden</span>
+                      <span className="block text-[12px] text-ink-secondary">
+                        {exercise(x).name}
+                      </span>
                     </span>
-                  </span>
-                  {avoided && <Check className="h-4 w-4" style={{ color: 'var(--app-action)' }} />}
-                </button>
-              );
-            })}
-            <button
-              type="button"
-              onClick={() => patch({ movements: toggleItem(d.movements, family(id)) })}
-              className="w-full px-3.5 py-3 flex items-center justify-between gap-2 text-left"
-            >
-              <span className="text-[14px] font-medium text-white">Ganze Bewegung meiden</span>
-              {d.movements.includes(family(id)) && (
-                <Check className="h-4 w-4" style={{ color: 'var(--app-action)' }} />
-              )}
-            </button>
+                    {avoided && <Check className="h-4 w-4" style={{ color: 'var(--app-action)' }} />}
+                  </button>
+                );
+              })}
+              <button
+                type="button"
+                onClick={() => patch({ movements: toggleItem(d.movements, family(id)) })}
+                className="w-full px-3.5 py-3 flex items-center justify-between gap-2 text-left"
+              >
+                <span className="text-[14px] font-medium text-white">Ganze Bewegung meiden</span>
+                {d.movements.includes(family(id)) && (
+                  <Check className="h-4 w-4" style={{ color: 'var(--app-action)' }} />
+                )}
+              </button>
+            </div>
           </div>
-        </section>
+        </MotionDetails>
 
         {candidates.length > 0 && (
           <section className="space-y-2">
@@ -2481,17 +2532,18 @@ function SwapAlternativeSheet({
   );
 
   const q = query.trim().toLowerCase();
-  const catalogEntries = !isGuided
-    ? [
-        ...Object.keys(d.custom).map((id) => [id, describeExercise(d, id)] as const),
-        ...catalog.entries(),
-      ].filter(
-        ([id, e]) =>
-          id !== original &&
-          !recommended.includes(id) &&
-          `${e.name} ${e.muscle}`.toLowerCase().includes(q),
-      )
-    : [];
+  const originalMuscle = exercise(original).primaryMuscle;
+  const catalogEntries = [
+    ...Object.keys(d.custom).map((id) => [id, describeExercise(d, id), false] as const),
+    ...[...catalog.entries()].map(([id, e]) => [id, e, e.primaryMuscle === originalMuscle] as const),
+  ]
+    .filter(
+      ([id, e]) =>
+        id !== original &&
+        !recommended.includes(id) &&
+        `${e.name} ${e.muscle}`.toLowerCase().includes(q),
+    )
+    .sort((a, b) => Number(b[2]) - Number(a[2]));
 
   return (
     <ModalSheet
@@ -2611,8 +2663,7 @@ function SwapAlternativeSheet({
           )
         )}
 
-        {!isGuided && (
-          <div className="space-y-2.5">
+        <div className="space-y-2.5">
             <MotionDetails className="rounded-2xl bg-white/[0.03] border border-white/[0.07] p-3.5 space-y-2.5" summaryClassName="flex items-center justify-between cursor-pointer list-none text-[13.5px] font-semibold text-white w-full" summary={<>
                 <span>Andere Übung aus dem Katalog</span>
                 <ChevronDown className="h-4 w-4 text-ink-secondary" />
@@ -2677,7 +2728,6 @@ function SwapAlternativeSheet({
               <ChevronRight className="h-3.5 w-3.5 opacity-65 shrink-0" />
             </button>
           </div>
-        )}
 
         {d.swaps[slotId] && (
           <button

@@ -2,6 +2,7 @@
   --ink: #ffffff;
   --secondary: #8e8e93;
   --action: var(--app-action, #0a84ff);
+  --balance-alt: #5f949a;
   --positive: #30d158;
   --hair: 1px solid rgba(255, 255, 255, 0.09);
   --line: rgba(255, 255, 255, 0.09);
@@ -39,6 +40,7 @@
 [data-stone='blue'] .progress-modern {
   --rec-3: #4fa887;
   --rec-4: #86d9a8;
+  --balance-alt: #6aa89a;
 }
 .progress-modern .between,
 .progress-modern .row,
@@ -829,16 +831,36 @@
   font-variant-numeric: tabular-nums;
 }
 .progress-modern .symmetry-track {
+  position: relative;
   height: 6px;
   border-radius: 99px;
   background: rgba(255, 255, 255, 0.08);
   overflow: hidden;
+  display: flex;
+  gap: 2px;
+}
+.progress-modern .symmetry-track::after {
+  content: '';
+  position: absolute;
+  left: 50%;
+  top: 0;
+  bottom: 0;
+  width: 1px;
+  background: rgba(255, 255, 255, 0.22);
+  transform: translateX(-50%);
 }
 .progress-modern .symmetry-track i {
   display: block;
   height: 100%;
-  border-radius: 99px;
-  background: linear-gradient(90deg, var(--action), #5ac8fa);
+  min-width: 0;
+}
+.progress-modern .symmetry-track i:first-child {
+  border-radius: 99px 0 0 99px;
+  background: var(--action);
+}
+.progress-modern .symmetry-track i:last-child {
+  border-radius: 0 99px 99px 0;
+  background: var(--balance-alt);
 }
 
 .progress-modern .atlas-card .between {
@@ -1144,16 +1166,36 @@
   font-variant-numeric: tabular-nums;
 }
 .progress-modern .balance-track {
+  position: relative;
   height: 5px;
   border-radius: 99px;
   background: rgb(255 255 255 / 0.14);
   overflow: hidden;
+  display: flex;
+  gap: 2px;
+}
+.progress-modern .balance-track::after {
+  content: '';
+  position: absolute;
+  left: 50%;
+  top: 0;
+  bottom: 0;
+  width: 1px;
+  background: rgba(255, 255, 255, 0.2);
+  transform: translateX(-50%);
 }
 .progress-modern .balance-track i {
   display: block;
   height: 100%;
-  border-radius: 99px;
+  min-width: 0;
+}
+.progress-modern .balance-track i:first-child {
+  border-radius: 99px 0 0 99px;
   background: var(--action);
+}
+.progress-modern .balance-track i:last-child {
+  border-radius: 0 99px 99px 0;
+  background: var(--balance-alt);
 }
 .progress-modern .balance-note {
   grid-column: 1 / -1;

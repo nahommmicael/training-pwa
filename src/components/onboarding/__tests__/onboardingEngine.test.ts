@@ -110,4 +110,35 @@ describe('onboardingEngine', () => {
     expect(res.ready).toBe(true);
     expect(res.recommended).toBe(true);
   });
+
+  it('Latzug fehlt → Ersatz vorhanden & keine Sackgasse', () => {
+    // Die Vorlage "drei" enthält lat_machine in Einheit B. Wird es als fehlend markiert,
+    // muss evaluateDraft einen Konflikt MIT Optionen liefern (lat_pulldown_wide etc.).
+    const d = makeGuided({
+      frequency: 3,
+      days: [0, 2, 4],
+      goal: 'Allgemeine Kraft und Fitness',
+    });
+    d.available = studioOptOutAvailable(buildTemplatePlan(guidedTemplate(3, d.goal)));
+    d.available.lat_machine = 'Fehlt';
+    const res = evaluateDraft(d);
+    const latConflict = res.conflicts.find((c) => c.id === 'lat_machine');
+    expect(latConflict).toBeDefined();
+    // Kein nicht-klärbarer Konflikt ohne Optionen.
+    expect(res.conflicts.every((c) => c.options.length > 0)).toBe(true);
+  });
+
+  it('Unsicher blockiert nicht', () => {
+    const d = makeGuided({
+      frequency: 3,
+      days: [0, 2, 4],
+      goal: 'Allgemeine Kraft und Fitness',
+    });
+    d.available = studioOptOutAvailable(buildTemplatePlan(guidedTemplate(3, d.goal)));
+    d.available.lat_machine = 'Unsicher';
+    const res = evaluateDraft(d);
+    // „Unsicher“ erzeugt keinen Konflikt für dieses Gerät.
+    expect(res.conflicts.some((c) => c.id === 'lat_machine')).toBe(false);
+    expect(res.ready).toBe(true);
+  });
 });

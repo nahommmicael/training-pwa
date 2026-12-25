@@ -482,7 +482,8 @@ export function MuscleAtlas({
                       </span>
                     </div>
                     <div className="balance-track" aria-hidden="true">
-                      <i style={{ width: split.pushPct + '%' }} />
+                      <i style={{ flexGrow: split.pushPct, flexBasis: 0 }} />
+                      <i style={{ flexGrow: split.pullPct, flexBasis: 0 }} />
                     </div>
                   </div>
                 )}
@@ -497,7 +498,8 @@ export function MuscleAtlas({
                       </span>
                     </div>
                     <div className="balance-track" aria-hidden="true">
-                      <i style={{ width: split.upperPct + '%' }} />
+                      <i style={{ flexGrow: split.upperPct, flexBasis: 0 }} />
+                      <i style={{ flexGrow: split.lowerPct, flexBasis: 0 }} />
                     </div>
                   </div>
                 )}
@@ -511,9 +513,13 @@ export function MuscleAtlas({
           )}
           {!summary.hasData && (
             <p className="dash-note">
-              {isEn
-                ? 'Trained muscle groups will light up after your first logged workout.'
-                : 'Nach deiner ersten Einheit mit Satzdaten leuchten die trainierten Bereiche auf.'}
+              {mode === 'recovery'
+                ? isEn
+                  ? 'All muscles are fresh — after your first workout the atlas tracks your recovery.'
+                  : 'Alle Muskeln sind frisch — nach deiner ersten Einheit zeigt der Atlas deine Erholung.'
+                : isEn
+                  ? 'Trained muscle groups will light up after your first logged workout.'
+                  : 'Nach deiner ersten Einheit mit Satzdaten leuchten die trainierten Bereiche auf.'}
             </p>
           )}
         </>

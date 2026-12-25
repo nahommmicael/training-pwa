@@ -216,10 +216,11 @@ export function renderAtlas(canvas: HTMLCanvasElement, female: boolean, fallback
     float haloMask = smoothstep(0.015, 0.90, vCoverage);
     float coreMask = pow(smoothstep(0.08, 1.0, vCoverage), 1.35);
     float sculptLift = 0.68 + 0.32 * keyWrap;
-    vec3 subsurfaceTint = heatCol * (0.12 + 0.10 * glowStrength) * haloMask * sculptLift;
-    vec3 innerEmissive = heatCol * (0.05 + 0.08 * pow(glowStrength, 1.05)) * coreMask * (0.76 + 0.24 * facing);
-    vec3 thermalRim = heatCol * fresnel * (0.04 + 0.08 * glowStrength) * haloMask;
+    vec3 subsurfaceTint = heatCol * (0.18 + 0.18 * glowStrength) * haloMask * sculptLift;
+    vec3 innerEmissive = heatCol * (0.18 + 0.36 * pow(glowStrength, 1.05)) * coreMask * (0.76 + 0.24 * facing);
+    vec3 thermalRim = heatCol * fresnel * (0.14 + 0.28 * glowStrength) * haloMask;
     surface = mix(surface, surface * 0.82 + subsurfaceTint, haloMask * 0.62) + innerEmissive + thermalRim;
+    surface = surface / (1.0 + max(surface - 0.90, 0.0) * 0.4);
    } else {
     vec3 heatCol = thermalColor(h);
 
@@ -349,9 +350,15 @@ export function renderAtlas(canvas: HTMLCanvasElement, female: boolean, fallback
       mat.uniforms.mode.value = mode === 'recovery' ? 1 : 0;
       levels.forEach((v, i) => {
         const idx = i + 1;
-        if (v > 0) heats[idx] = mode === 'recovery' ? (RECOVER_BY_LEVEL[v] ?? 0.12) : (HEAT_BY_LEVEL[v] ?? 0.34);
-        else if (secondary?.[i]) heats[idx] = SUB_HEAT;
-        else heats[idx] = 0;
+        if (mode === 'recovery') {
+          heats[idx] = RECOVER_BY_LEVEL[v] ?? 0.12;
+        } else if (v > 0) {
+          heats[idx] = HEAT_BY_LEVEL[v] ?? 0.34;
+        } else if (secondary?.[i]) {
+          heats[idx] = SUB_HEAT;
+        } else {
+          heats[idx] = 0;
+        }
       });
       start = phase === 'waiting' ? Infinity : phase === 'playing' ? performance.now() : -3000;
       request();
