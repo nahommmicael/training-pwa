@@ -191,6 +191,39 @@ function AppInner() {
     [bodyMetrics],
   );
   const female = activeProfile?.bodyForm === 'female';
+
+  // Stilles Preloading (3D-Mesh + Dashboard-Chunk) nach dem ersten Paint auf dem Startscreen
+  useEffect(() => {
+    if (!seeded || showOnboarding || activeTab !== 'training') return;
+    let cancelled = false;
+    const run = () => {
+      if (cancelled) return;
+      void import('../shared/atlas/atlasRenderer')
+        .then(({ preloadAtlasBuffer }) => preloadAtlasBuffer(female))
+        .catch(() => {
+          /* silent */
+        });
+      void import('./components/progress/Dashboard').catch(() => {
+        /* silent */
+      });
+    };
+    const w = window as Window & {
+      requestIdleCallback?: (cb: () => void) => number;
+      cancelIdleCallback?: (id: number) => void;
+    };
+    if (w.requestIdleCallback) {
+      const id = w.requestIdleCallback(run);
+      return () => {
+        cancelled = true;
+        w.cancelIdleCallback?.(id);
+      };
+    }
+    const t = window.setTimeout(run, 900);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(t);
+    };
+  }, [seeded, showOnboarding, activeTab, female]);
   const bodyForm: NonNullable<LocalProfile['bodyForm']> = activeProfile?.bodyForm ?? 'neutral';
 
   const handleChangeBodyForm = useCallback(

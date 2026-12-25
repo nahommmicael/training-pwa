@@ -1,5 +1,6 @@
 import { MotionDetails } from '../ui/MotionDetails';
 import { MotionDisclosure } from '../ui/MotionDisclosure';
+import { PreferredFreeDaysDetails } from '../ui/PreferredFreeDaysPicker';
 import { SlidingSegmentedControl } from '../ui/SlidingSegmentedControl';
 import React, { useEffect, useMemo, useState } from 'react';
 import {
@@ -150,12 +151,14 @@ export const HomeView: React.FC<HomeViewProps> = ({
         trainingWeekdays: settings.trainingWeekdays,
         planStartDateKey: settings.planStartDateKey,
         exercisesMap,
+        preferredFreeWeekdays: settings.preferredFreeWeekdays,
       }),
     [
       now,
       logs,
       sortedTemplates,
       exercisesMap,
+      settings.preferredFreeWeekdays,
       settings.nextTemplateId,
       settings.templateQueue,
       settings.hasCustomQueue,
@@ -447,8 +450,10 @@ export const HomeView: React.FC<HomeViewProps> = ({
         templates: sortedTemplates,
         exercisesMap,
         todayIndex: schedule.days.findIndex((d) => d.dateKey === todayKey),
+        preferredFreeWeekdays: settings.preferredFreeWeekdays,
       }),
     [
+      settings.preferredFreeWeekdays,
       schedule.days,
       currentOpenDateKeys,
       currentOpenDayTemplates,
@@ -494,6 +499,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
       fromDateKey: todayKey,
       days: schedule.days,
       currentOpenDateKeys,
+      preferredFreeWeekdays: settings.preferredFreeWeekdays,
     });
 
     const balancedMap = buildAutoBalancedDayTemplates({
@@ -1424,6 +1430,11 @@ export const HomeView: React.FC<HomeViewProps> = ({
                             : disabled
                               ? 'text-ink-tertiary/45'
                               : 'bg-white/[0.07] text-white/75'
+                      } ${
+                        !isActive && !isCompleted && !disabled &&
+                        settings.preferredFreeWeekdays?.includes(day.weekday)
+                          ? 'border border-dashed border-white/35'
+                          : ''
                       }`}
                     >
                       {isCompleted ? (
@@ -1549,6 +1560,26 @@ export const HomeView: React.FC<HomeViewProps> = ({
                 })}
             </div>
           )}
+
+          <PreferredFreeDaysDetails
+            className="rounded-[20px] bg-[#1C1C1F]"
+            value={settings.preferredFreeWeekdays}
+            isEn={language === 'en'}
+            title={language === 'en' ? 'Preferred free days' : 'Bevorzugt freie Tage'}
+            subtitle={
+              language === 'en'
+                ? 'For shifting & balancing · change anytime'
+                : 'Für Verschieben & Ausbalancieren · jederzeit änderbar'
+            }
+            hint={
+              language === 'en'
+                ? 'Kept free when shifting if possible — still selectable above in the planner.'
+                : 'Bleiben beim Verschieben möglichst frei — oben im Planer aber jederzeit wählbar.'
+            }
+            onChange={(next) =>
+              void db.settings.put({ ...settings, preferredFreeWeekdays: next })
+            }
+          />
 
           {/* Subtle Apple Sheet Footer Actions */}
           {(currentOpenDateKeys.includes(todayKey) ||

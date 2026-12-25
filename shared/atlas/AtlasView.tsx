@@ -6,6 +6,18 @@ import { useAtlas } from './ui';
 import { band, recoveryBand, regionKeys, type Region, type Period, type Summary } from './data';
 import type { renderAtlas } from './atlasRenderer';
 
+/**
+ * Sanfter Recency-Faktor (0.32..1.0) für die Leuchtkraft im Volumen-Modus.
+ * 0–96 h (oder unbekannt): 1.0 · 96–336 h: weicher Abfall; bei 90 Tagen/Gesamt max. bis 0.58.
+ */
+export function recencyFactor(lastLoadHours: number | null | undefined, period: Period): number {
+  if (lastLoadHours == null || lastLoadHours <= 96) return 1;
+  const floor = period === 90 || period === 'all' ? 0.58 : 0.32;
+  const t = Math.min(1, (lastLoadHours - 96) / (336 - 96));
+  const eased = t * t * (3 - 2 * t);
+  return 1 - (1 - floor) * eased;
+}
+
 type Props = {
   summary: Summary;
   period: Period;
@@ -73,9 +85,19 @@ export function AtlasView({
     };
   }, [female]);
   const lastWaveKey = useRef(prestigeWaveKey);
+  const decay =
+    mode === 'volume' && readiness
+      ? regionKeys.map((id) => recencyFactor(readiness[id]?.lastLoadHours, period).toFixed(3)).join(',')
+      : '';
   useEffect(() => {
-    engine?.paint(levels.split('').map(Number), phase, secondary.split('').map(Number), mode);
-  }, [engine, levels, secondary, phase, mode]);
+    engine?.paint(
+      levels.split('').map(Number),
+      phase,
+      secondary.split('').map(Number),
+      mode,
+      decay ? decay.split(',').map(Number) : undefined,
+    );
+  }, [engine, levels, secondary, phase, mode, decay]);
   useEffect(() => {
     if (!engine) return;
     const shouldWave = prestigeWaveKey > 0 && prestigeWaveKey !== lastWaveKey.current;

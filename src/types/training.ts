@@ -284,6 +284,8 @@ export interface AppSettings {
   weeklyOverride?: WeeklyPlanOverride;
   postponedDates?: string[];
   forcedTrainingDates?: string[];
+  /** "Bevorzugt frei": JS getDay() (0 = So, 1 = Mo .. 6 = Sa) */
+  preferredFreeWeekdays?: number[];
 }
 
 export interface ProfileAuthState {
@@ -318,6 +320,8 @@ export interface PlanScheduleState {
   weeklyOverride?: WeeklyPlanOverride;
   postponedDates?: string[];
   forcedTrainingDates?: string[];
+  /** "Bevorzugt frei": JS getDay() (0 = So, 1 = Mo .. 6 = Sa) */
+  preferredFreeWeekdays?: number[];
 }
 
 export interface TrainingPlan {

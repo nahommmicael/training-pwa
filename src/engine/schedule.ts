@@ -120,6 +120,31 @@ export function getTemplateShortCode(name?: string | null, customShortCode?: str
   return upper.slice(0, 2);
 }
 
+/** JS getDay() für Sa & So */
+export const WEEKEND_WEEKDAYS: readonly number[] = [6, 0];
+
+/** UI-Index Mo..So (0..6) -> JS getDay() (Mo=1..Sa=6, So=0) */
+export const weekdayFromMondayIndex = (idx: number): number => (idx + 1) % 7;
+
+export function toggleFreeWeekday(list: number[], weekday: number): number[] {
+  const next = list.includes(weekday) ? list.filter((d) => d !== weekday) : [...list, weekday];
+  return next.sort((a, b) => ((a + 6) % 7) - ((b + 6) % 7));
+}
+
+export function isWeekendFree(list: number[] | undefined): boolean {
+  return !!list && list.length === 2 && list.includes(0) && list.includes(6);
+}
+
+export function formatFreeWeekdays(list: number[] | undefined, isEn = false): string {
+  if (!list || list.length === 0) return isEn ? 'None' : 'Keine';
+  const de = ['So', 'Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa'];
+  const en = ['Su', 'Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa'];
+  return [...list]
+    .sort((a, b) => ((a + 6) % 7) - ((b + 6) % 7))
+    .map((d) => (isEn ? en : de)[d])
+    .join(' · ');
+}
+
 export function toLocalDateKey(date: Date): string {
   const y = date.getFullYear();
   const m = String(date.getMonth() + 1).padStart(2, '0');
@@ -532,8 +557,11 @@ export function applyDominoShiftInWeek(params: {
   fromDateKey: string;
   days: ScheduledWeekDay[];
   currentOpenDateKeys: string[];
+  /** JS getDay() (0 = So .. 6 = Sa). undefined = Legacy-Verhalten. */
+  preferredFreeWeekdays?: number[];
 }): string[] {
-  const { fromDateKey, days, currentOpenDateKeys } = params;
+  const { fromDateKey, days, currentOpenDateKeys, preferredFreeWeekdays } = params;
+  const avoid = preferredFreeWeekdays ? new Set(preferredFreeWeekdays) : null;
   const openSet = new Set(currentOpenDateKeys);
   const startIdx = days.findIndex((d) => d.dateKey === fromDateKey);
   if (startIdx < 0 || !openSet.has(fromDateKey)) {
@@ -542,16 +570,22 @@ export function applyDominoShiftInWeek(params: {
 
   openSet.delete(fromDateKey);
 
-  // Domino cascade: push a displaced session into the earliest free slot > startIdx (up to Sunday)
-  let carry = 1;
-  for (let i = startIdx + 1; i < days.length && carry > 0; i++) {
-    const d = days[i];
-    if (d.status === 'completed') continue;
-    if (!openSet.has(d.dateKey)) {
-      openSet.add(d.dateKey);
-      carry -= 1;
+  // Domino cascade: push a displaced session into the earliest free slot > startIdx (up to Sunday).
+  // Pass 1 meidet "bevorzugt frei"-Tage, Pass 2 (Fallback) darf sie nutzen.
+  const passes: Array<boolean> = avoid ? [true, false] : [false];
+  for (const skipAvoided of passes) {
+    let placed = false;
+    for (let i = startIdx + 1; i < days.length; i++) {
+      const d = days[i];
+      if (d.status === 'completed') continue;
+      if (skipAvoided && avoid?.has(d.weekday)) continue;
+      if (!openSet.has(d.dateKey)) {
+        openSet.add(d.dateKey);
+        placed = true;
+        break;
+      }
     }
-    // If openSet already has d.dateKey, that existing session stays & our carry keeps cascading!
+    if (placed) break;
   }
 
   return [...openSet].sort();
@@ -565,6 +599,7 @@ export function autoBalanceWeekSchedule(params: {
   templates: WorkoutTemplate[];
   exercisesMap?: Map<string, Exercise>;
   todayIndex: number;
+  preferredFreeWeekdays?: number[];
 }): { activeDates: string[]; dayTemplates: Record<string, string>; changed: boolean } {
   const {
     days,
@@ -574,6 +609,7 @@ export function autoBalanceWeekSchedule(params: {
     templates,
     exercisesMap,
     todayIndex,
+    preferredFreeWeekdays,
   } = params;
 
   if (openDateKeys.length < 2) {
@@ -622,7 +658,7 @@ export function autoBalanceWeekSchedule(params: {
 
   // Schritt 2: Folgetags-Kollision -> offene Tage mit maximalem Abstand verteilen.
   const blocked = new Set(days.filter((d) => d.status === 'completed').map((d) => d.dateKey));
-  const candidates = days
+  let candidates = days
     .filter((d) => d.dayIndex >= todayIndex && !blocked.has(d.dateKey))
     .map((d) => d.dateKey);
 
@@ -635,6 +671,15 @@ export function autoBalanceWeekSchedule(params: {
   const todayKey = days[todayIndex]?.dateKey;
   if (todayKey && openDateKeys.includes(todayKey)) {
     chosen.add(todayKey);
+  }
+
+  // "Bevorzugt frei": nur auf diese Tage ausweichen, wenn sonst nicht genug Tage frei sind.
+  if (preferredFreeWeekdays) {
+    const avoidSet = new Set(preferredFreeWeekdays);
+    const weekdayByKey = new Map(days.map((d) => [d.dateKey, d.weekday]));
+    const nonAvoided = candidates.filter((k) => !avoidSet.has(weekdayByKey.get(k) ?? -1));
+    const pool = new Set([...nonAvoided, ...chosen]);
+    if (pool.size >= targetCount) candidates = nonAvoided;
   }
 
   // Abstands-Auswahl: bevorzugt den frühesten Tag mit mind.
@@ -790,6 +835,8 @@ export function computeWeeklySchedule(params: {
   trainingWeekdays?: number[];
   planStartDateKey?: string;
   exercisesMap?: Map<string, Exercise>;
+  /** JS getDay() (0 = So .. 6 = Sa). undefined = Legacy-Verhalten (Wochenende zuletzt). */
+  preferredFreeWeekdays?: number[];
 }): WeeklyScheduleResult {
   const {
     now = new Date(),
@@ -804,7 +851,12 @@ export function computeWeeklySchedule(params: {
     trainingWeekdays = DEFAULT_TRAINING_WEEKDAYS,
     planStartDateKey,
     exercisesMap,
+    preferredFreeWeekdays,
   } = params;
+  const avoidSet = new Set(preferredFreeWeekdays ?? []);
+  const hasAvoid = preferredFreeWeekdays !== undefined;
+  const avoidIsWeekendOnly =
+    !hasAvoid || (avoidSet.size === 2 && avoidSet.has(0) && avoidSet.has(6));
 
   const monday = getMondayOfWeek(now);
   const mondayKey = toLocalDateKey(monday);
@@ -1038,7 +1090,7 @@ export function computeWeeklySchedule(params: {
         }
       }
 
-      // Pass 2: Open weekdays Mon..Fri (e.g. Wednesday auto-recruit)
+      // Pass 2: Open weekdays Mon..Fri (e.g. Wednesday auto-recruit) — "bevorzugt frei" wird gemieden
       if (assignedSet.size < remainingTargetForWeek && !isFreshMidWeekStart) {
         for (let i = todayIdx; i <= 4; i++) {
           if (assignedSet.size >= remainingTargetForWeek) break;
@@ -1046,7 +1098,8 @@ export function computeWeeklySchedule(params: {
           if (
             d.status !== 'completed' &&
             d.status !== 'postponed' &&
-            !assignedSet.has(i)
+            !assignedSet.has(i) &&
+            !avoidSet.has(d.weekday)
           ) {
             assignedSet.add(i);
           }
@@ -1055,6 +1108,8 @@ export function computeWeeklySchedule(params: {
 
       // Pass 2b: Smart recovery-spaced fill for fresh mid-week start (e.g. Thu start on Mo/Mi/Fr -> Fr + So)
       if (assignedSet.size < remainingTargetForWeek && isFreshMidWeekStart) {
+        // Erst ohne "bevorzugt frei"-Tage, danach (Fallback) mit allen Tagen.
+        for (const skipAvoided of hasAvoid ? [true, false] : [false]) {
         while (assignedSet.size < remainingTargetForWeek) {
           let bestIdx = -1;
           let bestMinGap = -1;
@@ -1063,7 +1118,8 @@ export function computeWeeklySchedule(params: {
             if (
               d.status === 'completed' ||
               d.status === 'postponed' ||
-              assignedSet.has(i)
+              assignedSet.has(i) ||
+              (skipAvoided && avoidSet.has(d.weekday))
             ) {
               continue;
             }
@@ -1079,11 +1135,15 @@ export function computeWeeklySchedule(params: {
           if (bestIdx < 0) break;
           assignedSet.add(bestIdx);
         }
+        }
       }
 
-      // Pass 3: Domino spillover onto Saturday & Sunday if user postponed a day this week
-      if (assignedSet.size < remainingTargetForWeek && postponedInWeekCount > 0) {
-        for (let i = Math.max(todayIdx, 5); i <= 6; i++) {
+      // Pass 3: Domino spillover (Legacy: Sa & So bei Verschiebung; mit "bevorzugt frei": jeder noch freie Tag)
+      if (
+        assignedSet.size < remainingTargetForWeek &&
+        (postponedInWeekCount > 0 || hasAvoid)
+      ) {
+        for (let i = hasAvoid ? todayIdx : Math.max(todayIdx, 5); i <= 6; i++) {
           if (assignedSet.size >= remainingTargetForWeek) break;
           const d = days[i];
           if (
@@ -1215,7 +1275,9 @@ export function computeWeeklySchedule(params: {
           ? `Geplante Einheit für heute – danach hast du frei.`
           : `Geplante Einheit heute · noch ${remainingThisWeek} Einheiten offen${plannedDaysText}.`;
     } else if (wasAutoShiftedToToday) {
-      subline = `Vom Ruhetag auf heute vorgezogen, damit dein Wochenende frei bleibt (${remainingThisWeek} ${
+      subline = `Vom Ruhetag auf heute vorgezogen${
+        avoidIsWeekendOnly ? ', damit dein Wochenende frei bleibt' : ' – auf einen freien Tag verlegt'
+      } (${remainingThisWeek} ${
         remainingThisWeek === 1 ? 'Einheit' : 'Einheiten'
       } geplant${plannedDaysText}).`;
     } else if (remainingThisWeek === 1) {
@@ -1227,12 +1289,14 @@ export function computeWeeklySchedule(params: {
     todayMode = 'weekend_free';
     if (completedThisWeek > 0 && remainingThisWeek === 0) {
       headline = `Wochenziel ${completedThisWeek}/${weekTarget} erreicht`;
-      subline = 'Perfekte Woche – genieß dein freies Wochenende.';
+      subline = avoidIsWeekendOnly
+        ? 'Perfekte Woche – genieß dein freies Wochenende.'
+        : 'Perfekte Woche – genieß deine freien Tage.';
     } else if (nextFutureDay) {
       headline = 'Heute frei';
       subline = `Am ${nextFutureDay.longLabel} ist ${nextFutureDay.templateCode ?? ''} geplant – über „Woche planen“ jederzeit anpassbar.`;
     } else {
-      headline = 'Freies Wochenende';
+      headline = avoidIsWeekendOnly ? 'Freies Wochenende' : 'Heute frei';
       subline = `Montag geht’s mit ${
         nextUpcomingTemplate?.code ?? 'deinem Plan'
       } weiter – oder starte heute optional.`;

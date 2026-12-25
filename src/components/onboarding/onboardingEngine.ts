@@ -495,6 +495,8 @@ export type OnboardingDraft = {
   exercises: string[]; // legacy, für Abwärtskompatibilität
   customUnits: CustomUnitDraft[];
   autoScaledForTime?: boolean;
+  /** "Bevorzugt frei": JS getDay() (0 = So .. 6 = Sa) */
+  preferredFreeWeekdays?: number[];
 };
 
 export function blankDraft(kind: OnboardingDraft['kind'] = 'guided'): OnboardingDraft {
@@ -509,6 +511,61 @@ export function blankDraft(kind: OnboardingDraft['kind'] = 'guided'): Onboarding
 
 export function requiredGear(plan: OnboardingPlan): string[] {
   return [...new Set(plan.units.flatMap((u) => u.slots.map((s) => machine(s.primaryExerciseId))))];
+}
+
+const EQUIPMENT_BY_EXERCISE: Record<string, string> = {
+  cable_lateral_raise: 'Kabelzug',
+  overhead_cable_triceps: 'Kabelzug',
+  cable_triceps_pushdown_rope: 'Kabelzug',
+  cable_triceps_vbar: 'Kabelzug',
+  cable_fly_mid: 'Kabelzug',
+  low_to_high_cable_fly: 'Kabelzug',
+  bayesian_cable_curl: 'Kabelzug',
+  cable_rope_hammer_curl: 'Kabelzug',
+  face_pulls: 'Kabelzug',
+  cable_kickback: 'Kabelzug',
+  cable_row_wide: 'Kabelzug',
+  db_rdl: 'Kurzhanteln',
+  goblet_squat: 'Kurzhanteln',
+  one_arm_db_row: 'Kurzhanteln',
+  flat_db_press: 'Kurzhanteln',
+  db_incline_press: 'Kurzhanteln',
+  seated_db_shoulder_press: 'Kurzhanteln',
+  db_lateral_raise: 'Kurzhanteln',
+  db_lunges: 'Kurzhanteln',
+  db_floor_press: 'Kurzhanteln',
+  db_bent_over_row: 'Kurzhanteln',
+  chest_supported_db_row: 'Kurzhanteln',
+  bulgarian_split_squat: 'Kurzhanteln',
+  incline_db_curl: 'Kurzhanteln',
+  preacher_curl: 'SZ-Stange / Scott-Bank',
+  pec_deck_butterfly: 'Butterfly-Maschine',
+  reverse_pec_deck: 'Reverse-Butterfly',
+  glute_hyperextension: 'Rückenstrecker-Bank',
+  smith_squat: 'Multipresse',
+  assisted_pullup: 'Klimmzug-Assistenz',
+  assisted_chinup: 'Klimmzug-Assistenz',
+  assisted_dips: 'Dip-Assistenz',
+  leg_extension: 'Beinstrecker',
+  hip_adduction_machine: 'Adduktoren-Maschine',
+  shoulder_press_machine: 'Schulterpresse',
+  captain_chair_leg_raise: 'Beinhebestation',
+  glute_bridge_floor: 'Matte / Körpergewicht',
+  single_leg_glute_bridge: 'Matte / Körpergewicht',
+  dead_bug: 'Matte / Körpergewicht',
+  push_up: 'Matte / Körpergewicht',
+  plank: 'Matte / Körpergewicht',
+  reverse_crunch: 'Matte / Körpergewicht',
+};
+
+/** Bereinigte, deduplizierte Geräteliste (Geräte statt Übungsnamen). */
+export function equipmentItemsForPlan(plan: OnboardingPlan): string[] {
+  const out: string[] = [];
+  for (const key of requiredGear(plan)) {
+    const label = gear[key]?.[0] ?? EQUIPMENT_BY_EXERCISE[key] ?? catalog.get(key)?.name ?? key;
+    if (!out.includes(label)) out.push(label);
+  }
+  return out;
 }
 
 /** Studio-Geräte, die in der Ausstattungsliste (`gear`) geprüft werden müssen. */

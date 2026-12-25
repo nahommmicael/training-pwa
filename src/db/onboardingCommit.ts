@@ -224,6 +224,9 @@ export async function commitOnboardingPlan(draft: OnboardingDraft): Promise<{
           weeklyOverride: undefined,
           postponedDates: [],
           forcedTrainingDates: [],
+          ...(draft.preferredFreeWeekdays !== undefined
+            ? { preferredFreeWeekdays: [...draft.preferredFreeWeekdays] }
+            : {}),
         },
         createdAt: now,
         updatedAt: now,
@@ -273,6 +276,9 @@ export async function commitOnboardingPlan(draft: OnboardingDraft): Promise<{
         postponedDates: [],
         forcedTrainingDates: [],
         trackedMeasures: defaultMeasures,
+        ...(draft.preferredFreeWeekdays !== undefined
+          ? { preferredFreeWeekdays: [...draft.preferredFreeWeekdays] }
+          : {}),
       });
     },
   );

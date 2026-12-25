@@ -45,6 +45,7 @@ import {
 import { ModalSheet } from '../ui/ModalSheet';
 import { StoneLookRow, type StoneTheme } from '../ui/StoneAppBackground';
 import { CloudAccountSection } from './CloudAccountSection';
+import { PreferredFreeDaysPicker } from '../ui/PreferredFreeDaysPicker';
 import type { DemoProfileKind } from '../progress/demoProfiles';
 import {
   getMuscleLabel,
@@ -758,6 +759,32 @@ export const PlanAndDataView: React.FC<PlanAndDataViewProps> = ({
             </SlidingSegmentedControl>
           </div>
         )}
+
+        <div className="rounded-2xl bg-black/40 px-3.5 py-3 space-y-2.5">
+          <div>
+            <p className="text-[14px] font-medium text-white">
+              {language === 'en' ? 'Preferred free days' : 'Bevorzugt freie Tage'}
+            </p>
+            <p className="text-[11px] text-ink-secondary">
+              {language === 'en'
+                ? 'Skipped when shifting & balancing if possible'
+                : 'Beim Verschieben & Ausbalancieren möglichst ausgespart'}
+            </p>
+          </div>
+          <PreferredFreeDaysPicker
+            value={settings.preferredFreeWeekdays}
+            isEn={language === 'en'}
+            hint={
+              language === 'en'
+                ? 'Skipped when shifting & balancing if possible — change anytime.'
+                : 'Werden beim Verschieben & Ausbalancieren möglichst ausgespart — jederzeit änderbar.'
+            }
+            onChange={(next) => {
+              void db.settings.put({ ...settings, preferredFreeWeekdays: next });
+              markLocalStateDirty();
+            }}
+          />
+        </div>
 
         <div className="rounded-2xl bg-black/40 px-3.5 py-3 space-y-2.5">
           <div className="flex items-center justify-between gap-2">

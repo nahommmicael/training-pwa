@@ -17,6 +17,7 @@ import {
   X,
 } from 'lucide-react';
 import { ModalSheet } from '../ui/ModalSheet';
+import { PreferredFreeDaysDetails } from '../ui/PreferredFreeDaysPicker';
 import {
   STONE_LABELS,
   STONE_LABELS_EN,
@@ -41,6 +42,7 @@ import {
   defaultSlotForExercise,
   describeExercise,
   evaluateDraft,
+  equipmentItemsForPlan,
   examples,
   exercise,
   exerciseDetail,
@@ -230,6 +232,7 @@ export const OnboardingFlow: React.FC<OnboardingFlowProps> = ({
     beat: 'preparing' | 'ready';
   } | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [handoffExiting, setHandoffExiting] = useState(false);
   const [backupStatus, setBackupStatus] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
@@ -357,21 +360,30 @@ export const OnboardingFlow: React.FC<OnboardingFlowProps> = ({
 
   const finishHandoff = () => {
     setHandoff(null);
+    setHandoffExiting(false);
     onComplete();
+  };
+  const skipHandoff = () => {
+    if (handoffExiting) return;
+    setHandoffExiting(true);
+    window.setTimeout(finishHandoff, 420);
   };
   useEffect(() => {
     if (!handoff) return;
-    // Beat 1 (~1,2 s): ruhiges Auflösen. Beat 2 (~1,6 s): Ready-Karte. Tap überspringt jederzeit.
-    const ms = handoff.beat === 'preparing' ? 1200 : 1600;
+    // Beat 1 (~1850 ms): weiches Blur-Resolve. Beat 2 (~2150 ms): Ready-Karte, Backdrop blendet ab ~1730 ms aus.
     if (handoff.beat === 'preparing') {
       const t = window.setTimeout(
         () => setHandoff((h) => (h ? { ...h, beat: 'ready' } : h)),
-        ms,
+        1850,
       );
       return () => window.clearTimeout(t);
     }
-    const t = window.setTimeout(finishHandoff, ms);
-    return () => window.clearTimeout(t);
+    const fade = window.setTimeout(() => setHandoffExiting(true), 1730);
+    const done = window.setTimeout(finishHandoff, 2150);
+    return () => {
+      window.clearTimeout(fade);
+      window.clearTimeout(done);
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [handoff?.beat]);
 
@@ -435,18 +447,20 @@ export const OnboardingFlow: React.FC<OnboardingFlowProps> = ({
     return (
       <button
         type="button"
-        onClick={finishHandoff}
+        onClick={skipHandoff}
         role="status"
         aria-live="polite"
-        className="fixed inset-0 z-50 flex flex-col items-center justify-center px-8 text-center select-none cursor-pointer"
+        className="animate-backdrop fixed inset-0 z-50 flex flex-col items-center justify-center px-8 text-center select-none cursor-pointer transition-opacity duration-[420ms] ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none"
         style={{
+          opacity: handoffExiting ? 0 : 1,
           background:
             'radial-gradient(120% 70% at 50% 42%, rgba(var(--app-action-rgb, 126, 178, 232), 0.16), rgba(6, 7, 10, 0.5) 72%)',
         }}
       >
         <div
           key={handoff.beat}
-          className="relative flex flex-col items-center justify-center gap-2.5 max-w-xs min-h-[120px] transition-[opacity,transform] duration-[360ms] ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none animate-step-in"
+          className="animate-apple-resolve relative flex flex-col items-center justify-center gap-2.5 max-w-xs min-h-[120px] motion-reduce:animate-none"
+          style={{ animationDuration: isPreparing ? '1850ms' : '2150ms' }}
         >
           <p
             className="text-[12px] font-semibold uppercase tracking-[0.18em]"
@@ -1344,6 +1358,7 @@ function WeekStep({
   onFree: () => void;
 }) {
   const issue = weekProblem(d);
+  const { language } = useI18n();
   const home = d.place === places[1] || d.studio === 'Nein';
   const homeGuidedReady = home && d.frequency === 3 && !issue;
   const unsupported =
@@ -1399,6 +1414,20 @@ function WeekStep({
         </section>
 
         <WeekdayPicker d={d} patch={patch} />
+
+        <PreferredFreeDaysDetails
+          className="rounded-2xl bg-white/[0.035]"
+          value={d.preferredFreeWeekdays}
+          isEn={language === 'en'}
+          title={language === 'en' ? 'Preferred free' : 'Bevorzugt frei'}
+          badge={language === 'en' ? 'Optional' : 'Optional'}
+          hint={
+            language === 'en'
+              ? 'Skipped when shifting if possible — change later under “Plan week” & in Settings.'
+              : 'Werden beim Verschieben möglichst ausgespart — später jederzeit unter „Woche planen“ & in den Einstellungen änderbar.'
+          }
+          onChange={(next) => patch({ preferredFreeWeekdays: next })}
+        />
       </div>
 
       {home && d.frequency !== 3 ? (
@@ -2079,7 +2108,6 @@ function ResultStep({
   stone,
   hasExistingData,
   saving,
-  equipmentText,
   patch,
   onOpenLook,
   onApply,
@@ -2109,6 +2137,7 @@ function ResultStep({
   const free = d.kind === 'free';
   const unit = plan.units[0];
   const upcomingDates = upcomingPreviewDates(plan.days, plan.days.length);
+  const equipmentItems = equipmentItemsForPlan(plan);
 
   return (
     <div className="space-y-4 pb-8">
@@ -2253,12 +2282,32 @@ function ResultStep({
       </section>
 
       {!free && (
-        <div className="px-1 space-y-1">
-          <h3 className="text-[12px] font-semibold uppercase tracking-wider text-white/65">
-            Ausstattung
-          </h3>
-          <p className="text-[13px] text-ink-secondary">{equipmentText}</p>
-        </div>
+        <MotionDetails
+          className="apple-surface rounded-[22px]"
+          summaryClassName="flex items-center justify-between gap-3 w-full cursor-pointer list-none px-4 py-3.5"
+          summary={<>
+            <span className="min-w-0">
+              <span className="block text-[15px] font-semibold text-white">Ausstattung</span>
+              <span className="block text-[12px] text-ink-secondary truncate">
+                {equipmentItems.length <= 2
+                  ? equipmentItems.join(' · ')
+                  : `${equipmentItems.length} Geräte`}
+              </span>
+            </span>
+            <ChevronDown className="h-4 w-4 text-ink-tertiary shrink-0 motion-details-chevron" />
+          </>}
+        >
+          <div className="flex flex-wrap gap-1.5 px-4 pb-4">
+            {equipmentItems.map((item) => (
+              <span
+                key={item}
+                className="rounded-full bg-white/[0.06] border border-white/[0.08] px-3 py-1.5 text-[12.5px] text-white/85"
+              >
+                {item}
+              </span>
+            ))}
+          </div>
+        </MotionDetails>
       )}
 
       <StoneLookRow stone={stone} onOpen={onOpenLook} />

@@ -44,6 +44,30 @@ function loadAtlasBuffer(female: boolean) {
   return cachedBuffers[key]!;
 }
 
+/** WebGL2 zuerst, dann WebGL1 — ohne Performance-Caveat-Ablehnung (Android-Mittelklasse-GPUs). */
+export function acquireWebGLContext(
+  canvas: HTMLCanvasElement,
+): WebGL2RenderingContext | WebGLRenderingContext | null {
+  const attrs: WebGLContextAttributes = {
+    alpha: true,
+    antialias: true,
+    powerPreference: 'default',
+    failIfMajorPerformanceCaveat: false,
+  };
+  for (const kind of ['webgl2', 'webgl'] as const) {
+    try {
+      const ctx = canvas.getContext(kind, attrs) as
+        | WebGL2RenderingContext
+        | WebGLRenderingContext
+        | null;
+      if (ctx) return ctx;
+    } catch {
+      /* try next */
+    }
+  }
+  return null;
+}
+
 export function preloadAtlasBuffer(female: boolean): void {
   try {
     void loadAtlasBuffer(female).catch(() => {
@@ -67,14 +91,9 @@ export function renderOnboardingReveal(
     return { dispose() {} };
   }
 
-  let gl: WebGL2RenderingContext | null = null;
+  let gl: WebGL2RenderingContext | WebGLRenderingContext | null = null;
   try {
-    gl = canvas.getContext('webgl2', {
-      alpha: true,
-      antialias: true,
-      powerPreference: 'low-power',
-      failIfMajorPerformanceCaveat: true,
-    });
+    gl = acquireWebGLContext(canvas);
   } catch {
     gl = null;
   }
@@ -192,7 +211,10 @@ export function renderOnboardingReveal(
   observer.observe(canvas);
   resize();
 
-  const onContextLost = () => finishOnce();
+  const onContextLost = (e: Event) => {
+    e.preventDefault();
+    finishOnce();
+  };
   canvas.addEventListener('webglcontextlost', onContextLost);
 
   const draw = (now: number) => {
@@ -209,7 +231,12 @@ export function renderOnboardingReveal(
       model.rotation.y = -0.36 + (0.22 - -0.36) * easeOut;
     }
     mat.uniforms.waveProgress.value = t;
-    renderer.render(scene, camera);
+    try {
+      renderer.render(scene, camera);
+    } catch {
+      finishOnce();
+      return;
+    }
 
     if (t >= 1) {
       finishOnce();
@@ -305,13 +332,8 @@ vec3 recoveryColor(float h) {
 `;
 
 export function renderAtlas(canvas: HTMLCanvasElement, female: boolean, fallback: () => void) {
-  const gl = canvas.getContext('webgl2', {
-    alpha: true,
-    antialias: true,
-    powerPreference: 'low-power',
-    failIfMajorPerformanceCaveat: true,
-  });
-  if (!gl) throw Error('WebGL2 unavailable');
+  const gl = acquireWebGLContext(canvas);
+  if (!gl) throw Error('WebGL unavailable');
   const renderer = new T.WebGLRenderer({ canvas, context: gl, alpha: true });
   const scene = new T.Scene();
   const camera = new T.PerspectiveCamera(22, 1, 10, 1400);
@@ -543,6 +565,8 @@ export function renderAtlas(canvas: HTMLCanvasElement, female: boolean, fallback
     targetMode = 0,
     hasPaintedOnce = false,
     prestigeWaveStart = -1,
+    ctxPaused = false,
+    lostTimer = 0,
     start = -3000,
     pixelLimit = 2,
     slow = 0;
@@ -603,7 +627,12 @@ export function renderAtlas(canvas: HTMLCanvasElement, female: boolean, fallback
     }
 
     mat.uniforms.time.value = motion.matches ? 3 : Math.max(0, (now - start) / 1000);
-    renderer.render(scene, camera);
+    try {
+      renderer.render(scene, camera);
+    } catch {
+      fallback();
+      return;
+    }
     const moving =
       angle !== target ||
       !heatsSettled ||
@@ -629,7 +658,7 @@ export function renderAtlas(canvas: HTMLCanvasElement, female: boolean, fallback
 
   let timeLast = 0;
   function request() {
-    if (!frame && !disposed) frame = requestAnimationFrame(draw);
+    if (!frame && !disposed && !ctxPaused) frame = requestAnimationFrame(draw);
   }
 
   const resize = () => {
@@ -658,17 +687,50 @@ export function renderAtlas(canvas: HTMLCanvasElement, female: boolean, fallback
     stoneObserver.observe(stoneHost, { attributes: true, attributeFilter: ['data-stone'] });
   }
   resize();
-  canvas.addEventListener('webglcontextlost', fallback);
+  const onContextLost = (e: Event) => {
+    e.preventDefault();
+    ctxPaused = true;
+    cancelAnimationFrame(frame);
+    frame = 0;
+    timeLast = 0;
+    window.clearTimeout(lostTimer);
+    lostTimer = window.setTimeout(() => {
+      if (!disposed) fallback();
+    }, 2500);
+  };
+  const onContextRestored = () => {
+    window.clearTimeout(lostTimer);
+    ctxPaused = false;
+    mat.needsUpdate = true;
+    resize();
+    request();
+  };
+  const onVisibility = () => {
+    if (document.hidden) return;
+    resize();
+    request();
+  };
+  resize();
+  canvas.addEventListener('webglcontextlost', onContextLost);
+  canvas.addEventListener('webglcontextrestored', onContextRestored);
+  document.addEventListener('visibilitychange', onVisibility);
 
   return {
-    paint(levels: number[], phase: string, secondary?: number[], mode?: 'volume' | 'recovery') {
+    paint(
+      levels: number[],
+      phase: string,
+      secondary?: number[],
+      mode?: 'volume' | 'recovery',
+      decayFactors?: number[],
+    ) {
       targetMode = mode === 'recovery' ? 1 : 0;
       levels.forEach((v, i) => {
         const idx = i + 1;
         if (mode === 'recovery') {
           targetHeats[idx] = RECOVER_BY_LEVEL[v] ?? 0.12;
         } else if (v > 0) {
-          targetHeats[idx] = HEAT_BY_LEVEL[v] ?? 0.34;
+          const decay = Math.max(0.18, decayFactors?.[i] ?? 1);
+          targetHeats[idx] = (HEAT_BY_LEVEL[v] ?? 0.34) * decay;
         } else if (secondary?.[i]) {
           targetHeats[idx] = SUB_HEAT;
         } else {
@@ -730,7 +792,10 @@ export function renderAtlas(canvas: HTMLCanvasElement, female: boolean, fallback
       disposed = true;
       observer.disconnect();
       stoneObserver?.disconnect();
-      canvas.removeEventListener('webglcontextlost', fallback);
+      canvas.removeEventListener('webglcontextlost', onContextLost);
+      canvas.removeEventListener('webglcontextrestored', onContextRestored);
+      document.removeEventListener('visibilitychange', onVisibility);
+      window.clearTimeout(lostTimer);
       cancelAnimationFrame(frame);
       model?.geometry.dispose();
       mat.dispose();
