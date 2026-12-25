@@ -159,7 +159,8 @@ export const de = {
     appearance: 'Erscheinungsbild',
   },
   settings: {
-    sectionTitle: 'Einstellungen & Backup',
+    sectionTitle: 'Einstellungen & Daten',
+    settingsTab: 'Einstellungen',
     languageLabel: 'Sprache',
     languageGerman: 'Deutsch',
     languageEnglish: 'English',
@@ -191,6 +192,9 @@ export const de = {
     welcomeTitleAccent: 'Dein Rhythmus.',
     welcomeIntro: 'Finde einen Trainingsplan, der zu deinem Alltag passt — ganz ohne Konto.',
     localNotice: 'Speichert lokal auf diesem Gerät · Konto-Sync folgt später',
+    backupLoad: 'Backup laden',
+    templatesTitle: 'Vorlagen',
+    planNameLabel: 'Planname',
   },
 } as const;
 

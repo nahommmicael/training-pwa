@@ -355,11 +355,11 @@ export const OnboardingFlow: React.FC<OnboardingFlowProps> = ({
               className="inline-flex items-center gap-1 rounded-full px-3 py-1.5 -ml-2 text-[14px] font-medium text-white/90 hover:bg-white/[0.06] active:scale-95 transition"
             >
               <ChevronLeft className="h-4 w-4" />
-              Zurück
+              {m.common.back}
             </button>
           ) : (
             <span className="text-[12px] font-medium tracking-wide uppercase text-ink-tertiary">
-              Erscheinungsbild
+              {m.onboarding.styleEyebrow}
             </span>
           )}
 
@@ -387,7 +387,7 @@ export const OnboardingFlow: React.FC<OnboardingFlowProps> = ({
               className="inline-flex items-center gap-1 rounded-full bg-white/[0.07] border border-white/[0.08] px-3 py-1.5 text-[13px] font-medium text-white/85 active:scale-95 transition"
             >
               <X className="h-3.5 w-3.5" />
-              Schließen
+              {m.common.close}
             </button>
           ) : current.screen === 'style' ? (
             <button
@@ -395,7 +395,7 @@ export const OnboardingFlow: React.FC<OnboardingFlowProps> = ({
               onClick={() => go('welcome')}
               className="text-[13px] font-medium text-ink-secondary hover:text-white px-2 py-1 active:scale-95 transition"
             >
-              Überspringen
+              {m.common.skip}
             </button>
           ) : (
             <span className="w-8" />
@@ -646,10 +646,10 @@ export const OnboardingFlow: React.FC<OnboardingFlowProps> = ({
                   style={{ color: 'var(--app-action)' }}
                 >
                   <ArchiveRestore className="h-4 w-4" />
-                  Backup laden
+                  {m.onboarding.backupLoad}
                 </button>
                 <p className="text-[12px] text-ink-tertiary text-center">
-                  Speichert lokal auf diesem Gerät · Konto-Sync folgt später
+                  {m.onboarding.localNotice}
                 </p>
               </div>
             </div>
@@ -743,7 +743,9 @@ export const OnboardingFlow: React.FC<OnboardingFlowProps> = ({
         {current.screen === 'templates' && (
           <div className="space-y-4 pb-6">
             <div>
-              <h1 className="text-[28px] font-bold tracking-tight text-white">Vorlagen</h1>
+              <h1 className="text-[28px] font-bold tracking-tight text-white">
+                {m.onboarding.templatesTitle}
+              </h1>
               <p className="text-[14px] text-ink-secondary mt-1">
                 Wähle einen Plan als Ausgangspunkt. Deine Änderungen gelten nur für deine Kopie.
               </p>
@@ -954,7 +956,7 @@ function ChoiceGrid<T extends string | number>({
             type="button"
             aria-pressed={active}
             onClick={() => onChange(item)}
-            className="h-10 rounded-xl px-1.5 text-[13.5px] font-semibold tabular-nums truncate transition active:scale-[0.97]"
+            className="h-11 rounded-xl px-1.5 text-[13.5px] font-semibold tabular-nums truncate transition active:scale-[0.97]"
             style={{
               backgroundColor: active ? 'var(--app-action)' : 'transparent',
               color: active ? '#0b0c0f' : 'rgba(255, 255, 255, 0.72)',
@@ -1010,7 +1012,7 @@ function WeekdayPicker({
                 const next = toggleItem(d.days, idx).sort((a, b) => a - b);
                 patch(d.kind === 'free' ? { days: next, frequency: next.length } : { days: next });
               }}
-              className="h-10 w-10 mx-auto rounded-full text-[13px] font-semibold transition active:scale-90"
+              className="h-11 w-full rounded-full text-[13px] font-semibold transition active:scale-90"
               style={{
                 backgroundColor: active ? 'var(--app-action)' : 'rgba(255, 255, 255, 0.06)',
                 color: active ? '#0b0c0f' : 'rgba(255, 255, 255, 0.72)',
@@ -1366,22 +1368,15 @@ function GearStep({
       (id) => machine(id) === key && !allowedExercise(d, id),
     );
     return (
-      <div key={key} className="flex items-center gap-2.5 px-3.5 py-2.5">
-        <button
-          type="button"
-          aria-label={`${gear[key][0]} vorhanden`}
-          aria-pressed={value === 'Vorhanden'}
-          onClick={() =>
-            value && value !== 'Vorhanden'
-              ? onOpenDevice(key)
-              : patch({
-                  available: {
-                    ...d.available,
-                    [key]: value === 'Vorhanden' ? 'Unsicher' : 'Vorhanden',
-                  },
-                })
-          }
-          className="h-8 w-8 rounded-full flex items-center justify-center shrink-0 transition active:scale-90"
+      <button
+        key={key}
+        type="button"
+        onClick={() => onOpenDevice(key)}
+        className="w-full min-h-11 flex items-center gap-2.5 px-3.5 py-2.5 text-left active:bg-white/[0.04] transition"
+      >
+        <span
+          aria-hidden="true"
+          className="h-5 w-5 rounded-full flex items-center justify-center shrink-0"
           style={{
             backgroundColor:
               value === 'Vorhanden'
@@ -1395,30 +1390,24 @@ function GearStep({
           }}
         >
           {value === 'Vorhanden' ? (
-            <Check className="h-4 w-4" strokeWidth={2.5} />
+            <Check className="h-3.5 w-3.5" strokeWidth={2.5} />
           ) : value === 'Fehlt' ? (
-            <Minus className="h-4 w-4" />
+            <Minus className="h-3.5 w-3.5" />
           ) : null}
-        </button>
+        </span>
 
-        <button
-          type="button"
-          onClick={() => onOpenDevice(key)}
-          className="flex-1 min-w-0 flex items-center justify-between gap-2 py-1 text-left"
-        >
-          <span className="min-w-0">
-            <span className="block text-[14px] font-medium text-white truncate">
-              {gear[key][0]}
-            </span>
-            {(excluded || (value && value !== 'Vorhanden')) && (
-              <span className="block text-[12px] text-status-warn/90">
-                {excluded ? 'Persönlicher Ausschluss' : value}
-              </span>
-            )}
+        <span className="flex-1 min-w-0">
+          <span className="block text-[14px] font-medium text-white truncate">
+            {gear[key][0]}
           </span>
-          <ChevronRight className="h-4 w-4 text-ink-tertiary shrink-0" />
-        </button>
-      </div>
+          {(excluded || (value && value !== 'Vorhanden')) && (
+            <span className="block text-[12px] text-status-warn/90">
+              {excluded ? 'Persönlicher Ausschluss' : value}
+            </span>
+          )}
+        </span>
+        <ChevronRight className="h-4 w-4 text-ink-tertiary shrink-0" />
+      </button>
     );
   };
 
@@ -2119,6 +2108,7 @@ function EditorStep({
   onOpenSummary: () => void;
   onPreview: () => void;
 }) {
+  const { m } = useI18n();
   const { plan, issue } = evaluated;
   const free = d.kind === 'free';
 
@@ -2131,7 +2121,7 @@ function EditorStep({
       <div className="apple-surface rounded-[22px] p-4 space-y-4">
         <label className="block space-y-1.5">
           <span className="text-[11px] font-semibold uppercase tracking-wider text-ink-tertiary">
-            Planname
+            {m.onboarding.planNameLabel}
           </span>
           <input
             type="text"

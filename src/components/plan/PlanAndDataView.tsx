@@ -43,6 +43,7 @@ import {
   type WorkoutTemplate,
 } from '../../types/training';
 import { ModalSheet } from '../ui/ModalSheet';
+import { StoneLookRow, type StoneTheme } from '../ui/StoneAppBackground';
 import { CloudAccountSection } from './CloudAccountSection';
 import {
   getMuscleLabel,
@@ -57,6 +58,8 @@ interface PlanAndDataViewProps {
   exercises: Exercise[];
   exercisesMap: Map<string, Exercise>;
   settings: AppSettings;
+  stone: StoneTheme;
+  onOpenLook?: () => void;
   onOpenDesignLab?: () => void;
   onOpenOnboarding?: () => void;
 }
@@ -68,6 +71,8 @@ export const PlanAndDataView: React.FC<PlanAndDataViewProps> = ({
   exercises,
   exercisesMap,
   settings,
+  stone,
+  onOpenLook,
   onOpenOnboarding,
 }) => {
   const { m, language } = useI18n();
@@ -107,6 +112,7 @@ export const PlanAndDataView: React.FC<PlanAndDataViewProps> = ({
   const [csvPreview, setCsvPreview] = useState<CsvImportPreview | null>(null);
   const [csvOverrides, setCsvOverrides] = useState<Record<string, string | null>>({});
   const [csvImporting, setCsvImporting] = useState(false);
+  const [section, setSection] = useState<'plan' | 'settings'>('plan');
   const sortable = useSortableRows();
 
   const openSlotEditor = (template: WorkoutTemplate, slot: TemplateSlot) => {
@@ -424,6 +430,57 @@ export const PlanAndDataView: React.FC<PlanAndDataViewProps> = ({
             {m.settings.planTitle}
           </h1>
         </div>
+      </header>
+
+      {/* Ruhiges Segmented Control: Plan | Einstellungen */}
+      <SlidingSegmentedControl
+        index={section === 'settings' ? 1 : 0}
+        count={2}
+        label="Bereich"
+        role="tablist"
+        className="relative grid grid-cols-2 rounded-full border border-white/[0.09] bg-white/[0.04] p-1 cascade-2"
+        pillClassName="absolute top-1 bottom-1 left-1 w-[calc((100%-8px)/2)] rounded-full segment-pill-inset"
+        pillStyle={{ backgroundColor: 'var(--app-action)' }}
+      >
+        <button
+          type="button"
+          role="tab"
+          aria-selected={section === 'plan'}
+          onClick={() => setSection('plan')}
+          className="relative z-10 min-h-11 rounded-full text-[13px] font-semibold transition-colors"
+          style={{ color: section === 'plan' ? '#0b0c0f' : 'rgba(255, 255, 255, 0.72)' }}
+        >
+          {m.tabs.plan}
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={section === 'settings'}
+          onClick={() => setSection('settings')}
+          className="relative z-10 min-h-11 rounded-full text-[13px] font-semibold transition-colors"
+          style={{ color: section === 'settings' ? '#0b0c0f' : 'rgba(255, 255, 255, 0.72)' }}
+        >
+          {m.settings.settingsTab}
+        </button>
+      </SlidingSegmentedControl>
+
+      {statusMessage && (
+        <div className="rounded-2xl bg-app-action/15 px-4 py-3 text-[13px] text-white flex items-center justify-between">
+          <span>{statusMessage}</span>
+          <button
+            type="button"
+            onClick={() => setStatusMessage(null)}
+            className="text-[12px] font-semibold text-app-action ml-2"
+          >
+            OK
+          </button>
+        </div>
+      )}
+
+      {/* ——— PLAN ——— */}
+      {section === 'plan' && (
+      <>
+      <div className="flex justify-end">
         <button
           type="button"
           onClick={() => {
@@ -439,20 +496,7 @@ export const PlanAndDataView: React.FC<PlanAndDataViewProps> = ({
           <Plus className="h-4 w-4" style={{ color: 'var(--app-action)' }} />
           {language === 'en' ? 'Exercise' : 'Übung'}
         </button>
-      </header>
-
-      {statusMessage && (
-        <div className="rounded-2xl bg-app-action/15 px-4 py-3 text-[13px] text-white flex items-center justify-between">
-          <span>{statusMessage}</span>
-          <button
-            type="button"
-            onClick={() => setStatusMessage(null)}
-            className="text-[12px] font-semibold text-app-action ml-2"
-          >
-            OK
-          </button>
-        </div>
-      )}
+      </div>
 
       {/* Apple Inset-Grouped 4-Day Plan V2 Accordion (no boxes inside boxes!) */}
       <section className="space-y-2.5 cascade-2">
@@ -574,6 +618,13 @@ export const PlanAndDataView: React.FC<PlanAndDataViewProps> = ({
           );
         })}
       </section>
+      </>
+      )}
+
+      {/* ——— EINSTELLUNGEN & DATEN ——— */}
+      {section === 'settings' && (
+      <>
+      {onOpenLook && <StoneLookRow stone={stone} onOpen={onOpenLook} />}
 
       {/* Audio, Language & Backup Settings */}
       <section className="apple-surface rounded-[24px] p-4 space-y-3 cascade-3">
@@ -811,6 +862,8 @@ export const PlanAndDataView: React.FC<PlanAndDataViewProps> = ({
           {m.settings.resetDefaults}
         </button>
       </section>
+      </>
+      )}
 
       {/* Edit Template Slot Modal */}
       <ModalSheet

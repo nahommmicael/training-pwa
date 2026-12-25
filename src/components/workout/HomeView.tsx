@@ -2,16 +2,15 @@ import { MotionDisclosure } from '../ui/MotionDisclosure';
 import { SlidingSegmentedControl } from '../ui/SlidingSegmentedControl';
 import React, { useEffect, useMemo, useState } from 'react';
 import {
-  ArrowRight,
   CalendarClock,
   CalendarDays,
   CalendarRange,
   Check,
   ChevronDown,
+  ChevronRight,
   ChevronUp,
   Clock,
   Clock3,
-  Download,
   Layers,
   Moon,
   Play,
@@ -47,11 +46,11 @@ import {
 import { evaluateCoachInsight, dismissCoachInsight } from '../../engine/insights';
 import {
   estimateWorkoutMinutes,
-  exportFullBackup,
   getLatestUserBodyweightKg,
   resolveSlotForSessionMode,
   startWorkoutFromTemplate,
 } from '../../engine/workoutActions';
+import { isNativeIos } from '../../engine/nativeBridge';
 import {
   CIRCUMFERENCE_META,
   type ActiveWorkout,
@@ -66,7 +65,6 @@ import {
 import { ActivityRing } from '../ui/ActivityRing';
 import { ModalSheet } from '../ui/ModalSheet';
 import { NumberPadSheet } from '../ui/NumberPadSheet';
-import { StoneLookRow, type StoneTheme } from '../ui/StoneAppBackground';
 import {
   formatLocaleDate,
   getMeasureLabel,
@@ -81,8 +79,6 @@ interface HomeViewProps {
   logs: WorkoutLog[];
   bodyMetrics: BodyMetric[];
   settings: AppSettings;
-  stone?: StoneTheme;
-  onOpenLook?: () => void;
   activeWorkout?: ActiveWorkout | null;
   onResumeWorkout?: () => void;
 }
@@ -102,8 +98,6 @@ export const HomeView: React.FC<HomeViewProps> = ({
   logs,
   bodyMetrics,
   settings,
-  stone = 'graphite',
-  onOpenLook,
   activeWorkout = null,
   onResumeWorkout,
 }) => {
@@ -119,12 +113,12 @@ export const HomeView: React.FC<HomeViewProps> = ({
   const [pickerOpen, setPickerOpen] = useState(false);
   const [weekPlannerOpen, setWeekPlannerOpen] = useState(false);
   const [padTarget, setPadTarget] = useState<'weight' | 'waist' | null>(null);
+  const [checkInOpen, setCheckInOpen] = useState(false);
   const [undoShiftSnapshot, setUndoShiftSnapshot] = useState<{
     weeklyOverride: AppSettings['weeklyOverride'];
     postponedDates: AppSettings['postponedDates'];
     forcedTrainingDates: AppSettings['forcedTrainingDates'];
   } | null>(null);
-  const [backupBusy, setBackupBusy] = useState(false);
   const [exercisePreviewExpanded, setExercisePreviewExpanded] = useState(false);
 
   const [now, setNow] = useState(() => new Date());
@@ -266,7 +260,8 @@ export const HomeView: React.FC<HomeViewProps> = ({
     return `Vor ${daysAgo} Tagen`;
   }, [activeTemplate, logs]);
 
-  const showInstallHint = !isStandaloneMode() && !settings.installHintDismissed;
+  const showInstallHint =
+    !isStandaloneMode() && !settings.installHintDismissed && !isNativeIos();
 
   const isRestOrDoneMode =
     !forcePullForward &&
@@ -573,15 +568,6 @@ export const HomeView: React.FC<HomeViewProps> = ({
     await db.bodyMetrics.put(updated);
   };
 
-  const handleBackup = async () => {
-    setBackupBusy(true);
-    try {
-      await exportFullBackup();
-    } finally {
-      setBackupBusy(false);
-    }
-  };
-
   return (
     <div className="home-glass-context mx-auto max-w-md px-4 pt-safe pb-28 space-y-4">
       {/* Labor-Clean Header: Date + Bold Training Title + ActivityRing */}
@@ -757,60 +743,6 @@ export const HomeView: React.FC<HomeViewProps> = ({
           </button>
         </div>
       )}
-
-      {/* Weekly backup reminder pill */}
-      {settings.workoutsSinceBackup >= 4 && (
-        <button
-          type="button"
-          onClick={handleBackup}
-          disabled={backupBusy}
-          className="w-full rounded-[20px] bg-app-action/12 px-4 py-3 flex items-center justify-between active:scale-[0.99] transition-transform"
-        >
-          <div className="flex items-center gap-2.5 text-left">
-            <Download className="h-4 w-4 text-app-action shrink-0" />
-            <div>
-              <p className="text-[13px] font-medium text-white">
-                Wochen-Backup empfohlen ({settings.workoutsSinceBackup} neue Trainings)
-              </p>
-              <p className="text-[11px] text-ink-secondary">
-                Mit 1 Tap in Apple Dateien / iCloud sichern
-              </p>
-            </div>
-          </div>
-          <ArrowRight className="h-4 w-4 text-app-action shrink-0" />
-        </button>
-      )}
-
-      {/* Same-Muscle < 42h Swap Suggestion (calm Apple surface) */}
-      {!isRestOrDoneMode &&
-        timeRecovery.kind === 'same_muscle_soon' &&
-        timeRecovery.suggestedTemplate && (
-          <div className="apple-surface rounded-[22px] p-3.5 flex items-center justify-between gap-3">
-            <div className="flex items-start gap-2.5 min-w-0">
-              <Clock className="h-4 w-4 text-status-warn shrink-0 mt-0.5" />
-              <div className="min-w-0">
-                <p className="text-[13px] font-semibold text-white">
-                  {timeRecovery.headline}
-                </p>
-                <p className="text-[12px] text-ink-secondary leading-snug mt-0.5">
-                  {timeRecovery.detail}
-                </p>
-              </div>
-            </div>
-            <button
-              type="button"
-              onClick={() =>
-                void handleSelectTemplateForToday(
-                  timeRecovery.suggestedTemplate!.id,
-                  false,
-                )
-              }
-              className="shrink-0 rounded-full bg-white/[0.1] px-3 py-1.5 text-[12px] font-semibold text-white active:bg-white/[0.16]"
-            >
-              {language === 'en' ? 'Swap' : 'Tauschen'}
-            </button>
-          </div>
-        )}
 
       {/* Zentrale Coach-Insight (max. 1 ruhiger Impuls) */}
       {coachInsight && (
@@ -1241,27 +1173,43 @@ export const HomeView: React.FC<HomeViewProps> = ({
         </section>
       ) : null}
 
-      {/* Clean Borderless Körper-Check-In */}
-      <section className="apple-surface rounded-[24px] p-4 space-y-2.5 cascade-4">
-        <div className="flex items-center justify-between">
-          <div className="flex items-center gap-2">
-            <Scale className="h-4 w-4 text-ink-secondary" />
-            <h3 className="text-[16px] font-semibold text-white">
-              {m.home.bodyCheckIn}
-            </h3>
-          </div>
-          {weightSummary.current7dAvg !== null && (
-            <span className="text-[12px] text-ink-secondary tabular-nums">
-              {m.home.sevenDayAvg} {formatWeight(weightSummary.current7dAvg)} kg
-            </span>
-          )}
-        </div>
+      {/* Kompakter Körper-Check-In (ruhig, eine Zeile) */}
+      <button
+        type="button"
+        onClick={() => setCheckInOpen(true)}
+        className="apple-surface w-full rounded-[20px] px-4 min-h-11 flex items-center justify-between gap-3 text-left active:scale-[0.99] transition-transform cascade-4"
+      >
+        <span className="flex items-center gap-2 min-w-0">
+          <Scale className="h-4 w-4 text-ink-secondary shrink-0" />
+          <span className="text-[14px] font-medium text-white truncate">
+            {m.home.bodyCheckIn}
+          </span>
+        </span>
+        <span className="flex items-center gap-1 shrink-0">
+          <span className="text-[13px] text-ink-secondary tabular-nums">
+            {todayMetric?.weightKg
+              ? `${formatWeight(todayMetric.weightKg)} kg`
+              : weightSummary.latestRawKg
+                ? `${formatWeight(weightSummary.latestRawKg)} kg`
+                : language === 'en'
+                  ? 'Log'
+                  : 'Eintragen'}
+          </span>
+          <ChevronRight className="h-4 w-4 text-ink-secondary" />
+        </span>
+      </button>
 
-        <div className="divide-y divide-white/[0.06]">
+      {/* Körper-Check-In Sheet */}
+      <ModalSheet
+        open={checkInOpen}
+        onClose={() => setCheckInOpen(false)}
+        title={m.home.bodyCheckIn}
+      >
+        <div className="divide-y divide-white/[0.06] pb-2">
           <button
             type="button"
             onClick={() => setPadTarget('weight')}
-            className="w-full py-2.5 flex items-center justify-between text-left active:opacity-75"
+            className="w-full min-h-11 flex items-center justify-between text-left active:opacity-75"
           >
             <span className="text-[14px] text-ink-secondary">
               {language === 'en' ? 'Weight today' : 'Gewicht heute'}
@@ -1280,7 +1228,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
           <button
             type="button"
             onClick={() => setPadTarget('waist')}
-            className="w-full py-2.5 flex items-center justify-between text-left active:opacity-75"
+            className="w-full min-h-11 flex items-center justify-between text-left active:opacity-75"
           >
             <span className="text-[14px] text-ink-secondary">
               {getMeasureLabel(focusMeasure, language)}{' '}
@@ -1305,9 +1253,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
             </span>
           </button>
         </div>
-      </section>
-
-      {onOpenLook && <StoneLookRow stone={stone} onOpen={onOpenLook} />}
+      </ModalSheet>
 
       {/* Template Switcher Modal (live syncs weekly queue & calendar!) */}
       <ModalSheet

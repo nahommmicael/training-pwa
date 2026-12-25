@@ -161,7 +161,8 @@ export const en: Messages = {
     appearance: 'Appearance',
   },
   settings: {
-    sectionTitle: 'Settings & Backup',
+    sectionTitle: 'Settings & Data',
+    settingsTab: 'Settings',
     languageLabel: 'Language',
     languageGerman: 'Deutsch',
     languageEnglish: 'English',
@@ -193,5 +194,8 @@ export const en: Messages = {
     welcomeTitleAccent: 'Your rhythm.',
     welcomeIntro: 'Find a workout plan that fits your week — no account required.',
     localNotice: 'Stored locally on this device · account sync coming later',
+    backupLoad: 'Load backup',
+    templatesTitle: 'Templates',
+    planNameLabel: 'Plan name',
   },
 };

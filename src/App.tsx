@@ -357,8 +357,6 @@ function AppInner() {
                   logs={logs}
                   bodyMetrics={bodyMetrics}
                   settings={settings}
-                  stone={stone}
-                  onOpenLook={() => setLookOpen(true)}
                   activeWorkout={activeWorkout ?? null}
                   onResumeWorkout={() => setWorkoutMinimized(false)}
                 />
@@ -387,6 +385,8 @@ function AppInner() {
                 exercises={exercises}
                 exercisesMap={exercisesMap}
                 settings={settings}
+                stone={stone}
+                onOpenLook={() => setLookOpen(true)}
                 onOpenDesignLab={() => setDesignLabOpen(true)}
                 onOpenOnboarding={() => setOnboardingMode('manual')}
               />

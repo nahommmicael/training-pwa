@@ -199,14 +199,14 @@ export const NumberPadSheet: React.FC<NumberPadSheetProps> = ({
           <button
             type="button"
             onClick={onClose}
-            className="h-13 py-3.5 rounded-2xl bg-surface-2 text-[16px] font-medium text-white active:bg-surface-3"
+            className="h-14 py-3.5 rounded-2xl bg-surface-2 text-[16px] font-medium text-white active:bg-surface-3"
           >
             Abbrechen
           </button>
           <button
             type="button"
             onClick={handleSave}
-            className="h-13 py-3.5 rounded-2xl bg-accent-blue text-[16px] font-semibold text-white active:opacity-90"
+            className="h-14 py-3.5 rounded-2xl bg-accent-blue text-[16px] font-semibold text-white active:opacity-90"
           >
             Übernehmen
           </button>
