@@ -16,6 +16,7 @@ import {
 } from 'lucide-react';
 import { ModalSheet } from '../ui/ModalSheet';
 import {
+  isLightStone,
   STONE_LABELS,
   STONE_LABELS_EN,
   STONE_ORDER,
@@ -451,7 +452,9 @@ export const OnboardingFlow: React.FC<OnboardingFlowProps> = ({
                       onClick={() => onSelectStone(id)}
                       className={`app-stone-tile relative flex flex-col justify-between min-h-[108px] rounded-[20px] p-3.5 text-left transition-all active:scale-[0.98] ${
                         active
-                          ? 'ring-2 ring-white/90 shadow-[0_12px_30px_rgba(0,0,0,0.48)]'
+                          ? isLightStone(id)
+                            ? 'ring-2 ring-black/70 shadow-[0_12px_30px_rgba(0,0,0,0.48)]'
+                            : 'ring-2 ring-white/90 shadow-[0_12px_30px_rgba(0,0,0,0.48)]'
                           : 'border border-white/[0.12] opacity-85 hover:opacity-100'
                       }`}
                     >
@@ -465,10 +468,18 @@ export const OnboardingFlow: React.FC<OnboardingFlowProps> = ({
                         </span>
                       </div>
                       <div>
-                        <span className="block text-[15px] font-semibold text-white drop-shadow">
+                        <span
+                          className={`block text-[15px] font-semibold drop-shadow ${
+                            isLightStone(id) ? 'text-[#241d18]' : 'text-white'
+                          }`}
+                        >
                           {stoneLabels[id]}
                         </span>
-                        <span className="block text-[11.5px] text-white/75 drop-shadow">
+                        <span
+                          className={`block text-[11.5px] drop-shadow ${
+                            isLightStone(id) ? 'text-[rgba(36,29,24,0.72)]' : 'text-white/75'
+                          }`}
+                        >
                           {STONE_SUBTITLES[id]}
                         </span>
                       </div>
@@ -490,7 +501,7 @@ export const OnboardingFlow: React.FC<OnboardingFlowProps> = ({
                   label={m.onboarding.bodyViewLabel}
                   role="group"
                   className="relative grid grid-cols-3 rounded-full border border-white/[0.09] bg-white/[0.04] p-1"
-                  pillClassName="absolute top-1 bottom-1 left-1 w-[calc((100%-8px)/3)] rounded-full"
+                  pillClassName="absolute top-1 bottom-1 left-1 w-[calc((100%-8px)/3)] rounded-full segment-pill-inset"
                   pillStyle={{
                 backgroundColor: 'var(--app-action)',
                     }}>
@@ -1023,7 +1034,7 @@ function WeekdayPicker({
       )}
 
       {d.kind !== 'free' && d.days.length > 0 && d.frequency > 0 && d.days.length !== d.frequency && (
-        <p className="text-[12px] text-amber-300/90">
+        <p className="text-[12px] text-status-warn/90">
           Du hast {d.days.length} von {d.frequency} Tagen gewählt. Passe die Auswahl oder die
           Häufigkeit an.
         </p>
@@ -1234,7 +1245,7 @@ function WeekStep({
       ) : (
         (unsupported || d.days.length > 0) &&
         issue && (
-          <p className="rounded-2xl border border-white/[0.08] bg-white/[0.04] px-3.5 py-2.5 text-[13px] text-amber-200/90">
+          <p className="rounded-2xl border border-white/[0.08] bg-white/[0.04] px-3.5 py-2.5 text-[13px] text-status-warn/90">
             {issue}
           </p>
         )
@@ -1400,7 +1411,7 @@ function GearStep({
               {gear[key][0]}
             </span>
             {(excluded || (value && value !== 'Vorhanden')) && (
-              <span className="block text-[12px] text-amber-300/90">
+              <span className="block text-[12px] text-status-warn/90">
                 {excluded ? 'Persönlicher Ausschluss' : value}
               </span>
             )}
@@ -1546,7 +1557,7 @@ function ReplacementStep({
               {c.options.length === 1 ? ` · ${gear[machine(c.options[0])]?.[0] ?? ''}` : ''}
             </button>
           ) : (
-            <p className="text-[13px] text-amber-200/90">
+            <p className="text-[13px] text-status-warn/90">
               {c.id === 'lat_machine'
                 ? 'Für den vertikalen Zug fehlt eine geeignete Latzugmaschine oder ein Kabelzug mit passendem Griff.'
                 : 'Kein geprüfter Ersatz verfügbar.'}
@@ -1709,15 +1720,15 @@ function SummaryStep({
       )}
 
       {problem ? (
-        <p className="rounded-2xl border border-white/[0.08] bg-white/[0.04] px-3.5 py-2.5 text-[13px] text-amber-200/90">
+        <p className="rounded-2xl border border-white/[0.08] bg-white/[0.04] px-3.5 py-2.5 text-[13px] text-status-warn/90">
           {problem}
         </p>
       ) : !d.experience ? (
-        <p className="rounded-2xl border border-white/[0.08] bg-white/[0.04] px-3.5 py-2.5 text-[13px] text-amber-200/90">
+        <p className="rounded-2xl border border-white/[0.08] bg-white/[0.04] px-3.5 py-2.5 text-[13px] text-status-warn/90">
           Wähle unter „Erfahrung“, wie du zuletzt trainiert hast.
         </p>
       ) : openDevices.length > 0 ? (
-        <p className="rounded-2xl border border-white/[0.08] bg-white/[0.04] px-3.5 py-2.5 text-[13px] text-amber-200/90">
+        <p className="rounded-2xl border border-white/[0.08] bg-white/[0.04] px-3.5 py-2.5 text-[13px] text-status-warn/90">
           Noch offen: {openDevices.map((k) => gear[k][0]).join(', ')}
         </p>
       ) : (
@@ -1794,7 +1805,7 @@ function UnitAccordion({
                 </span>
                 <div className="flex-1 min-w-0">
                   {isConflict && (
-                    <span className="block text-[11px] font-semibold text-amber-300">
+                    <span className="block text-[11px] font-semibold text-status-warn">
                       Noch offen
                     </span>
                   )}
@@ -1912,7 +1923,7 @@ function ResultStep({
       </div>
 
       {issue && (
-        <p className="rounded-2xl border border-amber-400/25 bg-amber-400/10 px-3.5 py-2.5 text-[13px] text-amber-200">
+        <p className="rounded-2xl border border-status-warn/25 bg-status-warn/10 px-3.5 py-2.5 text-[13px] text-status-warn">
           {issue}
         </p>
       )}
@@ -2564,7 +2575,7 @@ function SwapAlternativeSheet({
                       </p>
                     )}
                     {focusNotes[altId] && (
-                      <p className="text-[12px] text-amber-200/90 mt-1">{focusNotes[altId]}</p>
+                      <p className="text-[12px] text-status-warn/90 mt-1">{focusNotes[altId]}</p>
                     )}
                   </div>
 
@@ -2604,7 +2615,7 @@ function SwapAlternativeSheet({
           </div>
         ) : (
           isGuided && (
-            <p className="text-[13px] text-amber-200/90">
+            <p className="text-[13px] text-status-warn/90">
               Für diesen Platz ist aktuell keine geeignete Alternative bestätigt.
             </p>
           )

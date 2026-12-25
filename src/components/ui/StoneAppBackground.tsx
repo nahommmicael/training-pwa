@@ -21,6 +21,9 @@ export const STONE_LABELS_EN: Record<StoneTheme, string> = {
 
 export const STONE_ORDER: readonly StoneTheme[] = ['graphite', 'blue', 'beige', 'rose'];
 
+const LIGHT_STONES: ReadonlySet<StoneTheme> = new Set<StoneTheme>(['beige', 'rose']);
+export const isLightStone = (stone: StoneTheme) => LIGHT_STONES.has(stone);
+
 const STORAGE_KEY = 'app-stone-theme';
 
 export function loadStoneTheme(): StoneTheme {
@@ -140,14 +143,25 @@ export const StoneThemeSheet: React.FC<{
                 onClick={() => onSelect(id)}
                 className={`app-stone-tile relative flex min-h-[76px] items-end justify-between rounded-[18px] p-3 text-left transition-transform active:scale-[0.98] ${
                   active
-                    ? 'ring-2 ring-white/85 shadow-[0_8px_24px_rgba(0,0,0,0.45)]'
+                    ? isLightStone(id)
+                      ? 'ring-2 ring-black/70 shadow-[0_8px_24px_rgba(0,0,0,0.45)]'
+                      : 'ring-2 ring-white/85 shadow-[0_8px_24px_rgba(0,0,0,0.45)]'
                     : 'border border-white/10'
                 }`}
               >
-                <span className="text-[14px] font-semibold text-white drop-shadow">
+                <span
+                  className={`text-[14px] font-semibold drop-shadow ${
+                    isLightStone(id) ? 'text-[#241d18]' : 'text-white'
+                  }`}
+                >
                   {labels[id]}
                 </span>
-                {active && <Check className="h-4 w-4 text-white drop-shadow" strokeWidth={2.6} />}
+                {active && (
+                  <Check
+                    className={`h-4 w-4 drop-shadow ${isLightStone(id) ? 'text-[#241d18]' : 'text-white'}`}
+                    strokeWidth={2.6}
+                  />
+                )}
               </button>
             );
           })}

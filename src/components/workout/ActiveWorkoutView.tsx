@@ -655,7 +655,7 @@ export const ActiveWorkoutView: React.FC<ActiveWorkoutViewProps> = ({
     active.sessionMode === 'express'
       ? { label: m.workout.express, className: 'bg-[rgba(var(--app-action-rgb,126,178,232),0.15)] text-[var(--app-action,#7eb2e8)]' }
       : active.sessionMode === 'low_sleep' || active.lowSleepMode
-        ? { label: m.workout.lowSleep, className: 'bg-accent-amber/15 text-accent-amber' }
+        ? { label: m.workout.lowSleep, className: 'bg-status-warn/15 text-status-warn' }
         : null;
 
   const addExerciseToSession = async (ex: Exercise) => {
@@ -813,7 +813,7 @@ export const ActiveWorkoutView: React.FC<ActiveWorkoutViewProps> = ({
                   <Check className="h-3 w-3" strokeWidth={2.5} />
                 )}
                 {isSwapped && (
-                  <span className="h-1.5 w-1.5 rounded-full bg-accent-amber" />
+                  <span className="h-1.5 w-1.5 rounded-full bg-status-warn" />
                 )}
               </button>
               {exState.supersetWithNext && (
@@ -850,7 +850,7 @@ export const ActiveWorkoutView: React.FC<ActiveWorkoutViewProps> = ({
                 </span>
               )}
               {currentExercise.weightUnit === 'assisted' && (
-                <span className="rounded-full bg-accent-amber/15 px-2 py-0.5 text-[10px] font-medium text-accent-amber">
+                <span className="rounded-full bg-status-warn/15 px-2 py-0.5 text-[10px] font-medium text-status-warn">
                   {m.workout.assisted}
                 </span>
               )}
@@ -896,7 +896,7 @@ export const ActiveWorkoutView: React.FC<ActiveWorkoutViewProps> = ({
               onClick={() => setSwapOpen(true)}
               className="h-9 px-3 rounded-full bg-white/[0.07] border border-white/[0.09] text-[12px] font-medium text-white flex items-center gap-1 active:bg-white/[0.14]"
             >
-              <ArrowLeftRight className="h-3.5 w-3.5 text-accent-amber" />
+              <ArrowLeftRight className="h-3.5 w-3.5 text-status-warn" />
               {m.workout.busy}
             </button>
           </div>
@@ -965,7 +965,7 @@ export const ActiveWorkoutView: React.FC<ActiveWorkoutViewProps> = ({
                       ? 'bg-accent-green/15 text-accent-green'
                       : progression.status === 'first_time'
                         ? 'bg-white/[0.08] border border-white/[0.1] text-white/80'
-                        : 'bg-accent-amber/15 text-accent-amber'
+                        : 'bg-status-warn/15 text-status-warn'
                   }`}
                 >
                   {progression.status === 'increase_weight' ? '↑ ' : ''}
@@ -979,7 +979,7 @@ export const ActiveWorkoutView: React.FC<ActiveWorkoutViewProps> = ({
               </p>
             )}
             {progression.isPlateau && (
-              <p className="text-[12px] text-accent-amber flex items-center gap-1.5 pt-0.5">
+              <p className="text-[12px] text-status-warn flex items-center gap-1.5 pt-0.5">
                 <AlertCircle className="h-3.5 w-3.5 shrink-0" />
                 {m.workout.plateauHint}
               </p>
@@ -1324,7 +1324,7 @@ export const ActiveWorkoutView: React.FC<ActiveWorkoutViewProps> = ({
                 <button
                   type="button"
                   onClick={() => reduceFollowingSetsWeight(set.id)}
-                  className="w-full rounded-2xl bg-accent-amber/12 px-3.5 py-2.5 text-[12px] font-medium text-accent-amber flex items-center justify-between gap-2 active:bg-accent-amber/20"
+                  className="w-full rounded-2xl bg-status-warn/12 px-3.5 py-2.5 text-[12px] font-medium text-status-warn flex items-center justify-between gap-2 active:bg-status-warn/20"
                 >
                   <span>
                     {m.workout.underTarget} ({set.reps} &lt; {currentItem.minReps}{' '}
@@ -1359,7 +1359,7 @@ export const ActiveWorkoutView: React.FC<ActiveWorkoutViewProps> = ({
                   <button
                     type="button"
                     onClick={() => markLimitAndBoostRest(set.id, false)}
-                    className="rounded-2xl bg-white/[0.06] border border-white/[0.09] px-3 py-2 text-[12px] font-medium text-accent-amber flex items-center justify-center gap-1 active:bg-white/[0.12]"
+                    className="rounded-2xl bg-white/[0.06] border border-white/[0.09] px-3 py-2 text-[12px] font-medium text-status-warn flex items-center justify-center gap-1 active:bg-white/[0.12]"
                   >
                     <span>{m.workout.rirLimit}</span>
                     <span className="font-semibold">({m.workout.plus30sRest})</span>
@@ -1440,14 +1440,14 @@ export const ActiveWorkoutView: React.FC<ActiveWorkoutViewProps> = ({
             onClick={() => selectExercise(smartNextExerciseIdx)}
             className={`pointer-events-auto mx-auto max-w-md w-full rounded-[22px] border px-4 py-3 flex items-center justify-between active:scale-[0.99] shadow-[0_10px_30px_rgba(0,0,0,0.5)] ${
               isReturningToSkipped
-                ? 'bg-accent-amber/15 border-accent-amber/25 backdrop-blur-xl'
+                ? 'bg-status-warn/15 border-status-warn/25 backdrop-blur-xl'
                 : 'bg-[#122618]/90 border-accent-green/25 backdrop-blur-xl'
             }`}
           >
             <div className="text-left min-w-0">
               <p
                 className={`text-[12px] font-semibold ${
-                  isReturningToSkipped ? 'text-accent-amber' : 'text-accent-green'
+                  isReturningToSkipped ? 'text-status-warn' : 'text-accent-green'
                 }`}
               >
                 {isReturningToSkipped
@@ -1472,7 +1472,7 @@ export const ActiveWorkoutView: React.FC<ActiveWorkoutViewProps> = ({
             </div>
             <ArrowRight
               className={`h-5 w-5 shrink-0 ${
-                isReturningToSkipped ? 'text-accent-amber' : 'text-accent-green'
+                isReturningToSkipped ? 'text-status-warn' : 'text-accent-green'
               }`}
             />
           </button>

@@ -10,6 +10,8 @@
   --app-base: #08090c;
   --app-action: #7eb2e8;
   --app-action-rgb: 126, 178, 232;
+  --status-warn: #ff9f0a;
+  --status-warn-rgb: 255, 159, 10;
   --rock: #59595d;
   --shade: #1e1e21;
 }
@@ -19,6 +21,8 @@
   --shade: #1e1e21;
   --app-action: #7eb2e8;
   --app-action-rgb: 126, 178, 232;
+  --status-warn: #ff9f0a;
+  --status-warn-rgb: 255, 159, 10;
 }
 
 [data-stone='blue'] {
@@ -26,6 +30,8 @@
   --shade: #25244c;
   --app-action: #64b5ff;
   --app-action-rgb: 100, 181, 255;
+  --status-warn: #fbbf24;
+  --status-warn-rgb: 251, 191, 36;
 }
 
 [data-stone='beige'] {
@@ -33,6 +39,8 @@
   --shade: #584e47;
   --app-action: #e8caa2;
   --app-action-rgb: 232, 202, 162;
+  --status-warn: #e07b2f;
+  --status-warn-rgb: 224, 123, 47;
 }
 
 [data-stone='rose'] {
@@ -40,6 +48,8 @@
   --shade: #5a4449;
   --app-action: #e7b6c8;
   --app-action-rgb: 231, 182, 200;
+  --status-warn: #e0704b;
+  --status-warn-rgb: 224, 112, 75;
 }
 
 .app-stone-bg {
@@ -424,13 +434,13 @@ button {
   animation: cardCascadeIn 260ms var(--apple-spring) 0ms backwards;
 }
 .cascade-2 {
-  animation: cardCascadeIn 260ms var(--apple-spring) 0ms backwards;
+  animation: cardCascadeIn 260ms var(--apple-spring) 30ms backwards;
 }
 .cascade-3 {
-  animation: cardCascadeIn 260ms var(--apple-spring) 20ms backwards;
+  animation: cardCascadeIn 260ms var(--apple-spring) 55ms backwards;
 }
 .cascade-4 {
-  animation: cardCascadeIn 260ms var(--apple-spring) 30ms backwards;
+  animation: cardCascadeIn 260ms var(--apple-spring) 75ms backwards;
 }
 
 @keyframes appleBlurResolve {
@@ -528,6 +538,15 @@ button {
   pointer-events: none;
   transition: background-color 140ms ease, filter 120ms ease, scale 120ms ease !important;
   transform-origin: center;
+}
+.segment-pill-inset {
+  box-shadow: inset 0 -1px 0 rgba(0, 0, 0, 0.16);
+}
+[data-stone='beige'] .segment-pill-inset {
+  box-shadow: inset 0 -1px 0 rgba(0, 0, 0, 0.3);
+}
+[data-stone='rose'] .segment-pill-inset {
+  box-shadow: inset 0 -1px 0 rgba(0, 0, 0, 0.18);
 }
 .sliding-segment-control[data-grabbed=true] .sliding-segment-pill {
   scale: 1.045;

@@ -442,12 +442,12 @@ export const PlanAndDataView: React.FC<PlanAndDataViewProps> = ({
       </header>
 
       {statusMessage && (
-        <div className="rounded-2xl bg-accent-blue/15 px-4 py-3 text-[13px] text-white flex items-center justify-between">
+        <div className="rounded-2xl bg-app-action/15 px-4 py-3 text-[13px] text-white flex items-center justify-between">
           <span>{statusMessage}</span>
           <button
             type="button"
             onClick={() => setStatusMessage(null)}
-            className="text-[12px] font-semibold text-accent-blue ml-2"
+            className="text-[12px] font-semibold text-app-action ml-2"
           >
             OK
           </button>
@@ -596,7 +596,7 @@ export const PlanAndDataView: React.FC<PlanAndDataViewProps> = ({
             label={m.settings.languageLabel}
             role="group"
             className="relative grid grid-cols-2 rounded-full bg-white/[0.06] p-0.5"
-            pillClassName="absolute top-0.5 bottom-0.5 left-0.5 w-[calc((100%-4px)/2)] rounded-full"
+            pillClassName="absolute top-0.5 bottom-0.5 left-0.5 w-[calc((100%-4px)/2)] rounded-full segment-pill-inset"
             pillStyle={{
                 backgroundColor: 'var(--app-action)',
               }}>
@@ -1336,7 +1336,7 @@ export const PlanAndDataView: React.FC<PlanAndDataViewProps> = ({
                       <div className="relative h-9 rounded-xl bg-white/[0.06] border border-white/[0.09] px-3 flex items-center justify-between gap-2">
                         <span
                           className={`text-[12.5px] truncate ${
-                            matchedEx ? 'text-white' : 'text-amber-300'
+                            matchedEx ? 'text-white' : 'text-status-warn'
                           }`}
                         >
                           {matchedEx

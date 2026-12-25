@@ -13,6 +13,7 @@ import {
   balance,
   band,
   bins,
+  recoveryBand,
   regions,
   type Area,
   type Period,
@@ -338,7 +339,7 @@ export function MuscleAtlas({
     };
   }, [profile, summary.hasData, list]);
   return (
-    <section ref={panel} className="panel atlas-card">
+    <section ref={panel} className="panel apple-surface atlas-card" data-mode={mode}>
       <div className="between">
         <h2>{isEn ? 'Muscle Atlas' : 'Muskelatlas'}</h2>
         <button
@@ -392,21 +393,20 @@ export function MuscleAtlas({
                 )}
               </span>
               {(() => {
-                const lvl = band(row.sets, period, days);
-                const tierAttr = lvl > 0 ? String(lvl) : row.involved > 0 ? 'sub' : '0';
+                const lvl = mode === 'recovery' ? recoveryBand(readiness?.[row.id]?.readiness ?? 100) : band(row.sets, period, days);
+                const tierAttr = lvl > 0 ? String(lvl) : mode === 'recovery' && lvl >= 0 ? '0' : row.involved > 0 ? 'sub' : '0';
+                const bg =
+                  mode === 'recovery'
+                    ? 'var(--rec-' + lvl + ')'
+                    : lvl > 0
+                      ? 'var(--atlas-' + lvl + ')'
+                      : row.involved > 0
+                        ? 'var(--atlas-sub)'
+                        : 'var(--atlas-0)';
                 return (
                   <span className="region-value" data-tier={tierAttr}>
-                    <i
-                      style={{
-                        background:
-                          lvl > 0
-                            ? 'var(--atlas-' + lvl + ')'
-                            : row.involved > 0
-                              ? 'var(--atlas-sub)'
-                              : 'var(--atlas-0)',
-                      }}
-                    />
-                    {!summary.hasData || (!row.sets && gaps) ? '–' : row.sets}
+                    <i style={{ background: bg }} />
+                    {!summary.hasData || (!row.sets && gaps) ? '–' : mode === 'recovery' ? Math.round(readiness?.[row.id]?.readiness ?? 100) + ' %' : row.sets}
                   </span>
                 );
               })()}
@@ -440,9 +440,14 @@ export function MuscleAtlas({
               <div className="atlas-key-ticks">
                 {[0, ...limits].map((n, i) => (
                   <span key={n} data-tier={i}>
-                    <i style={{ background: 'var(--atlas-' + i + ')' }} />
+                    <i
+                      style={{
+                        background:
+                          mode === 'recovery' ? 'var(--rec-' + i + ')' : 'var(--atlas-' + i + ')',
+                      }}
+                    />
                     {mode === 'recovery'
-                      ? ['Frisch', 'Leicht', 'Mittel', 'Müde', 'Belegt'][i]
+                      ? ['Belegt', 'Müde', 'Regenerierend', 'Bereit', 'Frisch'][i]
                       : i === 0
                         ? gaps
                           ? '–'

@@ -467,7 +467,7 @@ export const ProgressView: React.FC<ProgressViewProps> = ({
           <section className="apple-surface rounded-[24px] p-4 space-y-3.5 cascade-2">
             <div className="flex items-start justify-between gap-2">
               <div>
-                <p className="text-[12px] font-medium text-accent-blue">
+                <p className="text-[12px] font-medium text-app-action">
                   Dein Kraft-Level ({formatWeight(userBw)} kg Maßstab)
                 </p>
                 <div className="mt-1 flex items-center gap-2">
@@ -629,7 +629,7 @@ export const ProgressView: React.FC<ProgressViewProps> = ({
           <section className="apple-surface rounded-[24px] p-4 space-y-3 cascade-4">
             <div className="flex items-start justify-between gap-2">
               <div>
-                <p className="text-[12px] font-medium text-accent-blue">Recomp-Radar</p>
+                <p className="text-[12px] font-medium text-app-action">Recomp-Radar</p>
                 <h2 className="mt-0.5 text-[17px] font-semibold text-white">
                   {recompEval.title}
                 </h2>
@@ -706,7 +706,7 @@ export const ProgressView: React.FC<ProgressViewProps> = ({
             <section className="apple-surface rounded-[24px] p-4 space-y-3">
               <div className="flex items-center justify-between gap-2">
                 <div>
-                  <p className="text-[12px] font-medium text-accent-blue">
+                  <p className="text-[12px] font-medium text-app-action">
                     {isEn ? 'Overall strength' : 'Gesamt-Kraftlevel'}
                   </p>
                   <p className="mt-1 text-[20px] font-bold text-white">
@@ -879,7 +879,7 @@ export const ProgressView: React.FC<ProgressViewProps> = ({
                       </div>
 
                       {exPlateau && (
-                        <div className="rounded-2xl bg-accent-amber/12 px-3.5 py-2.5 text-[12px] text-accent-amber flex items-center gap-2">
+                        <div className="rounded-2xl bg-status-warn/12 px-3.5 py-2.5 text-[12px] text-status-warn flex items-center gap-2">
                           <AlertCircle className="h-4 w-4 shrink-0" />
                           {isEn
                             ? '3 sessions without weight or rep progression.'

@@ -734,7 +734,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
       {showInstallHint && (
         <div className="apple-surface rounded-[22px] p-3.5 flex items-start justify-between gap-3">
           <div className="flex items-start gap-2.5">
-            <Share className="mt-0.5 h-4 w-4 text-accent-blue shrink-0" strokeWidth={2} />
+            <Share className="mt-0.5 h-4 w-4 text-app-action shrink-0" strokeWidth={2} />
             <div>
               <p className="text-[14px] font-medium text-white">
                 Als App auf dein iPhone legen
@@ -764,10 +764,10 @@ export const HomeView: React.FC<HomeViewProps> = ({
           type="button"
           onClick={handleBackup}
           disabled={backupBusy}
-          className="w-full rounded-[20px] bg-accent-blue/12 px-4 py-3 flex items-center justify-between active:scale-[0.99] transition-transform"
+          className="w-full rounded-[20px] bg-app-action/12 px-4 py-3 flex items-center justify-between active:scale-[0.99] transition-transform"
         >
           <div className="flex items-center gap-2.5 text-left">
-            <Download className="h-4 w-4 text-accent-blue shrink-0" />
+            <Download className="h-4 w-4 text-app-action shrink-0" />
             <div>
               <p className="text-[13px] font-medium text-white">
                 Wochen-Backup empfohlen ({settings.workoutsSinceBackup} neue Trainings)
@@ -777,7 +777,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
               </p>
             </div>
           </div>
-          <ArrowRight className="h-4 w-4 text-accent-blue shrink-0" />
+          <ArrowRight className="h-4 w-4 text-app-action shrink-0" />
         </button>
       )}
 
@@ -787,7 +787,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
         timeRecovery.suggestedTemplate && (
           <div className="apple-surface rounded-[22px] p-3.5 flex items-center justify-between gap-3">
             <div className="flex items-start gap-2.5 min-w-0">
-              <Clock className="h-4 w-4 text-accent-amber shrink-0 mt-0.5" />
+              <Clock className="h-4 w-4 text-status-warn shrink-0 mt-0.5" />
               <div className="min-w-0">
                 <p className="text-[13px] font-semibold text-white">
                   {timeRecovery.headline}
@@ -1063,7 +1063,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
               onClick={() => setSessionMode('low_sleep')}
               className={`relative z-10 min-h-[44px] rounded-full text-[12px] font-semibold flex items-center justify-center gap-1 transition-colors ${
                 sessionMode === 'low_sleep'
-                  ? 'text-accent-amber'
+                  ? 'text-status-warn'
                   : 'text-ink-secondary'
               }`}
             >
@@ -1208,7 +1208,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
           {/* Time-Aware Systemic Recovery Note (< 18h since last session, non-blocking) */}
           {timeRecovery.kind === 'too_soon_after_session' && (
             <div className="rounded-2xl bg-black/40 px-3.5 py-2.5 flex items-start gap-2.5">
-              <Clock className="h-4 w-4 text-accent-amber shrink-0 mt-0.5" />
+              <Clock className="h-4 w-4 text-status-warn shrink-0 mt-0.5" />
               <div className="min-w-0">
                 <p className="text-[13px] font-medium text-white">{timeRecovery.headline}</p>
                 <p className="text-[11px] text-ink-secondary leading-snug mt-0.5">
@@ -1454,7 +1454,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
               </p>
             ) : (
               <div className="flex items-center justify-between gap-3 rounded-2xl bg-black/40 px-3.5 py-2.5">
-                <p className="text-[12px] text-accent-amber leading-snug">
+                <p className="text-[12px] text-status-warn leading-snug">
                   {schedule.balance.hasBackToBackSameCategory
                     ? language === 'en'
                       ? 'Same muscle group on 2 consecutive days'
@@ -1556,7 +1556,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
                 <button
                   type="button"
                   onClick={() => void handleDominoShiftToday()}
-                  className="inline-flex items-center gap-1.5 text-[13px] font-medium text-accent-blue active:opacity-70"
+                  className="inline-flex items-center gap-1.5 text-[13px] font-medium text-app-action active:opacity-70"
                 >
                   <CalendarClock className="h-3.5 w-3.5" />
                   {language === 'en' ? 'Move today to tomorrow' : 'Heute auf morgen schieben'}

@@ -3,7 +3,7 @@ import { ChevronLeft, ChevronRight, Rotate3D } from 'lucide-react';
 import { useAtlas } from './ui';
 // 2D-Ansicht (./Anatomy.tsx) bewusst im Repo behalten, aber in der Haupt-App
 // pausiert, um ein kurzes 2D->3D-Aufploppen beim Wechseln zu Verlauf zu vermeiden.
-import { band, regionKeys, type Region, type Period, type Summary } from './data';
+import { band, recoveryBand, regionKeys, type Region, type Period, type Summary } from './data';
 import type { renderAtlas } from './atlasRenderer';
 
 type Props = {
@@ -32,9 +32,9 @@ export function AtlasView({
   const levels = regionKeys
     .map((id) => {
       if (mode === 'recovery' && readiness) {
-        // Frische (hohe Readiness) -> kühl = niedriger Level; Ermüdung -> warm = höherer Level.
-        const value = readiness[id]?.readiness ?? 100;
-        return Math.max(0, Math.min(4, Math.round((100 - value) / 25)));
+        // Frische (hohe Readiness) -> kühles Frisch-Grün = hoher Level (4);
+        // Ermüdung -> warmes Kupfer = niedriger Level (0).
+        return recoveryBand(readiness[id]?.readiness ?? 100);
       }
       return band(summary.rows.find((row) => row.id === id)!.sets, period, days);
     })
@@ -69,8 +69,8 @@ export function AtlasView({
     };
   }, [female]);
   useEffect(() => {
-    engine?.paint(levels.split('').map(Number), phase, secondary.split('').map(Number));
-  }, [engine, levels, secondary, phase]);
+    engine?.paint(levels.split('').map(Number), phase, secondary.split('').map(Number), mode);
+  }, [engine, levels, secondary, phase, mode]);
   return (
     <>
       <div className="atlas-stage" data-live={!!engine && !failed}>

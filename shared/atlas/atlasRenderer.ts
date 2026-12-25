@@ -8,6 +8,10 @@ import { regionKeys, type Region } from './data';
 // 0 = cool matte stone, 0.15 = subtle secondary warmth,
 // 1 = deep ember red (0.34), 2 = thermal orange (0.58), 3 = solar amber (0.80), 4 = white-gold peak (1.0)
 const HEAT_BY_LEVEL = [0, 0.34, 0.58, 0.8, 1.0] as const;
+// Recovery nutzt bewusst eigene, von 0 verschiedene Stützwerte, damit Stufe 0
+// („Belegt“, Kupfer) gerendert wird und NICHT über step(0.01, heat) auf grauen
+// Basalt zurückfällt. Die Farben selbst kommen aus recoveryColor().
+const RECOVER_BY_LEVEL = [0.12, 0.32, 0.52, 0.72, 0.92] as const;
 const SUB_HEAT = 0.14;
 const ATLAS_SCALE = 92;
 
@@ -22,6 +26,10 @@ const CLAY_BY_STONE: Record<string, [number, number, number]> = {
 function readStoneTint(el: HTMLElement): [number, number, number] {
   const stone = el.closest('[data-stone]')?.getAttribute('data-stone') ?? 'graphite';
   return CLAY_BY_STONE[stone] ?? CLAY_BY_STONE.graphite;
+}
+
+function readRecBlue(el: HTMLElement): number {
+  return el.closest('[data-stone]')?.getAttribute('data-stone') === 'blue' ? 1 : 0;
 }
 
 const cachedBuffers: Partial<Record<'male' | 'female', Promise<ArrayBuffer>>> = {};
@@ -76,6 +84,21 @@ vec3 thermalColor(float h) {
   col = mix(col, c4, smoothstep(0.78, 1.00, h));
   return col;
 }
+
+// Ruhige, matte Erholungs-/Readiness-Palette. Deutlich gedämpfter als thermalColor,
+// damit ein komplett ausgeruhter Körper edel statt grell wirkt.
+vec3 recoveryColor(float h) {
+  vec3 c0 = vec3(0.659, 0.357, 0.235); // Stufe 0: Belegt (Kupfer)
+  vec3 c1 = vec3(0.788, 0.561, 0.322); // Stufe 1: Müde
+  vec3 c2 = vec3(0.467, 0.502, 0.541); // Stufe 2: Regenerierend
+  vec3 c3 = mix(vec3(0.373, 0.612, 0.549), vec3(0.310, 0.659, 0.529), recBlue); // Stufe 3: Bereit
+  vec3 c4 = mix(vec3(0.561, 0.839, 0.741), vec3(0.525, 0.851, 0.659), recBlue); // Stufe 4: Frisch
+  vec3 col = mix(c0, c1, smoothstep(0.08, 0.30, h));
+  col = mix(col, c2, smoothstep(0.30, 0.50, h));
+  col = mix(col, c3, smoothstep(0.50, 0.70, h));
+  col = mix(col, c4, smoothstep(0.70, 0.95, h));
+  return col;
+}
 `;
 
 export function renderAtlas(canvas: HTMLCanvasElement, female: boolean, fallback: () => void) {
@@ -101,6 +124,8 @@ export function renderAtlas(canvas: HTMLCanvasElement, female: boolean, fallback
       heats: { value: heats },
       time: { value: 2.5 },
       baseTint: { value: new T.Vector3(...initialTint) },
+      mode: { value: 0 },
+      recBlue: { value: readRecBlue(canvas) },
     },
     vertexShader: `
  attribute vec3 muscleIdx;
@@ -128,6 +153,8 @@ export function renderAtlas(canvas: HTMLCanvasElement, female: boolean, fallback
  }`,
     fragmentShader: `
  uniform vec3 baseTint;
+ uniform float mode;
+ uniform float recBlue;
  varying vec3 normalV;
  varying vec3 vObjPos;
  varying float vHeat;
@@ -181,31 +208,44 @@ export function renderAtlas(canvas: HTMLCanvasElement, female: boolean, fallback
   // Radiant inner-ember Heatmap Glow (luminous subsurface heat, never matte paint)
   if (vCoverage > 0.015) {
    float h = vHeat / vCoverage;
-   vec3 heatCol = thermalColor(h);
    float glowStrength = smoothstep(0.04, 1.0, h);
 
-   // Soft wide subsurface warmth bleeding into surrounding dark basalt
-   float haloMask = smoothstep(0.015, 0.90, vCoverage) * mix(0.55, 1.0, smoothstep(0.12, 0.34, h));
-   // Focused bright core at the heart of each trained muscle
-   float coreMask = pow(smoothstep(0.08, 1.0, vCoverage), 1.35);
+   if (mode > 0.5) {
+    // Ruhige Recovery-Palette: matte, gedämpfte Subsurface-Tönung ohne grellen Hot-Core.
+    vec3 heatCol = recoveryColor(h);
+    float haloMask = smoothstep(0.015, 0.90, vCoverage);
+    float coreMask = pow(smoothstep(0.08, 1.0, vCoverage), 1.35);
+    float sculptLift = 0.68 + 0.32 * keyWrap;
+    vec3 subsurfaceTint = heatCol * (0.12 + 0.10 * glowStrength) * haloMask * sculptLift;
+    vec3 innerEmissive = heatCol * (0.05 + 0.08 * pow(glowStrength, 1.05)) * coreMask * (0.76 + 0.24 * facing);
+    vec3 thermalRim = heatCol * fresnel * (0.04 + 0.08 * glowStrength) * haloMask;
+    surface = mix(surface, surface * 0.82 + subsurfaceTint, haloMask * 0.62) + innerEmissive + thermalRim;
+   } else {
+    vec3 heatCol = thermalColor(h);
 
-   // Warm incandescent core lift (shifts hottest centers toward glowing gold-white)
-   float hotCore = coreMask * pow(glowStrength, 1.35);
-   vec3 radiantCol = mix(heatCol, vec3(1.0, 0.95, 0.80), hotCore * 0.38);
+    // Soft wide subsurface warmth bleeding into surrounding dark basalt
+    float haloMask = smoothstep(0.015, 0.90, vCoverage) * mix(0.55, 1.0, smoothstep(0.12, 0.34, h));
+    // Focused bright core at the heart of each trained muscle
+    float coreMask = pow(smoothstep(0.08, 1.0, vCoverage), 1.35);
 
-   // Subtle subsurface tint + strong additive self-luminous emission
-   float sculptLift = 0.68 + 0.32 * keyWrap;
-   vec3 subsurfaceTint = heatCol * (0.16 + 0.24 * glowStrength) * haloMask * sculptLift;
-   vec3 innerEmissive = radiantCol * (0.28 + 0.72 * pow(glowStrength, 1.05)) * coreMask * (0.76 + 0.24 * facing);
+    // Warm incandescent core lift (shifts hottest centers toward glowing gold-white)
+    float hotCore = coreMask * pow(glowStrength, 1.35);
+    vec3 radiantCol = mix(heatCol, vec3(1.0, 0.95, 0.80), hotCore * 0.38);
 
-   // Luminous Fresnel rim halo wrapping heated muscle contours
-   vec3 thermalRim = heatCol * fresnel * (0.24 + 0.56 * glowStrength) * haloMask;
+    // Subtle subsurface tint + strong additive self-luminous emission
+    float sculptLift = 0.68 + 0.32 * keyWrap;
+    vec3 subsurfaceTint = heatCol * (0.16 + 0.24 * glowStrength) * haloMask * sculptLift;
+    vec3 innerEmissive = radiantCol * (0.28 + 0.72 * pow(glowStrength, 1.05)) * coreMask * (0.76 + 0.24 * facing);
 
-   // Blend smoothly over dark stone while preserving luminous glow intensity
-   surface = mix(surface, surface * 0.62 + subsurfaceTint, haloMask * 0.72) + innerEmissive + thermalRim;
+    // Luminous Fresnel rim halo wrapping heated muscle contours
+    vec3 thermalRim = heatCol * fresnel * (0.24 + 0.56 * glowStrength) * haloMask;
 
-   // Gentle highlight knee above 0.88 so bright cores glow richly without harsh clipping
-   surface = surface / (1.0 + max(surface - 0.88, 0.0) * 0.45);
+    // Blend smoothly over dark stone while preserving luminous glow intensity
+    surface = mix(surface, surface * 0.62 + subsurfaceTint, haloMask * 0.72) + innerEmissive + thermalRim;
+
+    // Gentle highlight knee above 0.88 so bright cores glow richly without harsh clipping
+    surface = surface / (1.0 + max(surface - 0.88, 0.0) * 0.45);
+   }
   }
 
   gl_FragColor = vec4(surface, 1.0);
@@ -294,6 +334,7 @@ export function renderAtlas(canvas: HTMLCanvasElement, female: boolean, fallback
     ? new MutationObserver(() => {
         const [r, g, b] = readStoneTint(canvas);
         mat.uniforms.baseTint.value.set(r, g, b);
+        mat.uniforms.recBlue.value = readRecBlue(canvas);
         request();
       })
     : null;
@@ -304,10 +345,11 @@ export function renderAtlas(canvas: HTMLCanvasElement, female: boolean, fallback
   canvas.addEventListener('webglcontextlost', fallback);
 
   return {
-    paint(levels: number[], phase: string, secondary?: number[]) {
+    paint(levels: number[], phase: string, secondary?: number[], mode?: 'volume' | 'recovery') {
+      mat.uniforms.mode.value = mode === 'recovery' ? 1 : 0;
       levels.forEach((v, i) => {
         const idx = i + 1;
-        if (v > 0) heats[idx] = HEAT_BY_LEVEL[v] ?? 0.34;
+        if (v > 0) heats[idx] = mode === 'recovery' ? (RECOVER_BY_LEVEL[v] ?? 0.12) : (HEAT_BY_LEVEL[v] ?? 0.34);
         else if (secondary?.[i]) heats[idx] = SUB_HEAT;
         else heats[idx] = 0;
       });

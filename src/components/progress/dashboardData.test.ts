@@ -11,7 +11,7 @@ import {
   symmetry,
 } from './dashboardData';
 import { SEED_EXERCISES } from '../../db/seedPlanV2';
-import { summarize, type Region } from '../../../shared/atlas/data';
+import { recoveryBand, summarize, type Region } from '../../../shared/atlas/data';
 import type { WorkoutLog } from '../../types/training';
 const ex = SEED_EXERCISES[0];
 const exercises = new Map([[ex.id, ex]]);
@@ -145,6 +145,23 @@ describe('Produktverlauf', () => {
     });
     expect(span.length).toBeGreaterThan(10);
     expect(span.length).toBeLessThan(95);
+  });
+});
+
+describe('recoveryBand', () => {
+  it('kehrt die Richtung um: 4 = frisch (100 %), 0 = belegt (0–24 %)', () => {
+    expect(recoveryBand(100)).toBe(4);
+    expect(recoveryBand(96)).toBe(4);
+    expect(recoveryBand(75)).toBe(3);
+    expect(recoveryBand(50)).toBe(2);
+    expect(recoveryBand(25)).toBe(1);
+    expect(recoveryBand(24)).toBe(1);
+    expect(recoveryBand(0)).toBe(0);
+  });
+
+  it('klemmt Ausreißer defensiv auf 0–100', () => {
+    expect(recoveryBand(120)).toBe(4);
+    expect(recoveryBand(-5)).toBe(0);
   });
 });
 

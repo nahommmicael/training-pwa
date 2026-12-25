@@ -76,6 +76,15 @@ export function band(sets: number, period: Period, actualDays?: number) {
   return bins(period, actualDays).filter((min) => sets >= min).length;
 }
 
+/**
+ * Readiness → Recovery-Farbband (0–4, Richtung umgekehrt zur Volumen-Heatmap):
+ * 4 = frisch (96–100 %), 0 = belegt (0–24 %).
+ * Eingabe wird defensiv auf 0–100 geklemmt.
+ */
+export function recoveryBand(readiness: number): number {
+  return Math.max(0, Math.min(4, Math.round(Math.max(0, Math.min(100, readiness)) / 25)));
+}
+
 const PUSH_REGIONS: Region[] = ['chest', 'front_delts', 'triceps'];
 const PULL_REGIONS: Region[] = ['lats', 'upper_back', 'rear_delts', 'traps', 'biceps'];
 const UPPER_EXTRA: Region[] = ['side_delts', 'forearms'];
