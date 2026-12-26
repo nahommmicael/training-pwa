@@ -29,6 +29,8 @@ type Props = {
   prestigeTier?: number;
   prestigeWaveKey?: number;
   veinIntensity?: number;
+  surfaceRoughness?: number;
+  surfaceContrast?: number;
   lang?: 'de' | 'en';
   onRotateSnap?: () => void;
 };
@@ -42,7 +44,9 @@ export function AtlasView({
   readiness,
   prestigeTier = 0,
   prestigeWaveKey = 0,
-  veinIntensity = 0.35,
+  veinIntensity = 0.25,
+  surfaceRoughness = 0.5,
+  surfaceContrast = 1.0,
   lang = 'de',
   onRotateSnap,
 }: Props) {
@@ -84,25 +88,31 @@ export function AtlasView({
     if (!el) return;
     if (el.closest('.sample')) return;
     let aborted = false,
-      view: ReturnType<typeof renderAtlas> | undefined;
+      view: ReturnType<typeof renderAtlas> | undefined,
+      retryTimer = 0;
     fail(false);
+    const scheduleQuietRetry = (delayMs: number) => {
+      if (aborted) return;
+      if (autoRetriesRef.current < 5) {
+        autoRetriesRef.current += 1;
+        window.clearTimeout(retryTimer);
+        retryTimer = window.setTimeout(() => {
+          if (!aborted) setRecoverKey((k) => k + 1);
+        }, delayMs);
+      } else {
+        fail(true);
+      }
+    };
     const fallback = () => {
       if (aborted) return;
-      if (!document.hidden && autoRetriesRef.current < 2) {
-        autoRetriesRef.current += 1;
-        setRecoverKey((k) => k + 1);
+      if (!document.hidden && autoRetriesRef.current < 3) {
+        scheduleQuietRetry(250 * (autoRetriesRef.current + 1));
         return;
       }
       fail(true);
     };
     const recreate = () => {
-      if (aborted) return;
-      if (autoRetriesRef.current < 4) {
-        autoRetriesRef.current += 1;
-        setRecoverKey((k) => k + 1);
-      } else {
-        fail(true);
-      }
+      scheduleQuietRetry(300);
     };
     import('./atlasRenderer')
       .then(({ renderAtlas }) => {
@@ -114,6 +124,7 @@ export function AtlasView({
       .catch(fallback);
     return () => {
       aborted = true;
+      window.clearTimeout(retryTimer);
       view?.dispose();
       ready(undefined);
     };
@@ -154,6 +165,9 @@ export function AtlasView({
   useEffect(() => {
     engine?.setVeinIntensity(veinIntensity);
   }, [engine, veinIntensity]);
+  useEffect(() => {
+    engine?.setSurface(surfaceRoughness, surfaceContrast);
+  }, [engine, surfaceRoughness, surfaceContrast]);
   const tierLevel = Math.min(4, Math.max(0, Math.round(prestigeTier)));
   return (
     <>

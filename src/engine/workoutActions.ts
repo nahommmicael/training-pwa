@@ -1,9 +1,22 @@
+import { markLocalStateDirty } from '../cloud/syncEngine';
 import { db } from '../db/database';
+import {
+  computeIntervalTotalMinutes,
+  estimateCardioLoad,
+  getCardioMachineName,
+  sanitizeCardioMetrics,
+  type ActiveCardioEntry,
+  type LoggedCardioEntry,
+  type PlannedCardioBlock,
+} from './cardio';
 import {
   calculateE1Rm,
   calculateEffectiveLoadKg,
   computeProgressionTarget,
+  getReferenceBodyweightKg,
+  resolveCalibrationProfile,
   roundToStep,
+  type CalibrationProfile,
 } from './progression';
 import { advanceQueueAfterCompletion } from './schedule';
 import type {
@@ -83,8 +96,17 @@ export function estimateWorkoutMinutes(
   >,
   sessionMode: SessionMode = 'normal',
   exercisesMap?: Map<string, Exercise>,
+  cardioBlocks?: PlannedCardioBlock[],
 ): number {
-  if (slots.length === 0) return 0;
+  const cardioMins = (cardioBlocks ?? []).reduce(
+    (sum, b) =>
+      sum +
+      (b.mode === 'intervals' && b.intervals
+        ? computeIntervalTotalMinutes(b.intervals)
+        : Math.max(0, b.targetMinutes || 0)),
+    0,
+  );
+  if (slots.length === 0) return Math.round(cardioMins);
 
   const planTargetSets = slots.map((s) => s.targetSets);
   let mins = 0;
@@ -120,17 +142,23 @@ export function estimateWorkoutMinutes(
     mins += workMin + restMin;
   }
 
-  return Math.max(5, Math.round(mins / 5) * 5);
+  return Math.max(5, Math.round((mins + cardioMins) / 5) * 5);
 }
 
 export function getLatestUserBodyweightKg(
   metrics: BodyMetric[],
-  female = false,
+  femaleOrForm: boolean | CalibrationProfile = false,
 ): number {
+  const profile =
+    typeof femaleOrForm === 'string'
+      ? femaleOrForm
+      : femaleOrForm
+        ? 'female'
+        : 'male';
   const withWeight = [...metrics]
-    .filter((m) => typeof m.weightKg === 'number' && m.weightKg > 35)
+    .filter((m) => typeof m.weightKg === 'number' && Number.isFinite(m.weightKg) && m.weightKg > 35)
     .sort((a, b) => b.date.localeCompare(a.date));
-  return withWeight[0]?.weightKg ?? (female ? 64 : 80);
+  return withWeight[0]?.weightKg ?? getReferenceBodyweightKg(profile);
 }
 
 export function getHistoryForExercise(
@@ -157,6 +185,7 @@ export function buildActiveSetsForExercise(params: {
   historyNewestFirst: LoggedExerciseEntry[];
   userBodyweightKg?: number;
   female?: boolean;
+  bodyForm?: CalibrationProfile;
   comebackMode?: boolean;
   startWeightOverrideKg?: number;
 }): ActiveSet[] {
@@ -166,11 +195,17 @@ export function buildActiveSetsForExercise(params: {
     minReps,
     maxReps,
     historyNewestFirst,
-    userBodyweightKg = 80,
+    userBodyweightKg,
     female = false,
+    bodyForm,
     comebackMode = false,
     startWeightOverrideKg,
   } = params;
+  const calibrationProfile = resolveCalibrationProfile({ bodyForm, female });
+  const resolvedBw =
+    userBodyweightKg !== undefined && Number.isFinite(userBodyweightKg) && userBodyweightKg > 35
+      ? userBodyweightKg
+      : getReferenceBodyweightKg(calibrationProfile);
   const prog = computeProgressionTarget({
     historyNewestFirst,
     targetSets,
@@ -179,8 +214,9 @@ export function buildActiveSetsForExercise(params: {
     stepKg: exercise.stepKg,
     weightUnit: exercise.weightUnit,
     defaultStartKg: exercise.defaultStartKg,
-    userBodyweightKg,
+    userBodyweightKg: resolvedBw,
     female,
+    bodyForm: calibrationProfile,
     primaryMuscle: exercise.primaryMuscle,
     isTimeBased: exercise.isTimeBased,
   });
@@ -218,6 +254,7 @@ export async function startWorkoutFromTemplate(params: {
   logs: WorkoutLog[];
   userBodyweightKg?: number;
   female?: boolean;
+  bodyForm?: CalibrationProfile;
 }): Promise<ActiveWorkout> {
   const {
     template,
@@ -225,9 +262,15 @@ export async function startWorkoutFromTemplate(params: {
     comebackMode = false,
     exercisesMap,
     logs,
-    userBodyweightKg = 80,
+    userBodyweightKg,
     female = false,
+    bodyForm,
   } = params;
+  const calibrationProfile = resolveCalibrationProfile({ bodyForm, female });
+  const resolvedBw =
+    userBodyweightKg !== undefined && Number.isFinite(userBodyweightKg) && userBodyweightKg > 35
+      ? userBodyweightKg
+      : getReferenceBodyweightKg(calibrationProfile);
 
   const planTargetSets = template.slots.map((s) => s.targetSets);
 
@@ -248,8 +291,9 @@ export async function startWorkoutFromTemplate(params: {
           minReps: slot.minReps,
           maxReps: slot.maxReps,
           historyNewestFirst,
-          userBodyweightKg,
+          userBodyweightKg: resolvedBw,
           female,
+          bodyForm: calibrationProfile,
           comebackMode,
         })
       : Array.from({ length: effectiveSets }, (_, i) => ({
@@ -287,6 +331,19 @@ export async function startWorkoutFromTemplate(params: {
     plan.units.some((unit) => unit.id === template.id)
       ? plan
       : undefined;
+  const activeCardio: ActiveCardioEntry[] = (template.cardioBlocks ?? []).map((b, idx) => ({
+    id: `ac_${Date.now()}_${idx}_${Math.random().toString(36).slice(2, 6)}`,
+    machineId: b.machineId,
+    mode: b.mode,
+    durationMinutes:
+      b.mode === 'intervals' && b.intervals
+        ? computeIntervalTotalMinutes(b.intervals)
+        : Math.max(1, b.targetMinutes || 15),
+    effort: b.effort ?? (b.mode === 'intervals' ? 'hard' : 'moderate'),
+    intervals: b.intervals ? { ...b.intervals } : undefined,
+    completed: false,
+  }));
+
   const active: ActiveWorkout = {
     profileId: owner?.activeProfileId,
     planId: currentPlan?.id,
@@ -300,6 +357,7 @@ export async function startWorkoutFromTemplate(params: {
     comebackMode,
     currentExerciseIndex: 0,
     exercises: activeExercises,
+    cardioEntries: activeCardio.length > 0 ? activeCardio : undefined,
     restTimer: null,
   };
 
@@ -447,6 +505,32 @@ export async function finishActiveWorkout(params: {
   const plannedSets = active.exercises.reduce((sum, ex) => sum + ex.sets.length, 0);
   const isPartial = totalSets > 0 && plannedSets > 0 && totalSets < plannedSets;
 
+  const lang = settings.language === 'en' ? 'en' : 'de';
+  const loggedCardio: LoggedCardioEntry[] = (active.cardioEntries ?? [])
+    .filter((c) => c.completed && c.durationMinutes > 0)
+    .map((c) => {
+      const cleanMetrics = sanitizeCardioMetrics(c.metrics);
+      const mins = Math.max(1, Math.round(c.durationMinutes));
+      return {
+        id: c.id,
+        machineId: c.machineId,
+        machineName: getCardioMachineName(c.machineId, lang),
+        mode: c.mode,
+        durationMinutes: mins,
+        effort: c.effort,
+        metrics: cleanMetrics,
+        intervals: c.intervals ? { ...c.intervals } : undefined,
+        estimatedLoad: estimateCardioLoad({
+          machineId: c.machineId,
+          mode: c.mode,
+          durationMinutes: mins,
+          effort: c.effort,
+          metrics: cleanMetrics,
+        }),
+      };
+    });
+
+  const shouldSaveLog = entries.length > 0 || loggedCardio.length > 0;
   const log: WorkoutLog = {
     id: `wl_${finishedAt}`,
     profileId: active.profileId ?? settings.activeProfileId,
@@ -464,6 +548,7 @@ export async function finishActiveWorkout(params: {
     plannedSets,
     isPartial,
     entries,
+    cardioEntries: loggedCardio.length > 0 ? loggedCardio : undefined,
   };
 
   const nextQueue = advanceQueueAfterCompletion(
@@ -478,20 +563,28 @@ export async function finishActiveWorkout(params: {
     'rw',
     [db.workoutLogs, db.activeWorkout, db.settings],
     async () => {
-      if (entries.length > 0) {
+      if (shouldSaveLog) {
         await db.workoutLogs.put(log);
       }
       await db.activeWorkout.delete('current');
+      const todayCompletedKey = (() => {
+        const d = new Date(finishedAt);
+        return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+      })();
       const updatedOverride = settings.weeklyOverride
         ? {
             ...settings.weeklyOverride,
             dayTemplates: settings.weeklyOverride.dayTemplates
               ? Object.fromEntries(
                   Object.entries(settings.weeklyOverride.dayTemplates).filter(
-                    ([k]) => k !== (() => {
-                      const d = new Date(finishedAt);
-                      return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-                    })(),
+                    ([k]) => k !== todayCompletedKey,
+                  ),
+                )
+              : undefined,
+            displacedTemplates: settings.weeklyOverride.displacedTemplates
+              ? Object.fromEntries(
+                  Object.entries(settings.weeklyOverride.displacedTemplates).filter(
+                    ([k]) => k !== todayCompletedKey,
                   ),
                 )
               : undefined,
@@ -505,14 +598,65 @@ export async function finishActiveWorkout(params: {
         hasCustomQueue: entries.length > 0 ? true : settings.hasCustomQueue,
         weeklyOverride: entries.length > 0 ? updatedOverride : settings.weeklyOverride,
         workoutsSinceBackup:
-          entries.length > 0
+          shouldSaveLog
             ? settings.workoutsSinceBackup + 1
             : settings.workoutsSinceBackup,
       });
     },
   );
+  if (shouldSaveLog) markLocalStateDirty(finishedAt);
 
   return { log, prs };
+}
+
+export async function logStandaloneCardioSession(params: {
+  entry: Omit<ActiveCardioEntry, 'completed' | 'completedAt'>;
+  settings: AppSettings;
+  lang?: 'de' | 'en';
+}): Promise<WorkoutLog> {
+  const { entry, settings, lang = settings.language === 'en' ? 'en' : 'de' } = params;
+  const finishedAt = Date.now();
+  const durationMinutes = Math.max(1, Math.round(entry.durationMinutes));
+  const durationSec = durationMinutes * 60;
+  const cleanMetrics = sanitizeCardioMetrics(entry.metrics);
+  const machineName = getCardioMachineName(entry.machineId, lang);
+
+  const loggedCardio: LoggedCardioEntry = {
+    id: entry.id || `cardio_${finishedAt}`,
+    machineId: entry.machineId,
+    machineName,
+    mode: entry.mode,
+    durationMinutes,
+    effort: entry.effort,
+    metrics: cleanMetrics,
+    intervals: entry.intervals ? { ...entry.intervals } : undefined,
+    estimatedLoad: estimateCardioLoad({
+      machineId: entry.machineId,
+      mode: entry.mode,
+      durationMinutes,
+      effort: entry.effort,
+      metrics: cleanMetrics,
+    }),
+  };
+
+  const log: WorkoutLog = {
+    id: `wl_cardio_${finishedAt}`,
+    profileId: settings.activeProfileId,
+    templateId: 'cardio_standalone',
+    templateTitle: `Cardio · ${machineName}`,
+    startedAt: finishedAt - durationSec * 1000,
+    finishedAt,
+    durationSec,
+    lowSleepMode: false,
+    totalVolumeKg: 0,
+    totalSets: 0,
+    entries: [],
+    cardioEntries: [loggedCardio],
+  };
+
+  await db.workoutLogs.put(log);
+  markLocalStateDirty(finishedAt);
+  return log;
 }
 
 export {

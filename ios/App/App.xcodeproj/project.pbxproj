@@ -7,6 +7,14 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		A7400000000000000000000B /* WorkoutActivityAttributes.swift in Sources */ = {isa = PBXBuildFile; fileRef = A74000000000000000000001 /* WorkoutActivityAttributes.swift */; };
+		A7400000000000000000000C /* WorkoutActivityAttributes.swift in Sources */ = {isa = PBXBuildFile; fileRef = A74000000000000000000001 /* WorkoutActivityAttributes.swift */; };
+		A7400000000000000000000D /* WorkoutLiveActivityPlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = A74000000000000000000002 /* WorkoutLiveActivityPlugin.swift */; };
+		A7400000000000000000000E /* WorkoutActivityWidget.swift in Sources */ = {isa = PBXBuildFile; fileRef = A74000000000000000000003 /* WorkoutActivityWidget.swift */; };
+		A7400000000000000000000F /* WorkoutActivityDisplay.swift in Sources */ = {isa = PBXBuildFile; fileRef = A74000000000000000000004 /* WorkoutActivityDisplay.swift */; };
+		A74000000000000000000010 /* WorkoutActivityTimer.swift in Sources */ = {isa = PBXBuildFile; fileRef = A74000000000000000000005 /* WorkoutActivityTimer.swift */; };
+		A74000000000000000000011 /* WorkoutLockScreenView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A74000000000000000000006 /* WorkoutLockScreenView.swift */; };
+		A74000000000000000000012 /* WorkoutActivityWidget.appex in Embed App Extensions */ = {isa = PBXBuildFile; fileRef = A74000000000000000000008 /* WorkoutActivityWidget.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 		2FAD9763203C412B000D30F8 /* config.xml in Resources */ = {isa = PBXBuildFile; fileRef = 2FAD9762203C412B000D30F8 /* config.xml */; };
 		4D22ABE92AF431CB00220026 /* CapApp-SPM in Frameworks */ = {isa = PBXBuildFile; productRef = 4D22ABE82AF431CB00220026 /* CapApp-SPM */; };
 		50379B232058CBB4000EE86E /* capacitor.config.json in Resources */ = {isa = PBXBuildFile; fileRef = 50379B222058CBB4000EE86E /* capacitor.config.json */; };
@@ -19,7 +27,39 @@
 		9575E849302683D7004C1ED7 /* SceneDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9575E848302683D5004C1ED7 /* SceneDelegate.swift */; };
 /* End PBXBuildFile section */
 
+/* Begin PBXContainerItemProxy section */
+		A74000000000000000000017 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 504EC2FC1FED79650016851F /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = A74000000000000000000019;
+			remoteInfo = WorkoutActivityWidget;
+		};
+/* End PBXContainerItemProxy section */
+
+/* Begin PBXCopyFilesBuildPhase section */
+		A74000000000000000000016 /* Embed App Extensions */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = "";
+			dstSubfolderSpec = 13;
+			files = (
+				A74000000000000000000012 /* WorkoutActivityWidget.appex in Embed App Extensions */,
+			);
+			name = "Embed App Extensions";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXCopyFilesBuildPhase section */
+
 /* Begin PBXFileReference section */
+		A74000000000000000000001 /* WorkoutActivityAttributes.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkoutActivityAttributes.swift; sourceTree = "<group>"; };
+		A74000000000000000000002 /* WorkoutLiveActivityPlugin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkoutLiveActivityPlugin.swift; sourceTree = "<group>"; };
+		A74000000000000000000003 /* WorkoutActivityWidget.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkoutActivityWidget.swift; sourceTree = "<group>"; };
+		A74000000000000000000004 /* WorkoutActivityDisplay.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkoutActivityDisplay.swift; sourceTree = "<group>"; };
+		A74000000000000000000005 /* WorkoutActivityTimer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkoutActivityTimer.swift; sourceTree = "<group>"; };
+		A74000000000000000000006 /* WorkoutLockScreenView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkoutLockScreenView.swift; sourceTree = "<group>"; };
+		A74000000000000000000007 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
+		A74000000000000000000008 /* WorkoutActivityWidget.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = WorkoutActivityWidget.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 		2FAD9762203C412B000D30F8 /* config.xml */ = {isa = PBXFileReference; lastKnownFileType = text.xml; path = config.xml; sourceTree = "<group>"; };
 		50379B222058CBB4000EE86E /* capacitor.config.json */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = text.json; path = capacitor.config.json; sourceTree = "<group>"; };
 		504EC3041FED79650016851F /* App.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = App.app; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -34,6 +74,12 @@
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
+		A74000000000000000000014 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = ();
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 		504EC3011FED79650016851F /* Frameworks */ = {
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
@@ -45,10 +91,32 @@
 /* End PBXFrameworksBuildPhase section */
 
 /* Begin PBXGroup section */
+		A74000000000000000000009 /* Shared */ = {
+			isa = PBXGroup;
+			children = (
+				A74000000000000000000001 /* WorkoutActivityAttributes.swift */,
+			);
+			path = Shared;
+			sourceTree = "<group>";
+		};
+		A7400000000000000000000A /* WorkoutActivityWidget */ = {
+			isa = PBXGroup;
+			children = (
+				A74000000000000000000003 /* WorkoutActivityWidget.swift */,
+				A74000000000000000000004 /* WorkoutActivityDisplay.swift */,
+				A74000000000000000000005 /* WorkoutActivityTimer.swift */,
+				A74000000000000000000006 /* WorkoutLockScreenView.swift */,
+				A74000000000000000000007 /* Info.plist */,
+			);
+			path = WorkoutActivityWidget;
+			sourceTree = "<group>";
+		};
 		504EC2FB1FED79650016851F = {
 			isa = PBXGroup;
 			children = (
 				504EC3061FED79650016851F /* App */,
+				A74000000000000000000009 /* Shared */,
+				A7400000000000000000000A /* WorkoutActivityWidget */,
 				504EC3051FED79650016851F /* Products */,
 			);
 			sourceTree = "<group>";
@@ -57,6 +125,7 @@
 			isa = PBXGroup;
 			children = (
 				504EC3041FED79650016851F /* App.app */,
+				A74000000000000000000008 /* WorkoutActivityWidget.appex */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -65,6 +134,7 @@
 			isa = PBXGroup;
 			children = (
 				9575E846302683BC004C1ED7 /* CapacitorView.swift */,
+				A74000000000000000000002 /* WorkoutLiveActivityPlugin.swift */,
 				9575E844302683A6004C1ED7 /* App.swift */,
 				50379B222058CBB4000EE86E /* capacitor.config.json */,
 				504EC3071FED79650016851F /* AppDelegate.swift */,
@@ -81,6 +151,21 @@
 /* End PBXGroup section */
 
 /* Begin PBXNativeTarget section */
+		A74000000000000000000019 /* WorkoutActivityWidget */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = A7400000000000000000001A /* Build configuration list for PBXNativeTarget "WorkoutActivityWidget" */;
+			buildPhases = (
+				A74000000000000000000013 /* Sources */,
+				A74000000000000000000014 /* Frameworks */,
+				A74000000000000000000015 /* Resources */,
+			);
+			buildRules = ();
+			dependencies = ();
+			name = WorkoutActivityWidget;
+			productName = WorkoutActivityWidget;
+			productReference = A74000000000000000000008 /* WorkoutActivityWidget.appex */;
+			productType = "com.apple.product-type.app-extension";
+		};
 		504EC3031FED79650016851F /* App */ = {
 			isa = PBXNativeTarget;
 			buildConfigurationList = 504EC3161FED79650016851F /* Build configuration list for PBXNativeTarget "App" */;
@@ -88,10 +173,12 @@
 				504EC3001FED79650016851F /* Sources */,
 				504EC3011FED79650016851F /* Frameworks */,
 				504EC3021FED79650016851F /* Resources */,
+				A74000000000000000000016 /* Embed App Extensions */,
 			);
 			buildRules = (
 			);
 			dependencies = (
+				A74000000000000000000018 /* PBXTargetDependency */,
 			);
 			name = App;
 			packageProductDependencies = (
@@ -110,6 +197,10 @@
 				LastSwiftUpdateCheck = 0920;
 				LastUpgradeCheck = 0920;
 				TargetAttributes = {
+					A74000000000000000000019 = {
+						CreatedOnToolsVersion = 27.3;
+						ProvisioningStyle = Automatic;
+					};
 					504EC3031FED79650016851F = {
 						CreatedOnToolsVersion = 9.2;
 						LastSwiftMigration = 1100;
@@ -134,11 +225,18 @@
 			projectRoot = "";
 			targets = (
 				504EC3031FED79650016851F /* App */,
+				A74000000000000000000019 /* WorkoutActivityWidget */,
 			);
 		};
 /* End PBXProject section */
 
 /* Begin PBXResourcesBuildPhase section */
+		A74000000000000000000015 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = ();
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 		504EC3021FED79650016851F /* Resources */ = {
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
@@ -154,6 +252,18 @@
 /* End PBXResourcesBuildPhase section */
 
 /* Begin PBXSourcesBuildPhase section */
+		A74000000000000000000013 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				A7400000000000000000000C /* WorkoutActivityAttributes.swift in Sources */,
+				A7400000000000000000000E /* WorkoutActivityWidget.swift in Sources */,
+				A7400000000000000000000F /* WorkoutActivityDisplay.swift in Sources */,
+				A74000000000000000000010 /* WorkoutActivityTimer.swift in Sources */,
+				A74000000000000000000011 /* WorkoutLockScreenView.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 		504EC3001FED79650016851F /* Sources */ = {
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
@@ -161,11 +271,21 @@
 				9575E845302683A8004C1ED7 /* App.swift in Sources */,
 				504EC3081FED79650016851F /* AppDelegate.swift in Sources */,
 				9575E847302683C1004C1ED7 /* CapacitorView.swift in Sources */,
+				A7400000000000000000000B /* WorkoutActivityAttributes.swift in Sources */,
+				A7400000000000000000000D /* WorkoutLiveActivityPlugin.swift in Sources */,
 				9575E849302683D7004C1ED7 /* SceneDelegate.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 /* End PBXSourcesBuildPhase section */
+
+/* Begin PBXTargetDependency section */
+		A74000000000000000000018 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = A74000000000000000000019 /* WorkoutActivityWidget */;
+			targetProxy = A74000000000000000000017 /* PBXContainerItemProxy */;
+		};
+/* End PBXTargetDependency section */
 
 /* Begin PBXVariantGroup section */
 		504EC3101FED79650016851F /* LaunchScreen.storyboard */ = {
@@ -179,6 +299,46 @@
 /* End PBXVariantGroup section */
 
 /* Begin XCBuildConfiguration section */
+		A7400000000000000000001C /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = D8QQ62GZH4;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = WorkoutActivityWidget/Info.plist;
+				IPHONEOS_DEPLOYMENT_TARGET = 16.2;
+				LD_RUNPATH_SEARCH_PATHS = ("$(inherited)", "@executable_path/Frameworks", "@executable_path/../../Frameworks");
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.nahommmicael.training.WorkoutActivityWidget;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SKIP_INSTALL = YES;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Release;
+		};
+		A7400000000000000000001B /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = D8QQ62GZH4;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = WorkoutActivityWidget/Info.plist;
+				IPHONEOS_DEPLOYMENT_TARGET = 16.2;
+				LD_RUNPATH_SEARCH_PATHS = ("$(inherited)", "@executable_path/Frameworks", "@executable_path/../../Frameworks");
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.nahommmicael.training.WorkoutActivityWidget;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SKIP_INSTALL = YES;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
+		};
 		504EC3141FED79650016851F /* Debug */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
@@ -291,6 +451,7 @@
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_ENTITLEMENTS = App/App.entitlements;
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
 				DEVELOPMENT_TEAM = D8QQ62GZH4;
@@ -314,6 +475,7 @@
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_ENTITLEMENTS = App/App.entitlements;
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
 				DEVELOPMENT_TEAM = D8QQ62GZH4;
@@ -335,6 +497,15 @@
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
+		A7400000000000000000001A /* Build configuration list for PBXNativeTarget "WorkoutActivityWidget" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				A7400000000000000000001B /* Debug */,
+				A7400000000000000000001C /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
 		504EC2FF1FED79650016851F /* Build configuration list for PBXProject "App" */ = {
 			isa = XCConfigurationList;
 			buildConfigurations = (

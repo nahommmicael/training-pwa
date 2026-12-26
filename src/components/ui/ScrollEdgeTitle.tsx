@@ -1,4 +1,5 @@
 import { useEffect, useRef } from 'react';
+import { getAppScrollContainer } from '../../engine/scroll';
 import { clamp, reducedMotion } from './motionPhysics';
 
 /** Scroll-linked title on a fixed sibling, outside the scrolling content. */
@@ -10,6 +11,8 @@ export function ScrollEdgeTitle({ viewKey }: { viewKey: string }) {
     const overlay = edge.current;
     const label = title.current;
     if (!header || !overlay || !label) return;
+    const scroller = getAppScrollContainer();
+    const scrollTarget: EventTarget = scroller ?? window;
     let frame = 0;
     label.textContent = header.querySelector('h1')?.textContent ?? '';
     const paint = () => {
@@ -24,12 +27,12 @@ export function ScrollEdgeTitle({ viewKey }: { viewKey: string }) {
     const request = () => {
       if (!frame) frame = requestAnimationFrame(paint);
     };
-    window.addEventListener('scroll', request, { passive: true });
+    scrollTarget.addEventListener('scroll', request, { passive: true });
     window.addEventListener('resize', request);
     paint();
     return () => {
       cancelAnimationFrame(frame);
-      window.removeEventListener('scroll', request);
+      scrollTarget.removeEventListener('scroll', request);
       window.removeEventListener('resize', request);
     };
   }, [viewKey]);

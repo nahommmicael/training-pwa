@@ -3,6 +3,7 @@ import { MotionDisclosure } from '../ui/MotionDisclosure';
 import { SlidingSegmentedControl } from '../ui/SlidingSegmentedControl';
 import React, { useMemo, useRef, useState } from 'react';
 import {
+  Activity,
   ChevronDown,
   ChevronRight,
   ChevronUp,
@@ -30,6 +31,11 @@ import {
   parseWorkoutCsv,
   type CsvImportPreview,
 } from '../../engine/csvTransfer';
+import {
+  computeIntervalTotalMinutes,
+  formatCardioBrief,
+  type PlannedCardioBlock,
+} from '../../engine/cardio';
 import { haptics, setHapticsEnabled } from '../../engine/haptics';
 import { playTimerChime, unlockAudio } from '../../engine/hardware';
 import { formatWeight } from '../../engine/progression';
@@ -41,14 +47,18 @@ import {
   importFullBackup,
 } from '../../engine/workoutActions';
 import {
+  inferExerciseEquipment,
+  matchesExerciseSearch,
   MUSCLE_LABELS,
   type AppSettings,
+  type EquipmentCategory,
   type Exercise,
   type MuscleGroup,
   type TemplateSlot,
   type WeightUnit,
   type WorkoutTemplate,
 } from '../../types/training';
+import { CardioPickerSheet, type CardioSavePayload } from '../workout/CardioSheet';
 import { ModalSheet } from '../ui/ModalSheet';
 import { MotionDetails } from '../ui/MotionDetails';
 import {
@@ -88,6 +98,11 @@ interface PlanAndDataViewProps {
   onChangeDevPrestigeTier?: (tier: number | null) => void;
   devVeinIntensity?: number;
   onChangeDevVeinIntensity?: (value: number) => void;
+  devSurfaceRoughness?: number;
+  onChangeDevSurfaceRoughness?: (value: number) => void;
+  devSurfaceContrast?: number;
+  onChangeDevSurfaceContrast?: (value: number) => void;
+  onOpenOnboardingPreview?: () => void;
   onPlayPrestigeWave?: () => void;
   onPlayOnboardingReveal?: () => void;
   onPlayTierUpgrade?: () => void;
@@ -121,8 +136,13 @@ export const PlanAndDataView: React.FC<PlanAndDataViewProps> = ({
   onChangeBodyForm,
   devPrestigeTier = null,
   onChangeDevPrestigeTier,
-  devVeinIntensity = 0.35,
+  devVeinIntensity = 0.25,
   onChangeDevVeinIntensity,
+  devSurfaceRoughness = 0.5,
+  onChangeDevSurfaceRoughness,
+  devSurfaceContrast = 1.0,
+  onChangeDevSurfaceContrast,
+  onOpenOnboardingPreview,
   onPlayPrestigeWave,
   onPlayOnboardingReveal,
   onPlayTierUpgrade,
@@ -181,6 +201,52 @@ export const PlanAndDataView: React.FC<PlanAndDataViewProps> = ({
   const [newExTargetTplId, setNewExTargetTplId] = useState<string>('');
   const [addSlotTpl, setAddSlotTpl] = useState<WorkoutTemplate | null>(null);
   const [addSlotQuery, setAddSlotQuery] = useState('');
+  const [addSlotEquipFilter, setAddSlotEquipFilter] = useState<'all' | EquipmentCategory>('all');
+  const [cardioSheet, setCardioSheet] = useState<{
+    template: WorkoutTemplate;
+    editingBlock?: PlannedCardioBlock;
+  } | null>(null);
+
+  const saveCardioBlockForTemplate = async (
+    template: WorkoutTemplate,
+    payload: CardioSavePayload,
+    editingId?: string,
+  ) => {
+    const newBlock: PlannedCardioBlock = {
+      id: editingId ?? `cb_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+      machineId: payload.machineId,
+      mode: payload.mode,
+      targetMinutes: payload.durationMinutes,
+      effort: payload.effort,
+      intervals: payload.intervals ? { ...payload.intervals } : undefined,
+    };
+    const existing = template.cardioBlocks ?? [];
+    const nextBlocks = editingId
+      ? existing.map((b) => (b.id === editingId ? newBlock : b))
+      : [...existing, newBlock];
+    const updatedTpl: WorkoutTemplate = {
+      ...template,
+      cardioBlocks: nextBlocks,
+    };
+    await db.transaction('rw', [db.templates, db.profiles, db.plans, db.settings], async () => {
+      await db.templates.put(updatedTpl);
+      await mirrorTemplateToActivePlan(updatedTpl);
+    });
+    markLocalStateDirty();
+  };
+
+  const removeCardioBlockForTemplate = async (template: WorkoutTemplate, blockId: string) => {
+    const nextBlocks = (template.cardioBlocks ?? []).filter((b) => b.id !== blockId);
+    const updatedTpl: WorkoutTemplate = {
+      ...template,
+      cardioBlocks: nextBlocks.length > 0 ? nextBlocks : undefined,
+    };
+    await db.transaction('rw', [db.templates, db.profiles, db.plans, db.settings], async () => {
+      await db.templates.put(updatedTpl);
+      await mirrorTemplateToActivePlan(updatedTpl);
+    });
+    markLocalStateDirty();
+  };
 
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const [resetConfirmOpen, setResetConfirmOpen] = useState(false);
@@ -676,8 +742,19 @@ export const PlanAndDataView: React.FC<PlanAndDataViewProps> = ({
                     </p>
                   )}
                   <p className="text-[12px] text-ink-tertiary tabular-nums whitespace-nowrap pt-0.5">
-                    {tpl.slots.length} {m.common.exercises} · ~
-                    {estimateWorkoutMinutes(tpl.slots, 'normal')} {m.common.minShort}
+                    {tpl.slots.length} {m.common.exercises}
+                    {tpl.cardioBlocks?.length
+                      ? ` · ${tpl.cardioBlocks.reduce(
+                          (s, b) =>
+                            s +
+                            (b.mode === 'intervals' && b.intervals
+                              ? computeIntervalTotalMinutes(b.intervals)
+                              : b.targetMinutes),
+                          0,
+                        )} ${m.common.minShort} Cardio`
+                      : ''}{' '}
+                    · ~{estimateWorkoutMinutes(tpl.slots, 'normal', exercisesMap, tpl.cardioBlocks)}{' '}
+                    {m.common.minShort}
                   </p>
                 </div>
                 {isOpen ? (
@@ -749,19 +826,46 @@ export const PlanAndDataView: React.FC<PlanAndDataViewProps> = ({
                         </div>
                       );
                     })}
-                  <div className="px-4 py-2.5">
+                  {tpl.cardioBlocks && tpl.cardioBlocks.length > 0 && (
+                    <div className="px-4 py-2.5 space-y-1.5 bg-white/[0.015]">
+                      <p className="text-[11px] font-semibold uppercase tracking-wider text-ink-tertiary flex items-center gap-1.5">
+                        <Activity className="h-3 w-3" style={{ color: 'var(--app-action)' }} />
+                        {language === 'en' ? 'Optional cardio' : 'Optionales Cardio'}
+                      </p>
+                      {tpl.cardioBlocks.map((block) => (
+                        <button
+                          key={block.id}
+                          type="button"
+                          onClick={() => setCardioSheet({ template: tpl, editingBlock: block })}
+                          className="w-full rounded-xl bg-white/[0.04] border border-white/[0.08] px-3 py-2 flex items-center justify-between gap-2 text-left active:bg-white/[0.08]"
+                        >
+                          <span className="text-[13px] font-medium text-white truncate">
+                            {formatCardioBrief(block, language)}
+                          </span>
+                          <ChevronRight className="h-3.5 w-3.5 text-ink-tertiary shrink-0" />
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                  <div className="px-4 py-2.5 flex items-center gap-2">
                     <button
                       type="button"
                       onClick={() => {
                         setAddSlotQuery('');
                         setAddSlotTpl(tpl);
                       }}
-                      className="w-full h-10 rounded-xl bg-white/[0.04] border border-dashed border-white/[0.14] text-[13px] font-semibold text-white/85 flex items-center justify-center gap-1.5 active:bg-white/[0.09] transition-colors"
+                      className="flex-1 h-10 rounded-xl bg-white/[0.04] border border-dashed border-white/[0.14] text-[13px] font-semibold text-white/85 flex items-center justify-center gap-1.5 active:bg-white/[0.09] transition-colors"
                     >
                       <Plus className="h-3.5 w-3.5" style={{ color: 'var(--app-action)' }} />
-                      {language === 'en'
-                        ? 'Add exercise to this workout'
-                        : 'Übung zu dieser Einheit hinzufügen'}
+                      {language === 'en' ? 'Add exercise' : 'Übung hinzufügen'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setCardioSheet({ template: tpl })}
+                      className="h-10 px-3.5 rounded-xl bg-white/[0.04] border border-dashed border-white/[0.14] text-[12.5px] font-semibold text-ink-secondary flex items-center justify-center gap-1.5 active:bg-white/[0.09] active:text-white transition-colors shrink-0"
+                    >
+                      <Activity className="h-3.5 w-3.5" style={{ color: 'var(--app-action)' }} />
+                      {language === 'en' ? 'Cardio' : 'Cardio'}
                     </button>
                   </div>
                 </div>
@@ -862,18 +966,18 @@ export const PlanAndDataView: React.FC<PlanAndDataViewProps> = ({
           <div className="rounded-2xl bg-black/40 px-3.5 py-3 space-y-2">
             <div>
               <p className="text-[14px] font-medium text-white">
-                {language === 'en' ? 'Body view' : 'Körperansicht'}
+                {language === 'en' ? 'Calibration' : 'Kalibrierung'}
               </p>
               <p className="text-[11px] text-ink-secondary">
                 {language === 'en'
-                  ? 'Controls 3D sculpture & strength standards'
-                  : 'Bestimmt 3D-Skulptur & Kraftmaßstab'}
+                  ? 'Calibrates start weights, reps, recovery & 3D atlas'
+                  : 'Kalibriert Startgewichte, Wiederholungen, Erholung & 3D-Atlas'}
               </p>
             </div>
             <SlidingSegmentedControl
               index={Math.max(0, BODY_FORM_ORDER.indexOf(bodyForm))}
               count={3}
-              label={language === 'en' ? 'Body view' : 'Körperansicht'}
+              label={language === 'en' ? 'Calibration' : 'Kalibrierung'}
               role="group"
               className="relative grid grid-cols-3 rounded-full bg-white/[0.06] p-0.5"
               pillClassName="absolute top-0.5 bottom-0.5 left-0.5 w-[calc((100%-4px)/3)] rounded-full segment-pill-inset"
@@ -885,7 +989,7 @@ export const PlanAndDataView: React.FC<PlanAndDataViewProps> = ({
                 [
                   ['male', language === 'en' ? 'Male' : 'Männlich'],
                   ['female', language === 'en' ? 'Female' : 'Weiblich'],
-                  ['neutral', 'Neutral'],
+                  ['neutral', language === 'en' ? 'Diverse' : 'Divers'],
                 ] as Array<['male' | 'female' | 'neutral', string]>
               ).map(([code, label]) => {
                 const active = bodyForm === code;
@@ -1050,6 +1154,60 @@ export const PlanAndDataView: React.FC<PlanAndDataViewProps> = ({
                   </div>
                 )}
 
+                {onChangeDevSurfaceRoughness && (
+                  <div className="space-y-1.5">
+                    <div className="flex items-center justify-between">
+                      <label
+                        htmlFor="surface-roughness-slider"
+                        className="text-[11px] font-semibold uppercase tracking-wider text-ink-tertiary"
+                      >
+                        {language === 'en' ? 'Surface roughness' : 'Oberflächen-Rauheit'}
+                      </label>
+                      <span className="text-[11px] font-semibold tabular-nums text-white/80">
+                        {Math.round(devSurfaceRoughness * 100)} %
+                      </span>
+                    </div>
+                    <input
+                      id="surface-roughness-slider"
+                      type="range"
+                      min={0}
+                      max={100}
+                      step={5}
+                      value={Math.round(devSurfaceRoughness * 100)}
+                      onChange={(e) => onChangeDevSurfaceRoughness(Number(e.target.value) / 100)}
+                      className="w-full h-1.5 rounded-full bg-white/10 cursor-pointer"
+                      style={{ accentColor: 'var(--app-action)' }}
+                    />
+                  </div>
+                )}
+
+                {onChangeDevSurfaceContrast && (
+                  <div className="space-y-1.5">
+                    <div className="flex items-center justify-between">
+                      <label
+                        htmlFor="surface-contrast-slider"
+                        className="text-[11px] font-semibold uppercase tracking-wider text-ink-tertiary"
+                      >
+                        {language === 'en' ? 'Sculpture contrast' : 'Skulptur-Kontrast'}
+                      </label>
+                      <span className="text-[11px] font-semibold tabular-nums text-white/80">
+                        {Math.round(devSurfaceContrast * 100)} %
+                      </span>
+                    </div>
+                    <input
+                      id="surface-contrast-slider"
+                      type="range"
+                      min={0}
+                      max={100}
+                      step={5}
+                      value={Math.round(devSurfaceContrast * 100)}
+                      onChange={(e) => onChangeDevSurfaceContrast(Number(e.target.value) / 100)}
+                      className="w-full h-1.5 rounded-full bg-white/10 cursor-pointer"
+                      style={{ accentColor: 'var(--app-action)' }}
+                    />
+                  </div>
+                )}
+
                 {onChangePreviewBodyModel && (
                   <div className="space-y-1.5">
                     <span className="block text-[11px] font-semibold uppercase tracking-wider text-ink-tertiary">
@@ -1208,6 +1366,17 @@ export const PlanAndDataView: React.FC<PlanAndDataViewProps> = ({
                       className="w-full h-9 rounded-full bg-white/[0.08] border border-white/[0.1] text-[12.5px] font-semibold text-white active:scale-[0.985] transition"
                     >
                       {language === 'en' ? 'Replay 3D reveal' : 'Reveal-Sequenz abspielen'}
+                    </button>
+                  )}
+                  {onOpenOnboardingPreview && (
+                    <button
+                      type="button"
+                      onClick={onOpenOnboardingPreview}
+                      className="w-full h-9 rounded-full bg-white/[0.08] border border-white/[0.1] text-[12.5px] font-semibold text-white active:scale-[0.985] transition"
+                    >
+                      {language === 'en'
+                        ? 'Restart onboarding (Preview)'
+                        : 'Onboarding neu starten (Vorschau)'}
                     </button>
                   )}
                   {onResetPreview && (
@@ -1978,7 +2147,11 @@ export const PlanAndDataView: React.FC<PlanAndDataViewProps> = ({
       {/* Add Existing/Custom Exercise to Specific Template Sheet */}
       <ModalSheet
         open={addSlotTpl !== null}
-        onClose={() => setAddSlotTpl(null)}
+        onClose={() => {
+          setAddSlotTpl(null);
+          setAddSlotQuery('');
+          setAddSlotEquipFilter('all');
+        }}
         title={
           addSlotTpl
             ? `${localizeTemplateText(addSlotTpl.code, language)} · ${
@@ -2001,14 +2174,43 @@ export const PlanAndDataView: React.FC<PlanAndDataViewProps> = ({
               placeholder={language === 'en' ? 'Search exercises…' : 'Übung suchen…'}
               className="w-full rounded-2xl bg-white/[0.06] border border-white/[0.10] px-3.5 py-2.5 text-[16px] text-white placeholder:text-ink-tertiary focus:outline-none focus:ring-2 focus:ring-[rgba(var(--app-action-rgb,126,178,232),0.55)]"
             />
+            <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar py-0.5">
+              {(
+                [
+                  ['all', language === 'en' ? 'All' : 'Alle'],
+                  ['machine', language === 'en' ? 'Machine' : 'Maschine'],
+                  ['barbell', language === 'en' ? 'Barbell / EZ' : 'Langhantel / SZ'],
+                  ['dumbbell', language === 'en' ? 'Dumbbell' : 'Kurzhantel'],
+                  ['cable', language === 'en' ? 'Cable' : 'Kabel'],
+                  ['bodyweight', language === 'en' ? 'Bodyweight' : 'Körpergewicht'],
+                ] as Array<['all' | EquipmentCategory, string]>
+              ).map(([cat, lbl]) => {
+                const activeCat = addSlotEquipFilter === cat;
+                return (
+                  <button
+                    key={cat}
+                    type="button"
+                    onClick={() => setAddSlotEquipFilter(cat)}
+                    className={`h-8 px-3 rounded-full text-[12px] font-semibold shrink-0 transition-colors ${
+                      activeCat
+                        ? 'bg-white text-black'
+                        : 'bg-white/[0.06] border border-white/[0.08] text-ink-secondary'
+                    }`}
+                  >
+                    {lbl}
+                  </button>
+                );
+              })}
+            </div>
             <div className="max-h-[44dvh] overflow-y-auto rounded-2xl bg-white/[0.04] border border-white/[0.07] divide-y divide-white/[0.06]">
               {[...exercises]
                 .filter((ex) => {
-                  const q = addSlotQuery.trim().toLowerCase();
-                  if (!q) return true;
-                  const loc = localizeExerciseName(ex.id, ex.name, language).toLowerCase();
-                  const mus = getMuscleLabel(ex.primaryMuscle, language).toLowerCase();
-                  return loc.includes(q) || ex.name.toLowerCase().includes(q) || mus.includes(q);
+                  if (addSlotEquipFilter !== 'all' && inferExerciseEquipment(ex) !== addSlotEquipFilter) {
+                    return false;
+                  }
+                  const loc = localizeExerciseName(ex.id, ex.name, language);
+                  const mus = getMuscleLabel(ex.primaryMuscle, language);
+                  return matchesExerciseSearch(ex, addSlotQuery, loc, mus);
                 })
                 .sort((a, b) => {
                   // Put user custom exercises at the very top so newly created ones are instantly visible!
@@ -2056,6 +2258,31 @@ export const PlanAndDataView: React.FC<PlanAndDataViewProps> = ({
           </div>
         )}
       </ModalSheet>
+
+      <CardioPickerSheet
+        open={cardioSheet !== null}
+        onClose={() => setCardioSheet(null)}
+        lang={language}
+        modeVariant="plan"
+        initialValue={cardioSheet?.editingBlock}
+        onSave={(payload) => {
+          if (!cardioSheet) return;
+          void saveCardioBlockForTemplate(
+            cardioSheet.template,
+            payload,
+            cardioSheet.editingBlock?.id,
+          );
+        }}
+        onDelete={
+          cardioSheet?.editingBlock
+            ? () =>
+                void removeCardioBlockForTemplate(
+                  cardioSheet.template,
+                  cardioSheet.editingBlock!.id,
+                )
+            : undefined
+        }
+      />
 
       {/* CSV Import Preview & Exercise Mapping Sheet */}
       <ModalSheet

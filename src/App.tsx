@@ -45,9 +45,15 @@ import {
   cancelRestTimerNotification,
   configureNativeStatusBar,
   haptics,
+  isNativeIos,
+  registerRestTimerActionListener,
   scheduleRestTimerNotification,
   setHapticsEnabled,
 } from './engine/nativeBridge';
+import { localizeExerciseName } from './i18n';
+import { scrollAppToTop } from './engine/scroll';
+import { useWorkoutLiveActivity } from './engine/useWorkoutLiveActivity';
+import type { CardioActivityState } from './engine/workoutLiveActivity';
 import {
   StoneAppBackground,
   StoneThemeSheet,
@@ -71,7 +77,8 @@ function AppInner() {
   const [stone, setStone] = useState<StoneTheme>(() => loadStoneTheme());
   const [lookOpen, setLookOpen] = useState(false);
   const [workoutMinimized, setWorkoutMinimized] = useState(false);
-  const [onboardingMode, setOnboardingMode] = useState<'closed' | 'manual'>('closed');
+  const [cardioActivity, setCardioActivity] = useState<CardioActivityState | null>(null);
+  const [onboardingMode, setOnboardingMode] = useState<'closed' | 'manual' | 'preview'>('closed');
   const [designLabOpen, setDesignLabOpen] = useState<boolean>(() => {
     if (typeof window === 'undefined') return false;
     return new URLSearchParams(window.location.search).get('lab') === 'v3';
@@ -90,11 +97,29 @@ function AppInner() {
   const [devDemoMode, setDevDemoMode] = useState<DemoProfileKind>('real');
   const [devVeinIntensity, setDevVeinIntensityState] = useState<number>(() => {
     try {
-      const raw = sessionStorage.getItem('dev-vein-intensity-v2');
+      const raw = sessionStorage.getItem('dev-vein-intensity-v3');
       const n = raw != null ? Number(raw) : NaN;
-      return Number.isFinite(n) ? Math.max(0, Math.min(1, n)) : 0.35;
+      return Number.isFinite(n) ? Math.max(0, Math.min(1, n)) : 0.25;
     } catch {
-      return 0.35;
+      return 0.25;
+    }
+  });
+  const [devSurfaceRoughness, setDevSurfaceRoughnessState] = useState<number>(() => {
+    try {
+      const raw = sessionStorage.getItem('dev-surface-roughness');
+      const n = raw != null ? Number(raw) : NaN;
+      return Number.isFinite(n) ? Math.max(0, Math.min(1, n)) : 0.5;
+    } catch {
+      return 0.5;
+    }
+  });
+  const [devSurfaceContrast, setDevSurfaceContrastState] = useState<number>(() => {
+    try {
+      const raw = sessionStorage.getItem('dev-surface-contrast-v2');
+      const n = raw != null ? Number(raw) : NaN;
+      return Number.isFinite(n) ? Math.max(0, Math.min(1, n)) : 1.0;
+    } catch {
+      return 1.0;
     }
   });
   const [devRevealOpen, setDevRevealOpen] = useState(false);
@@ -114,7 +139,10 @@ function AppInner() {
       devPrestigeTier !== null ||
       previewBodyModel !== 'auto' ||
       previewAtlasMode !== 'auto' ||
-      previewLoadPreset !== 'auto');
+      previewLoadPreset !== 'auto' ||
+      Math.abs(devVeinIntensity - 0.25) > 0.001 ||
+      Math.abs(devSurfaceRoughness - 0.5) > 0.001 ||
+      Math.abs(devSurfaceContrast - 1.0) > 0.001);
 
   const handleResetPreview = useCallback(() => {
     setDevDemoMode('real');
@@ -127,9 +155,13 @@ function AppInner() {
     setPreviewBodyModel('auto');
     setPreviewAtlasMode('auto');
     setPreviewLoadPreset('auto');
-    setDevVeinIntensityState(0.35);
+    setDevVeinIntensityState(0.25);
+    setDevSurfaceRoughnessState(0.5);
+    setDevSurfaceContrastState(1.0);
     try {
-      sessionStorage.removeItem('dev-vein-intensity-v2');
+      sessionStorage.removeItem('dev-vein-intensity-v3');
+      sessionStorage.removeItem('dev-surface-roughness');
+      sessionStorage.removeItem('dev-surface-contrast-v2');
     } catch {
       /* ignore */
     }
@@ -139,7 +171,27 @@ function AppInner() {
     const clamped = Math.max(0, Math.min(1, value));
     setDevVeinIntensityState(clamped);
     try {
-      sessionStorage.setItem('dev-vein-intensity-v2', String(clamped));
+      sessionStorage.setItem('dev-vein-intensity-v3', String(clamped));
+    } catch {
+      /* ignore */
+    }
+  }, []);
+
+  const setDevSurfaceRoughness = useCallback((value: number) => {
+    const clamped = Math.max(0, Math.min(1, value));
+    setDevSurfaceRoughnessState(clamped);
+    try {
+      sessionStorage.setItem('dev-surface-roughness', String(clamped));
+    } catch {
+      /* ignore */
+    }
+  }, []);
+
+  const setDevSurfaceContrast = useCallback((value: number) => {
+    const clamped = Math.max(0, Math.min(1, value));
+    setDevSurfaceContrastState(clamped);
+    try {
+      sessionStorage.setItem('dev-surface-contrast-v2', String(clamped));
     } catch {
       /* ignore */
     }
@@ -167,7 +219,7 @@ function AppInner() {
 
   const exercises = useLiveQuery(() => db.exercises.toArray(), [seeded]) ?? [];
   const templates = useLiveQuery(() => db.templates.toArray(), [seeded]) ?? [];
-  const activeWorkout = useLiveQuery(() => db.activeWorkout.get('current'), [seeded]);
+  const activeWorkout = useLiveQuery(async () => (await db.activeWorkout.get('current')) ?? null, [seeded]);
   const rawLogs = useLiveQuery(() => db.workoutLogs.toArray(), [seeded]);
   const rawBodyMetrics = useLiveQuery(() => db.bodyMetrics.toArray(), [seeded]);
   const logs = rawLogs ?? [];
@@ -191,20 +243,79 @@ function AppInner() {
   const hasActiveWorkout = Boolean(activeWorkout);
   const isActiveWorkoutScreen = activeTab === 'training' && hasActiveWorkout && !workoutMinimized;
 
+  const exercisesMap = useMemo(() => {
+    const map = new Map<string, Exercise>();
+    for (const ex of exercises) map.set(ex.id, ex);
+    return map;
+  }, [exercises]);
+
+  useWorkoutLiveActivity(seeded, activeWorkout, exercisesMap, settings.language ?? 'de', cardioActivity);
+
   const restEndsAt = activeWorkout?.restTimer?.endsAt ?? null;
   const restExerciseName = activeWorkout?.restTimer?.exerciseName ?? '';
+  const currentActiveExercise = activeWorkout?.exercises[activeWorkout.currentExerciseIndex];
+  const restLocalizedName = currentActiveExercise
+    ? localizeExerciseName(
+        currentActiveExercise.exerciseId,
+        exercisesMap.get(currentActiveExercise.exerciseId)?.name ?? restExerciseName,
+        settings.language ?? 'de',
+      )
+    : restExerciseName;
+  const restTotalSets = currentActiveExercise?.sets.length;
+  const restNextSetNumber = currentActiveExercise
+    ? (() => {
+        const nextOpen = currentActiveExercise.sets.findIndex((s) => !s.completed);
+        return nextOpen >= 0 ? nextOpen + 1 : undefined;
+      })()
+    : undefined;
+
   useEffect(() => {
     if (restEndsAt && restEndsAt > Date.now() + 1500) {
       void scheduleRestTimerNotification({
         endsAt: restEndsAt,
-        exerciseName: restExerciseName,
+        exerciseName: restLocalizedName,
+        nextSetNumber: restNextSetNumber,
+        totalSets: restTotalSets,
         language: settings.language,
         soundEnabled: settings.soundEnabled,
       });
     } else {
       void cancelRestTimerNotification();
     }
-  }, [restEndsAt, restExerciseName, settings.language, settings.soundEnabled]);
+  }, [
+    restEndsAt,
+    restLocalizedName,
+    restNextSetNumber,
+    restTotalSets,
+    settings.language,
+    settings.soundEnabled,
+  ]);
+
+  useEffect(() => {
+    let cleanup: (() => void) | undefined;
+    void registerRestTimerActionListener(async () => {
+      const current = await db.activeWorkout.get('current');
+      if (!current) return;
+      const now = Date.now();
+      const baseEndsAt = Math.max(now, current.restTimer?.endsAt ?? now);
+      const nextEndsAt = baseEndsAt + 30_000;
+      const ex = current.exercises[current.currentExerciseIndex];
+      const exName =
+        current.restTimer?.exerciseName ??
+        (ex ? (await db.exercises.get(ex.exerciseId))?.name ?? '' : '');
+      await db.activeWorkout.put({
+        ...current,
+        restTimer: {
+          endsAt: nextEndsAt,
+          durationSec: (current.restTimer?.durationSec ?? 0) + 30,
+          exerciseName: exName,
+        },
+      });
+    }).then((fn) => {
+      cleanup = fn;
+    });
+    return () => cleanup?.();
+  }, []);
 
   useEffect(() => {
     setHapticsEnabled(settings.hapticsEnabled ?? true);
@@ -238,7 +349,7 @@ function AppInner() {
       metricsCount: bodyMetrics.length,
       hasActiveWorkout,
     });
-  const showOnboarding = onboardingMode === 'manual' || autoOnboarding;
+  const showOnboarding = onboardingMode === 'manual' || onboardingMode === 'preview' || autoOnboarding;
 
   useEffect(() => {
     const meta = document.querySelector<HTMLMetaElement>('meta[name="theme-color"]');
@@ -248,14 +359,8 @@ function AppInner() {
 
   // Always reset scroll position to top on tab switch or workout start/finish
   useEffect(() => {
-    window.scrollTo({ top: 0, left: 0, behavior: 'auto' });
+    scrollAppToTop('auto');
   }, [activeTab, hasActiveWorkout, workoutMinimized]);
-
-  const exercisesMap = useMemo(() => {
-    const map = new Map<string, Exercise>();
-    for (const ex of exercises) map.set(ex.id, ex);
-    return map;
-  }, [exercises]);
 
   const demoPreview = useMemo(
     () =>
@@ -275,8 +380,8 @@ function AppInner() {
 
   const female = activeProfile?.bodyForm === 'female';
   const userBodyweightKg = useMemo(
-    () => getLatestUserBodyweightKg(bodyMetrics, female),
-    [bodyMetrics, female],
+    () => getLatestUserBodyweightKg(bodyMetrics, activeProfile?.bodyForm ?? 'neutral'),
+    [bodyMetrics, activeProfile?.bodyForm],
   );
 
   // Stilles Preloading (3D-Mesh + Dashboard-Chunk) nach dem ersten Paint auf dem Startscreen
@@ -391,7 +496,7 @@ function AppInner() {
 
   const handleFinishWorkout = useCallback(async () => {
     if (!activeWorkout) return;
-    const beforeLevels = calculateMuscleGroupLevels(logs, exercises, userBodyweightKg, female);
+    const beforeLevels = calculateMuscleGroupLevels(logs, exercises, userBodyweightKg, female, bodyForm);
     const res = await finishActiveWorkout({
       active: activeWorkout,
       exercisesMap,
@@ -400,12 +505,20 @@ function AppInner() {
       settings,
       userBodyweightKg,
     });
-    if (res.log.entries.length > 0) {
-      const comparison = compareWithPreviousTemplateSession({
-        currentLog: res.log,
-        previousLogs: logs,
-        exercisesMap,
-      });
+    const hasStrength = res.log.entries.length > 0;
+    const hasCardio = (res.log.cardioEntries?.length ?? 0) > 0;
+    if (hasStrength || hasCardio) {
+      const comparison = hasStrength
+        ? compareWithPreviousTemplateSession({
+            currentLog: res.log,
+            previousLogs: logs,
+            exercisesMap,
+          })
+        : {
+            volumeDeltaKg: null,
+            volumeDeltaPct: null,
+            newlyGreenMuscles: [],
+          };
 
       // Count how many completed sets beat the corresponding set from the last session (Ghost-Pacer)
       let ghostWinsCount = 0;
@@ -452,9 +565,12 @@ function AppInner() {
         res.log.finishedAt,
         Math.max(1, Math.min(3, weekTarget)),
       );
-      const afterLevels = calculateMuscleGroupLevels(nextLogs, exercises, userBodyweightKg, female);
+      const afterLevels = hasStrength
+        ? calculateMuscleGroupLevels(nextLogs, exercises, userBodyweightKg, female, bodyForm)
+        : beforeLevels;
       // Nur bei bereits eingestuften Nutzern einen echten Aufstieg auslösen (Tag-1-Einstufung ohne künstliches "Einsteiger → ...").
       const tierUp =
+        hasStrength &&
         beforeLevels.ratedGroupsCount > 0 &&
         afterLevels.ratedGroupsCount > 0 &&
         afterLevels.overallTier.index > beforeLevels.overallTier.index
@@ -526,49 +642,30 @@ function AppInner() {
     <I18nProvider language={settings.language}>
       <div
         data-stone={stone}
-        className={`relative isolate min-h-dvh text-white ${
+        className={`relative isolate h-[100dvh] overflow-hidden text-white ${
           isActiveWorkoutScreen ? 'workout-mode-background' : 'bg-[#08090c]'
         }`}
       >
       <StoneAppBackground visible={!isActiveWorkoutScreen} stone={stone} />
 
       <div
-        className={`relative z-10 ${isActiveWorkoutScreen && !showOnboarding ? 'workout-glass-context' : 'app-glass-context'}`}
+        data-app-scroll
+        className={`app-scroll-container relative z-10 ${isActiveWorkoutScreen && !showOnboarding ? 'workout-glass-context' : 'app-glass-context'}`}
       >
-        {!showOnboarding && hasAnyPreviewOverride && (
-          <div className="sticky top-0 z-40 pt-safe bg-[#0b0c10]/90 backdrop-blur-md border-b border-white/[0.08]">
-            <div className="mx-auto max-w-md px-4 h-9 flex items-center justify-between gap-2">
-              <span className="inline-flex items-center gap-2 text-[12px] font-medium text-white/90">
-                <span
-                  className="h-1.5 w-1.5 rounded-full shrink-0"
-                  style={{ backgroundColor: 'var(--app-action)' }}
-                />
-                {settings.language === 'en' ? 'Preview active' : 'Vorschau aktiv'}
-              </span>
-              <button
-                type="button"
-                onClick={handleResetPreview}
-                className="text-[12px] font-semibold active:opacity-70"
-                style={{ color: 'var(--app-action)' }}
-              >
-                {settings.language === 'en' ? 'Reset' : 'Zurücksetzen'}
-              </button>
-            </div>
-          </div>
-        )}
-
         {showOnboarding ? (
           <OnboardingFlow
             stone={stone}
             onSelectStone={setStone}
             onOpenLook={() => setLookOpen(true)}
-            canDismiss={onboardingMode === 'manual'}
+            canDismiss={onboardingMode === 'manual' || onboardingMode === 'preview'}
+            previewMode={onboardingMode === 'preview'}
             hasExistingData={hasExistingData}
             initialBodyForm={bodyForm}
             initialPreferredFreeWeekdays={settings.preferredFreeWeekdays}
             onComplete={() => {
+              const wasPreview = onboardingMode === 'preview';
               setOnboardingMode('closed');
-              setActiveTab('training');
+              if (!wasPreview) setActiveTab('training');
             }}
             onDismiss={() => setOnboardingMode('closed')}
           />
@@ -584,9 +681,11 @@ function AppInner() {
                   logs={logs}
                   userBodyweightKg={userBodyweightKg}
                   female={female}
+                  bodyForm={bodyForm}
                   onMinimize={() => setWorkoutMinimized(true)}
                   onRequestFinish={handleFinishWorkout}
                   onDiscardWorkout={handleDiscardWorkout}
+                  onCardioActivityChange={isNativeIos() ? setCardioActivity : undefined}
                 />
               ) : (
                 <HomeView
@@ -602,8 +701,16 @@ function AppInner() {
                         ? false
                         : female
                   }
+                  bodyForm={
+                    devDemoMode === 'female'
+                      ? 'female'
+                      : devDemoMode === 'male'
+                        ? 'male'
+                        : bodyForm
+                  }
                   activeWorkout={demoPreview ? null : activeWorkout ?? null}
                   onResumeWorkout={() => setWorkoutMinimized(false)}
+                  onCardioActivityChange={isNativeIos() ? setCardioActivity : undefined}
                 />
               ))}
 
@@ -624,6 +731,8 @@ function AppInner() {
                 forcedPrestigeTier={PREVIEW_SANDBOX_ENABLED ? devPrestigeTier : null}
                 prestigeWaveTrigger={PREVIEW_SANDBOX_ENABLED ? devPrestigeWaveKey : 0}
                 veinIntensity={devVeinIntensity}
+                surfaceRoughness={PREVIEW_SANDBOX_ENABLED ? devSurfaceRoughness : 0.5}
+                surfaceContrast={PREVIEW_SANDBOX_ENABLED ? devSurfaceContrast : 1.0}
                 demoMode={PREVIEW_SANDBOX_ENABLED ? devDemoMode : 'real'}
                 onChangeDemoMode={PREVIEW_SANDBOX_ENABLED ? setDevDemoMode : undefined}
                 forcedBodyModel={
@@ -654,6 +763,13 @@ function AppInner() {
                 onChangeDevPrestigeTier={PREVIEW_SANDBOX_ENABLED ? setDevPrestigeTier : undefined}
                 devVeinIntensity={devVeinIntensity}
                 onChangeDevVeinIntensity={setDevVeinIntensity}
+                devSurfaceRoughness={devSurfaceRoughness}
+                onChangeDevSurfaceRoughness={setDevSurfaceRoughness}
+                devSurfaceContrast={devSurfaceContrast}
+                onChangeDevSurfaceContrast={setDevSurfaceContrast}
+                onOpenOnboardingPreview={
+                  PREVIEW_SANDBOX_ENABLED ? () => setOnboardingMode('preview') : undefined
+                }
                 onPlayPrestigeWave={
                   PREVIEW_SANDBOX_ENABLED
                     ? () => {

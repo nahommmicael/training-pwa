@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
-import { Award, CheckCircle2, Flame, TrendingUp } from 'lucide-react';
+import { Activity, Award, CheckCircle2, Flame, TrendingUp } from 'lucide-react';
+import { formatCardioBrief, formatCardioMetricsInline } from '../../engine/cardio';
 import { formatWeight } from '../../engine/progression';
 import { getStrengthTierFact } from '../../engine/standards';
 import type { WorkoutLog } from '../../types/training';
@@ -52,6 +53,10 @@ export const WorkoutSummaryModal: React.FC<WorkoutSummaryModalProps> = ({
   const { log, prs, comparison, ghostWinsCount, tierUp } = summary;
   const weekTarget = Math.max(1, summary.weekTarget ?? 4);
   const minutes = Math.max(1, Math.round(log.durationSec / 60));
+  const cardioEntries = log.cardioEntries ?? [];
+  const cardioMinutes = cardioEntries.reduce((sum, c) => sum + c.durationMinutes, 0);
+  const cardioLoad = cardioEntries.reduce((sum, c) => sum + c.estimatedLoad, 0);
+  const isCardioOnly = log.totalSets === 0 && cardioEntries.length > 0;
   const tierMaterial =
     tierUp &&
     (language === 'en'
@@ -126,28 +131,77 @@ export const WorkoutSummaryModal: React.FC<WorkoutSummaryModalProps> = ({
         )}
 
         {/* Rolling Numbers Stats */}
-        <div className="grid grid-cols-3 gap-2">
-          <div className="rounded-2xl bg-white/[0.06] p-3 text-center">
-            <p className="text-[11px] text-ink-secondary">{m.summary.duration}</p>
-            <p className="mt-0.5 text-[18px] font-semibold text-white">
-              <RollingNumber value={minutes} suffix={` ${m.common.minShort}`} />
-            </p>
+        {isCardioOnly ? (
+          <div className="grid grid-cols-3 gap-2">
+            <div className="rounded-2xl bg-white/[0.06] p-3 text-center">
+              <p className="text-[11px] text-ink-secondary">{m.summary.duration}</p>
+              <p className="mt-0.5 text-[18px] font-semibold text-white">
+                <RollingNumber value={minutes} suffix={` ${m.common.minShort}`} />
+              </p>
+            </div>
+            <div className="rounded-2xl bg-white/[0.06] p-3 text-center">
+              <p className="text-[11px] text-ink-secondary">Cardio</p>
+              <p className="mt-0.5 text-[18px] font-semibold text-white">
+                <RollingNumber value={cardioMinutes} suffix={` ${m.common.minShort}`} />
+              </p>
+            </div>
+            <div className="rounded-2xl bg-white/[0.06] p-3 text-center">
+              <p className="text-[11px] text-ink-secondary">
+                {language === 'en' ? 'Est. load' : '≈ Belastung'}
+              </p>
+              <p className="mt-0.5 text-[18px] font-semibold text-white">
+                <RollingNumber value={cardioLoad} />
+              </p>
+            </div>
           </div>
-          <div className="rounded-2xl bg-white/[0.06] p-3 text-center">
-            <p className="text-[11px] text-ink-secondary">
-              {log.totalSets === 1 ? m.common.setSingular : m.common.setPlural}
-            </p>
-            <p className="mt-0.5 text-[18px] font-semibold text-white">
-              <RollingNumber value={log.totalSets} />
-            </p>
+        ) : (
+          <div className="grid grid-cols-3 gap-2">
+            <div className="rounded-2xl bg-white/[0.06] p-3 text-center">
+              <p className="text-[11px] text-ink-secondary">{m.summary.duration}</p>
+              <p className="mt-0.5 text-[18px] font-semibold text-white">
+                <RollingNumber value={minutes} suffix={` ${m.common.minShort}`} />
+              </p>
+            </div>
+            <div className="rounded-2xl bg-white/[0.06] p-3 text-center">
+              <p className="text-[11px] text-ink-secondary">
+                {log.totalSets === 1 ? m.common.setSingular : m.common.setPlural}
+              </p>
+              <p className="mt-0.5 text-[18px] font-semibold text-white">
+                <RollingNumber value={log.totalSets} />
+              </p>
+            </div>
+            <div className="rounded-2xl bg-white/[0.06] p-3 text-center">
+              <p className="text-[11px] text-ink-secondary">{m.summary.volume}</p>
+              <p className="mt-0.5 text-[18px] font-semibold text-white">
+                <RollingNumber value={log.totalVolumeKg} suffix=" kg" />
+              </p>
+            </div>
           </div>
-          <div className="rounded-2xl bg-white/[0.06] p-3 text-center">
-            <p className="text-[11px] text-ink-secondary">{m.summary.volume}</p>
-            <p className="mt-0.5 text-[18px] font-semibold text-white">
-              <RollingNumber value={log.totalVolumeKg} suffix=" kg" />
+        )}
+
+        {/* Cardio finisher summary (kept separate from strength volume) */}
+        {cardioEntries.length > 0 && (
+          <div className="rounded-2xl bg-white/[0.045] border border-white/[0.08] px-3.5 py-2.5 space-y-1.5">
+            <p className="text-[11.5px] font-semibold text-ink-secondary inline-flex items-center gap-1.5">
+              <Activity className="h-3.5 w-3.5" style={{ color: 'var(--app-action)' }} />
+              {language === 'en' ? 'Cardio · separate from strength' : 'Cardio · getrennt vom Kraft-Volumen'}
             </p>
+            {cardioEntries.map((ce) => {
+              const details = formatCardioMetricsInline(ce.metrics, language);
+              return (
+                <div key={ce.id} className="flex items-center justify-between gap-2 text-[13px]">
+                  <span className="text-white truncate">
+                    {formatCardioBrief(ce, language)}
+                    {details ? ` · ${details}` : ''}
+                  </span>
+                  <span className="shrink-0 text-[12px] text-ink-secondary tabular-nums">
+                    ≈ {ce.estimatedLoad}
+                  </span>
+                </div>
+              );
+            })}
           </div>
-        </div>
+        )}
 
         {/* Ghost-Pacer wins */}
         {ghostWinsCount > 0 && (

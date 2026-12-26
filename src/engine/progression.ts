@@ -47,9 +47,59 @@ const LOWER_BODY_MUSCLES = new Set<MuscleGroup>([
   'abs',
 ]);
 
-function sexFactor(primaryMuscle: MuscleGroup | undefined, female: boolean): number {
-  if (!female) return 1;
-  return LOWER_BODY_MUSCLES.has(primaryMuscle ?? 'chest') ? 0.78 : 0.62;
+export type CalibrationProfile = 'male' | 'female' | 'neutral';
+
+export function resolveCalibrationProfile(opts?: {
+  bodyForm?: CalibrationProfile;
+  female?: boolean;
+}): CalibrationProfile {
+  if (opts?.bodyForm === 'male' || opts?.bodyForm === 'female' || opts?.bodyForm === 'neutral') {
+    return opts.bodyForm;
+  }
+  return opts?.female ? 'female' : 'male';
+}
+
+export function getReferenceBodyweightKg(profile: CalibrationProfile): number {
+  if (profile === 'female') return 64;
+  if (profile === 'neutral') return 72;
+  return 80;
+}
+
+export function getStrengthScaleFactor(
+  primaryMuscle: MuscleGroup | undefined,
+  profile: CalibrationProfile,
+): number {
+  if (profile === 'male') return 1;
+  if (profile === 'female') {
+    return LOWER_BODY_MUSCLES.has(primaryMuscle ?? 'chest') ? 0.78 : 0.62;
+  }
+  // Neutral midpoint between male (1.0) and female (0.62 upper / 0.78 lower)
+  return LOWER_BODY_MUSCLES.has(primaryMuscle ?? 'chest') ? 0.89 : 0.81;
+}
+
+export function calibrateInitialReps(
+  minReps: number,
+  maxReps: number,
+  profile: CalibrationProfile,
+  isTimeBased = false,
+): number {
+  const safeMin = Number.isFinite(minReps) && minReps > 0 ? Math.round(minReps) : 1;
+  const safeMax = Number.isFinite(maxReps) && maxReps >= safeMin ? Math.round(maxReps) : safeMin;
+  if (isTimeBased || safeMax <= safeMin || profile === 'male') {
+    return safeMin;
+  }
+  if (profile === 'neutral') {
+    return Math.min(safeMax, Math.max(safeMin, Math.round((safeMin + safeMax) / 2)));
+  }
+  return Math.min(safeMax, Math.max(safeMin, Math.round(safeMin + (safeMax - safeMin) * 0.6)));
+}
+
+function sexFactor(
+  primaryMuscle: MuscleGroup | undefined,
+  female: boolean,
+  bodyForm?: CalibrationProfile,
+): number {
+  return getStrengthScaleFactor(primaryMuscle, resolveCalibrationProfile({ bodyForm, female }));
 }
 
 export function calculateEffectiveLoadKg(params: {
@@ -108,36 +158,47 @@ export function calibrateStartWeight(params: {
   weightUnit: WeightUnit;
   userBodyweightKg?: number;
   female?: boolean;
+  bodyForm?: CalibrationProfile;
   primaryMuscle?: MuscleGroup;
 }): number {
   const {
     defaultStartKg,
     stepKg,
     weightUnit,
-    userBodyweightKg = 80,
+    userBodyweightKg,
     female = false,
+    bodyForm,
     primaryMuscle,
   } = params;
 
-  if (defaultStartKg === undefined || defaultStartKg <= 0) {
+  if (defaultStartKg === undefined || !Number.isFinite(defaultStartKg) || defaultStartKg <= 0) {
     return 0;
   }
 
-  const safeBw = userBodyweightKg > 35 ? userBodyweightKg : female ? 64 : 80;
+  const profile = resolveCalibrationProfile({ bodyForm, female });
+  const refBw = getReferenceBodyweightKg(profile);
+  const safeBw =
+    userBodyweightKg !== undefined && Number.isFinite(userBodyweightKg) && userBodyweightKg > 35
+      ? userBodyweightKg
+      : refBw;
 
   if (weightUnit === 'assisted') {
     // Assisted machines log the counterweight: more assistance = easier.
-    // Female restarters need realistically more assistance (never too little).
-    const assistance = female
-      ? roundToStep(defaultStartKg * 1.25, stepKg)
-      : roundToStep(defaultStartKg * (safeBw / 80), stepKg);
-    return Math.max(stepKg, assistance);
+    // Female restarters need realistically more assistance; neutral sits at midpoint.
+    const assistance =
+      profile === 'female'
+        ? roundToStep(defaultStartKg * 1.25, stepKg)
+        : profile === 'neutral'
+          ? roundToStep(defaultStartKg * 1.125, stepKg)
+          : roundToStep(defaultStartKg * (safeBw / 80), stepKg);
+    return Math.max(stepKg, Number.isFinite(assistance) ? assistance : stepKg);
   }
 
-  // Gentle bodyweight scaling anchored at 80 kg = 1.0x, plus sex-specific baseline.
+  // Gentle bodyweight scaling anchored at 80 kg = 1.0x, plus profile-calibrated baseline.
   const bwFactor = 0.5 + 0.5 * (safeBw / 80);
-  const factor = bwFactor * sexFactor(primaryMuscle, female);
-  return Math.max(stepKg, roundToStep(defaultStartKg * factor, stepKg));
+  const factor = bwFactor * sexFactor(primaryMuscle, female, profile);
+  const scaled = roundToStep(defaultStartKg * factor, stepKg);
+  return Math.max(stepKg, Number.isFinite(scaled) ? scaled : stepKg);
 }
 
 export function detectPlateau(
@@ -200,6 +261,7 @@ export function computeProgressionTarget(params: {
   defaultStartKg?: number;
   userBodyweightKg?: number;
   female?: boolean;
+  bodyForm?: CalibrationProfile;
   primaryMuscle?: MuscleGroup;
   isTimeBased?: boolean;
   lang?: 'de' | 'en';
@@ -212,14 +274,20 @@ export function computeProgressionTarget(params: {
     stepKg,
     weightUnit,
     defaultStartKg,
-    userBodyweightKg = 80,
+    userBodyweightKg,
     female = false,
+    bodyForm,
     primaryMuscle,
     isTimeBased = false,
     lang = 'de',
   } = params;
   const isEn = lang === 'en';
-  const safeBw = userBodyweightKg > 35 ? userBodyweightKg : female ? 64 : 80;
+  const profile = resolveCalibrationProfile({ bodyForm, female });
+  const refBw = getReferenceBodyweightKg(profile);
+  const safeBw =
+    userBodyweightKg !== undefined && Number.isFinite(userBodyweightKg) && userBodyweightKg > 35
+      ? userBodyweightKg
+      : refBw;
   const repWord = isTimeBased ? (isEn ? 'sec' : 'Sek.') : isEn ? 'reps' : 'Wdh.';
 
   const unitSuffix =
@@ -246,15 +314,20 @@ export function computeProgressionTarget(params: {
       weightUnit,
       userBodyweightKg: safeBw,
       female,
+      bodyForm: profile,
       primaryMuscle,
     });
+    const initialReps =
+      bodyForm !== undefined
+        ? calibrateInitialReps(minReps, maxReps, profile, isTimeBased)
+        : minReps;
 
     if (weightUnit === 'bodyweight_plus') {
       if (startKg > 0) {
         return {
           status: 'first_time',
           suggestedWeightKg: startKg,
-          suggestedReps: minReps,
+          suggestedReps: initialReps,
           badgeText: isEn ? 'Start weight' : 'Startwert',
           headline: isEn
             ? `Start at +${formatWeight(startKg)} kg added (or bodyweight) × ${minReps}–${maxReps}`
@@ -266,7 +339,7 @@ export function computeProgressionTarget(params: {
       return {
         status: 'first_time',
         suggestedWeightKg: 0,
-        suggestedReps: minReps,
+        suggestedReps: initialReps,
         badgeText: isEn ? 'Bodyweight' : 'Körpergewicht',
         headline: isEn
           ? `Bodyweight × ${minReps}–${maxReps} ${repWord}`
@@ -281,7 +354,7 @@ export function computeProgressionTarget(params: {
       return {
         status: 'first_time',
         suggestedWeightKg: startKg,
-        suggestedReps: minReps,
+        suggestedReps: initialReps,
         badgeText: isEn ? 'Start weight' : 'Startwert',
         headline: isEn
           ? `Start at ${formatWeight(startKg)} kg assist (≈ ${eff} kg load) × ${minReps}–${maxReps}`
@@ -295,7 +368,7 @@ export function computeProgressionTarget(params: {
       return {
         status: 'first_time',
         suggestedWeightKg: startKg,
-        suggestedReps: minReps,
+        suggestedReps: initialReps,
         badgeText: isEn ? 'Start weight' : 'Startwert',
         headline: isEn
           ? `Start at ${formatWeight(startKg)}${unitSuffix} × ${minReps}–${maxReps}`
@@ -546,6 +619,7 @@ export function calculateWarmupSets(
     minWarmupKg?: number;
     userBodyweightKg?: number;
     female?: boolean;
+    bodyForm?: CalibrationProfile;
     primaryMuscle?: MuscleGroup;
   },
 ): WarmupSet[] {
@@ -557,7 +631,7 @@ export function calculateWarmupSets(
   const safeStep = stepKg > 0 ? stepKg : 2.5;
   const baseFloor = options?.minWarmupKg ?? (weightUnit === 'per_hand' ? 8 : 15);
   const sexFloor = roundToStep(
-    baseFloor * sexFactor(options?.primaryMuscle, options?.female ?? false),
+    baseFloor * sexFactor(options?.primaryMuscle, options?.female ?? false, options?.bodyForm),
     safeStep,
   );
   const floorKg = Math.max(safeStep, sexFloor);

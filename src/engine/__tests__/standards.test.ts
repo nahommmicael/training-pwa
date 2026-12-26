@@ -387,4 +387,46 @@ describe('80-kg strength standards & motivation engine', () => {
     expect(femaleMissions.some((m) => m.exerciseId === 'incline_chest_press')).toBe(true);
     expect(maleMissions.some((m) => m.exerciseId === 'incline_chest_press')).toBe(false);
   });
+
+  it('places neutral (Divers) strength thresholds cleanly between male and female and supports Paket 2 classics', () => {
+    const inclineFly = SEED_EXERCISES.find((e) => e.id === 'incline_db_fly')!;
+    const benchDips = SEED_EXERCISES.find((e) => e.id === 'bench_dips')!;
+    expect(inclineFly).toBeTruthy();
+    expect(benchDips).toBeTruthy();
+
+    const male = evaluateStrengthLevel({
+      exercise: inclineFly,
+      weightKg: 12,
+      reps: 10,
+      userBodyweightKg: 80,
+      bodyForm: 'male',
+    });
+    const neutral = evaluateStrengthLevel({
+      exercise: inclineFly,
+      weightKg: 12,
+      reps: 10,
+      userBodyweightKg: 72,
+      bodyForm: 'neutral',
+    });
+    const female = evaluateStrengthLevel({
+      exercise: inclineFly,
+      weightKg: 12,
+      reps: 10,
+      userBodyweightKg: 64,
+      bodyForm: 'female',
+    });
+    expect(neutral.thresholds[0]).toBeGreaterThan(female.thresholds[0]);
+    expect(neutral.thresholds[0]).toBeLessThan(male.thresholds[0]);
+    expect(Number.isFinite(neutral.progressPct)).toBe(true);
+
+    const dipsZero = evaluateStrengthLevel({
+      exercise: benchDips,
+      weightKg: 0,
+      reps: 12,
+      userBodyweightKg: 72,
+      bodyForm: 'neutral',
+    });
+    expect(dipsZero.e1Rm).toBeGreaterThan(0);
+    expect(Number.isFinite(dipsZero.progressPct)).toBe(true);
+  });
 });

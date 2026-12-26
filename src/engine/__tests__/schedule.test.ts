@@ -12,6 +12,7 @@ import {
   checkTimeRecoveryStatus,
   computeTemplateMuscleOverlap,
   computeWeeklySchedule,
+  moveSessionInWeek,
   reorderQueueForChoice,
   templatesConflictBackToBack,
   toLocalDateKey,
@@ -458,5 +459,142 @@ describe('muskelbasierte Kollision & echtes Ausbalancieren', () => {
     expect(res.activeDates).toContain('2026-12-17');
     expect(res.activeDates).toContain('2026-12-19'); // Sa
     expect(res.activeDates).not.toContain('2026-12-18');
+  });
+
+  it('applies calibrated recovery windows by bodyForm (male 42/18, neutral 39/17, female 36/16)', () => {
+    const now = Date.UTC(2026, 11, 20, 18, 0, 0);
+    const tplUpper = SEED_TEMPLATES[0];
+    const log38hAgo: WorkoutLog = {
+      id: 'log_38h',
+      templateId: tplUpper.id,
+      templateTitle: tplUpper.title,
+      startedAt: now - 39 * 3600 * 1000,
+      finishedAt: now - 38 * 3600 * 1000,
+      durationSec: 2700,
+      lowSleepMode: false,
+      totalVolumeKg: 3000,
+      totalSets: 12,
+      entries: [],
+    };
+    expect(
+      checkTimeRecoveryStatus({
+        nowMs: now,
+        logs: [log38hAgo],
+        templates: SEED_TEMPLATES,
+        candidateTemplate: tplUpper,
+        bodyForm: 'male',
+      }).kind,
+    ).toBe('same_muscle_soon');
+    expect(
+      checkTimeRecoveryStatus({
+        nowMs: now,
+        logs: [log38hAgo],
+        templates: SEED_TEMPLATES,
+        candidateTemplate: tplUpper,
+        bodyForm: 'neutral',
+      }).kind,
+    ).toBe('same_muscle_soon');
+    expect(
+      checkTimeRecoveryStatus({
+        nowMs: now,
+        logs: [log38hAgo],
+        templates: SEED_TEMPLATES,
+        candidateTemplate: tplUpper,
+        bodyForm: 'female',
+      }).kind,
+    ).toBe('ready');
+  });
+
+  it('non-destructively moves Sa -> So (replacing So without stacking) and restores So when moved to Mo, keeping base plan intact', () => {
+    const monday = new Date(2026, 11, 14, 10, 0, 0); // Mo 2026-12-14
+    const baseSchedule = computeWeeklySchedule({
+      now: monday,
+      logs: [],
+      templates: SEED_TEMPLATES,
+      nextTemplateId: SEED_TEMPLATES[0].id,
+      trainingWeekdays: [6, 0], // Sa (2026-12-19) & So (2026-12-20)
+    });
+    const satKey = '2026-12-19';
+    const sunKey = '2026-12-20';
+    const monKey = '2026-12-14';
+    const satOrigTpl = baseSchedule.days.find((d) => d.dateKey === satKey)!.templateId!;
+    const sunOrigTpl = baseSchedule.days.find((d) => d.dateKey === sunKey)!.templateId!;
+    expect(satOrigTpl).not.toBe(sunOrigTpl);
+
+    // 1) Move Sa -> So: Sa becomes rest, So holds Sa's workout (no stacking), displacedTemplates[So] = sunOrigTpl
+    const step1 = moveSessionInWeek({
+      fromDateKey: satKey,
+      toDateKey: sunKey,
+      days: baseSchedule.days,
+      currentOpenDateKeys: [satKey, sunKey],
+      currentDayTemplates: { [satKey]: satOrigTpl, [sunKey]: sunOrigTpl },
+    });
+    expect(step1.changed).toBe(true);
+    expect(step1.activeDates).toEqual([sunKey]);
+    expect(step1.dayTemplates[sunKey]).toBe(satOrigTpl);
+    expect(step1.displacedTemplates[sunKey]).toBe(sunOrigTpl);
+
+    const afterMove1 = computeWeeklySchedule({
+      now: monday,
+      logs: [],
+      templates: SEED_TEMPLATES,
+      nextTemplateId: SEED_TEMPLATES[0].id,
+      trainingWeekdays: [6, 0],
+      weeklyOverride: {
+        weekKey: baseSchedule.weekKey,
+        activeDates: step1.activeDates,
+        dayTemplates: step1.dayTemplates,
+        displacedTemplates: step1.displacedTemplates,
+      },
+    });
+    expect(afterMove1.days.find((d) => d.dateKey === satKey)!.status).toBe('rest');
+    expect(afterMove1.days.find((d) => d.dateKey === sunKey)!.templateId).toBe(satOrigTpl);
+    expect(afterMove1.days.filter((d) => d.status === 'planned')).toHaveLength(1);
+
+    // 2) Move So -> Mo: Mo gets satOrigTpl AND So automatically restores sunOrigTpl!
+    const step2 = moveSessionInWeek({
+      fromDateKey: sunKey,
+      toDateKey: monKey,
+      days: afterMove1.days,
+      currentOpenDateKeys: step1.activeDates,
+      currentDayTemplates: step1.dayTemplates,
+      currentDisplacedTemplates: step1.displacedTemplates,
+    });
+    expect(step2.changed).toBe(true);
+    expect(step2.activeDates).toEqual([monKey, sunKey]);
+    expect(step2.dayTemplates[monKey]).toBe(satOrigTpl);
+    expect(step2.dayTemplates[sunKey]).toBe(sunOrigTpl);
+    expect(step2.displacedTemplates[sunKey]).toBeUndefined();
+
+    // 3) Next week automatically resets to unchanged base plan (Sa & So)
+    const nextMonday = new Date(2026, 11, 21, 10, 0, 0);
+    const nextWeekSchedule = computeWeeklySchedule({
+      now: nextMonday,
+      logs: [],
+      templates: SEED_TEMPLATES,
+      nextTemplateId: SEED_TEMPLATES[0].id,
+      trainingWeekdays: [6, 0],
+      weeklyOverride: {
+        weekKey: baseSchedule.weekKey,
+        activeDates: step1.activeDates,
+        dayTemplates: step1.dayTemplates,
+        displacedTemplates: step1.displacedTemplates,
+      },
+    });
+    expect(nextWeekSchedule.days[5].status).toBe('planned');
+    expect(nextWeekSchedule.days[6].status).toBe('planned');
+
+    // 4) Completed days cannot be overwritten
+    const completedSunDays = baseSchedule.days.map((d) =>
+      d.dateKey === sunKey ? { ...d, status: 'completed' as const } : d,
+    );
+    const blocked = moveSessionInWeek({
+      fromDateKey: satKey,
+      toDateKey: sunKey,
+      days: completedSunDays,
+      currentOpenDateKeys: [satKey, sunKey],
+      currentDayTemplates: { [satKey]: satOrigTpl, [sunKey]: sunOrigTpl },
+    });
+    expect(blocked.changed).toBe(false);
   });
 });

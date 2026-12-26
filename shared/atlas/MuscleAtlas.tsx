@@ -272,7 +272,9 @@ export function MuscleAtlas({
   prestigeTier = 0,
   prestigeLabel,
   prestigeWaveKey = 0,
-  veinIntensity = 0.35,
+  veinIntensity = 0.25,
+  surfaceRoughness = 0.5,
+  surfaceContrast = 1.0,
   onRotateSnap,
 }: {
   summary: Summary;
@@ -288,6 +290,8 @@ export function MuscleAtlas({
   prestigeLabel?: string;
   prestigeWaveKey?: number;
   veinIntensity?: number;
+  surfaceRoughness?: number;
+  surfaceContrast?: number;
   onRotateSnap?: () => void;
 }) {
   const isEn = lang === 'en';
@@ -448,7 +452,7 @@ export function MuscleAtlas({
               : 'Für ältere Einheiten fehlen Details.')}
         </p>
       )}
-      {list ? (
+      {list && (
         <div className="atlas-list">
           {summary.rows.map((row) => (
             <button
@@ -489,8 +493,8 @@ export function MuscleAtlas({
             </button>
           ))}
         </div>
-      ) : (
-        <>
+      )}
+      <div style={{ display: list ? 'none' : 'contents' }}>
           <div ref={plate} className="atlas-plate" data-reveal={play}>
             <AtlasView
               phase={play}
@@ -502,6 +506,8 @@ export function MuscleAtlas({
               prestigeTier={prestigeTier}
               prestigeWaveKey={prestigeWaveKey}
               veinIntensity={veinIntensity}
+              surfaceRoughness={surfaceRoughness}
+              surfaceContrast={surfaceContrast}
               lang={lang}
               onRotateSnap={onRotateSnap}
               select={(id) => (mode === 'recovery' || summary.hasData) && select(id)}
@@ -606,8 +612,7 @@ export function MuscleAtlas({
                   : 'Nach deiner ersten Einheit mit Satzdaten leuchten die trainierten Bereiche auf.'}
             </p>
           )}
-        </>
-      )}
+      </div>
       <button className="atlas-help text" onClick={() => select('info')}>
         <Info size={15} />
         {isEn ? 'How sets are counted' : 'So zählen die Sätze'}

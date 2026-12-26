@@ -572,3 +572,85 @@ describe('recomp analytics', () => {
     expect(res.weeklyDeltaKg).toBe(-0.5);
   });
 });
+
+describe('Paket 2 calibration (male / neutral / female) & bodyweight_plus', () => {
+  it('calibrates neutral start weights, assisted load, and initial reps between male and female with no NaN', () => {
+    const maleStart = calibrateStartWeight({
+      defaultStartKg: 40,
+      stepKg: 2.5,
+      weightUnit: 'total',
+      bodyForm: 'male',
+      primaryMuscle: 'chest',
+    });
+    const neutralStart = calibrateStartWeight({
+      defaultStartKg: 40,
+      stepKg: 2.5,
+      weightUnit: 'total',
+      bodyForm: 'neutral',
+      primaryMuscle: 'chest',
+    });
+    const femaleStart = calibrateStartWeight({
+      defaultStartKg: 40,
+      stepKg: 2.5,
+      weightUnit: 'total',
+      bodyForm: 'female',
+      primaryMuscle: 'chest',
+    });
+    expect(Number.isFinite(neutralStart)).toBe(true);
+    expect(neutralStart).toBeGreaterThan(femaleStart);
+    expect(neutralStart).toBeLessThan(maleStart);
+
+    const maleAssist = calibrateStartWeight({
+      defaultStartKg: 30,
+      stepKg: 5,
+      weightUnit: 'assisted',
+      bodyForm: 'male',
+      primaryMuscle: 'lats',
+    });
+    const neutralAssist = calibrateStartWeight({
+      defaultStartKg: 30,
+      stepKg: 5,
+      weightUnit: 'assisted',
+      bodyForm: 'neutral',
+      primaryMuscle: 'lats',
+    });
+    const femaleAssist = calibrateStartWeight({
+      defaultStartKg: 30,
+      stepKg: 5,
+      weightUnit: 'assisted',
+      bodyForm: 'female',
+      primaryMuscle: 'lats',
+    });
+    expect(neutralAssist).toBeGreaterThanOrEqual(maleAssist);
+    expect(neutralAssist).toBeLessThanOrEqual(femaleAssist);
+
+    const coldNeutral = computeProgressionTarget({
+      historyNewestFirst: [],
+      targetSets: 3,
+      minReps: 8,
+      maxReps: 12,
+      stepKg: 2.5,
+      weightUnit: 'total',
+      defaultStartKg: 40,
+      bodyForm: 'neutral',
+      primaryMuscle: 'chest',
+    });
+    expect(Number.isFinite(coldNeutral.suggestedWeightKg)).toBe(true);
+    expect(coldNeutral.suggestedReps).toBe(10);
+  });
+
+  it('computes valid e1RM and volume for bodyweight_plus at 0 kg and with added weight', () => {
+    const bwZeroE1 = calculateE1Rm(0, 10, {
+      weightUnit: 'bodyweight_plus',
+      userBodyweightKg: 72,
+      bodyweightFactor: 0.65,
+    });
+    const bwPlusE1 = calculateE1Rm(10, 10, {
+      weightUnit: 'bodyweight_plus',
+      userBodyweightKg: 72,
+      bodyweightFactor: 0.65,
+    });
+    expect(bwZeroE1).toBeGreaterThan(0);
+    expect(bwPlusE1).toBeGreaterThan(bwZeroE1);
+  });
+});

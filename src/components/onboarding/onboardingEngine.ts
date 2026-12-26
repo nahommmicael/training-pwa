@@ -1,5 +1,14 @@
 import { SEED_EXERCISES, SEED_TEMPLATES } from '../../db/seedPlanV2';
-import { MUSCLE_LABELS, type Exercise, type MuscleGroup, type TemplateSlot } from '../../types/training';
+import {
+  inferExerciseEquipment,
+  MUSCLE_LABELS,
+  type EquipmentCategory,
+  type Exercise,
+  type MuscleGroup,
+  type PlannedCardioBlock,
+  type TemplateSlot,
+  type WeightUnit,
+} from '../../types/training';
 import { estimateWorkoutMinutes } from '../../engine/workoutActions';
 
 const SEED_EXERCISES_MAP = new Map<string, Exercise>(
@@ -13,11 +22,13 @@ export type CatalogEntry = {
   secondaryMuscles: MuscleGroup[];
   isUnilateral: boolean;
   stepKg: number;
+  equipment: EquipmentCategory;
+  weightUnit: WeightUnit;
 };
 
 export const catalog = new Map<string, CatalogEntry>(
   SEED_EXERCISES.map(
-    ({ id, name, primaryMuscle, secondaryMuscles, isUnilateral, stepKg }): [string, CatalogEntry] => [
+    ({ id, name, primaryMuscle, secondaryMuscles, isUnilateral, stepKg, equipment, weightUnit }): [string, CatalogEntry] => [
       id,
       {
         name: name.replace('Technogym ', ''),
@@ -26,6 +37,8 @@ export const catalog = new Map<string, CatalogEntry>(
         secondaryMuscles,
         isUnilateral,
         stepKg,
+        equipment: inferExerciseEquipment({ id, name, weightUnit, equipment }),
+        weightUnit,
       },
     ],
   ),
@@ -39,6 +52,8 @@ export const exercise = (id: string): CatalogEntry =>
     secondaryMuscles: [],
     isUnilateral: false,
     stepKg: 2.5,
+    equipment: 'machine',
+    weightUnit: 'total',
   };
 
 export const weekdays = ['Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa', 'So'] as const;
@@ -71,7 +86,14 @@ export const templateKeys = Object.keys(templates) as TemplateKey[];
 
 export type Level = 'Einstieg' | 'Basis' | 'Aufbau';
 export type Slot = TemplateSlot;
-export type OnboardingUnit = { code: string; name: string; slots: Slot[]; time: string; estimatedMinutes: number };
+export type OnboardingUnit = {
+  code: string;
+  name: string;
+  slots: Slot[];
+  time: string;
+  estimatedMinutes: number;
+  cardioBlocks?: PlannedCardioBlock[];
+};
 export type OnboardingPlan = { name: string; days: number[]; units: OnboardingUnit[]; level: string };
 
 export const totalSetsOf = (u: OnboardingUnit) => u.slots.reduce((sum, s) => sum + s.targetSets, 0);
@@ -110,12 +132,15 @@ export const alternatives: Record<string, string[]> = {
   leg_press_calf_raise: ['standing_calf_raise'],
   overhead_cable_triceps: ['cable_triceps_pushdown_rope'],
   cable_triceps_pushdown_rope: ['overhead_cable_triceps'],
-  preacher_curl: ['bayesian_cable_curl'],
-  bayesian_cable_curl: ['preacher_curl'],
+  preacher_curl: ['db_preacher_curl', 'bayesian_cable_curl'],
+  bayesian_cable_curl: ['preacher_curl', 'db_preacher_curl'],
   shoulder_press_machine: ['seated_db_shoulder_press'],
   seated_db_shoulder_press: ['shoulder_press_machine'],
-  reverse_pec_deck: ['face_pulls'],
-  face_pulls: ['reverse_pec_deck'],
+  reverse_pec_deck: ['face_pulls', 'db_rear_delt_fly'],
+  face_pulls: ['reverse_pec_deck', 'db_rear_delt_fly'],
+  pec_deck_butterfly: ['cable_fly_mid', 'chest_fly_db'],
+  chest_fly_db: ['incline_db_fly', 'cable_fly_mid'],
+  incline_db_fly: ['chest_fly_db', 'low_to_high_cable_fly'],
 };
 
 // ---- 8 Vorlagen (für 'split' wird TORSO B gezielt entschärft) ----
@@ -495,6 +520,8 @@ export type OnboardingDraft = {
   exercises: string[]; // legacy, für Abwärtskompatibilität
   customUnits: CustomUnitDraft[];
   autoScaledForTime?: boolean;
+  /** Optional planned indoor-gym cardio blocks keyed by onboarding unit code */
+  cardioByUnit?: Record<string, PlannedCardioBlock[]>;
   /** "Bevorzugt frei": JS getDay() (0 = So .. 6 = Sa) */
   preferredFreeWeekdays?: number[];
 };
@@ -556,6 +583,16 @@ const EQUIPMENT_BY_EXERCISE: Record<string, string> = {
   push_up: 'Matte / Körpergewicht',
   plank: 'Matte / Körpergewicht',
   reverse_crunch: 'Matte / Körpergewicht',
+  incline_db_fly: 'Kurzhanteln und Schrägbank',
+  db_preacher_curl: 'Kurzhanteln und Scott-Bank',
+  db_curl_standing: 'Kurzhanteln',
+  db_triceps_overhead: 'Kurzhanteln',
+  db_rear_delt_fly: 'Kurzhanteln',
+  close_grip_bench_press: 'Langhantel und Bank',
+  barbell_front_squat: 'Langhantel und Rack',
+  bench_dips: 'Bank / Körpergewicht',
+  inverted_row: 'Stange / Schlingentrainer',
+  bodyweight_calf_raise: 'Stufe / Körpergewicht',
 };
 
 /** Bereinigte, deduplizierte Geräteliste (Geräte statt Übungsnamen). */
@@ -793,6 +830,12 @@ export function evaluateDraft(d: OnboardingDraft) {
 
   for (const u of plan.units) {
     if (u.name && resolvedKind === 'free') u.name = d.names[u.code] ?? u.name;
+    if (d.cardioByUnit?.[u.code]?.length) {
+      u.cardioBlocks = d.cardioByUnit[u.code].map((b) => ({
+        ...b,
+        intervals: b.intervals ? { ...b.intervals } : undefined,
+      }));
+    }
     for (const slot of u.slots) {
       const { slotId: key, primaryExerciseId: id, alternativeExerciseIds: alts } = slot;
       const swap = d.swaps[key];

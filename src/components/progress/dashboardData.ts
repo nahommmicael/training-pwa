@@ -13,6 +13,11 @@ export function readMeasureValue(m: BodyMetric, key: CircumferenceKey): number |
 }
 import { toLocalDateKey } from '../../engine/schedule';
 import { calculateRolling7DayWeight } from '../../engine/recomp';
+import {
+  computeCardioRecoveryPenalty,
+  summarizeCardioLogs,
+  type LoggedCardioEntry,
+} from '../../engine/cardio';
 import { formatWeight } from '../../engine/progression';
 import {
   within,
@@ -87,7 +92,9 @@ export function muscleReadiness(
   logs: WorkoutLog[],
   exercises: Map<string, Exercise>,
   nowMs: number = Date.now(),
+  bodyForm?: 'male' | 'female' | 'neutral',
 ): Record<Region, RegionReadiness> {
+  const recoveryTau = bodyForm === 'female' ? 26 : bodyForm === 'neutral' ? 28 : 30;
   const HOUR = 3_600_000;
   const state = new Map<string, {
     lastTs: number;
@@ -96,10 +103,16 @@ export function muscleReadiness(
     total24: number;
   }>();
 
+  const cardioRecent: Array<{ entry: LoggedCardioEntry; ageHours: number }> = [];
   for (const log of [...logs].sort((a, b) => b.finishedAt - a.finishedAt)) {
     const ageHours = (nowMs - log.finishedAt) / HOUR;
     const in24 = ageHours >= 0 && ageHours <= 24;
     const in7d = ageHours >= 0 && ageHours <= 168;
+    if (ageHours >= 0 && ageHours <= 48 && log.cardioEntries?.length) {
+      for (const ce of log.cardioEntries) {
+        cardioRecent.push({ entry: ce, ageHours });
+      }
+    }
     for (const entry of log.entries) {
       if (!entry.sets.length) continue;
       const ex = exercises.get(entry.exerciseId);
@@ -126,11 +139,19 @@ export function muscleReadiness(
     }
   }
 
+  const cardioPenalty = computeCardioRecoveryPenalty(cardioRecent);
   const out = {} as Record<Region, RegionReadiness>;
   for (const r of Object.keys(regions) as Region[]) {
     const s = state.get(r);
+    const cPen = cardioPenalty[r] ?? 0;
     if (!s || !Number.isFinite(s.lastTs)) {
-      out[r] = { readiness: 100, lastLoadHours: null };
+      const cardioOnlyHours = cardioRecent
+        .filter((item) => item.ageHours >= 0 && item.ageHours <= 48)
+        .reduce((min, item) => Math.min(min, item.ageHours), Infinity);
+      out[r] = {
+        readiness: Math.round(Math.max(0, Math.min(100, 100 - cPen))),
+        lastLoadHours: cPen > 0 && Number.isFinite(cardioOnlyHours) ? Math.round(cardioOnlyHours * 10) / 10 : null,
+      };
       continue;
     }
     const hours = Math.max(0, (nowMs - s.lastTs) / HOUR);
@@ -139,9 +160,9 @@ export function muscleReadiness(
     const effectiveHours = Math.max(0, hours - fatigueHours);
     const volumePenalty = Math.min(24, s.eff7d * 2);
     const base =
-      effectiveHours <= 0 ? 10 : 20 + 75 * (1 - Math.exp(-effectiveHours / 30));
+      effectiveHours <= 0 ? 10 : 20 + 75 * (1 - Math.exp(-effectiveHours / recoveryTau));
     out[r] = {
-      readiness: Math.round(Math.max(0, Math.min(100, base - volumePenalty))),
+      readiness: Math.round(Math.max(0, Math.min(100, base - volumePenalty - cPen))),
       lastLoadHours: Math.round(hours * 10) / 10,
     };
   }
@@ -283,10 +304,14 @@ export function dashboardData(
     .filter((s) => s.day <= today)
     .sort((a, b) => a.log.finishedAt - b.log.finishedAt);
   const recent = within(sessions, today, period);
-  const summary = summarize(recent);
+  const cardioSummary = summarizeCardioLogs(recent.map((r) => r.log));
+  // Strict separation: Atlas volume, symmetry, and gap checks use strength entries only.
+  const strengthSessions = sessions.filter((s) => s.entries.length > 0);
+  const recentStrength = within(strengthSessions, today, period);
+  const summary = summarize(recentStrength);
   const previous =
-    period !== 'all' && sessions[0]?.day <= today - 2 * period + 1
-      ? summarize(within(sessions, today - period, period))
+    period !== 'all' && strengthSessions[0]?.day <= today - 2 * period + 1
+      ? summarize(within(strengthSessions, today - period, period))
       : undefined;
   // Re-evaluate the highlight after corrections and deletions using engine-derived best sets.
   const best = new Map<string, number>();
@@ -415,11 +440,12 @@ export function dashboardData(
     recent,
     summary,
     previous,
+    cardioSummary,
     lifts,
     liftDetails,
     weeks,
     totalSessions: sessions.length,
-    days: spanDays(sessions, today, period),
+    days: spanDays(strengthSessions.length > 0 ? strengthSessions : sessions, today, period),
     trainingDays: new Set(recent.map((r) => r.day)).size,
   };
 }

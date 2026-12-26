@@ -4,7 +4,18 @@ import {
   endHapticSelection,
   hapticSelection,
 } from '../../engine/nativeBridge';
+import { getAppScrollContainer } from '../../engine/scroll';
 import { reducedMotion } from './motionPhysics';
+
+function readScrollY(): number {
+  return getAppScrollContainer()?.scrollTop ?? window.scrollY;
+}
+
+function scrollByY(dy: number): void {
+  const scroller = getAppScrollContainer();
+  if (scroller) scroller.scrollBy(0, dy);
+  else window.scrollBy(0, dy);
+}
 
 type Drag = {
   id: number;
@@ -32,7 +43,7 @@ export function useSortableRows() {
     const validCommit = commit && d.origin !== d.over;
     // Keep the dragged presentation positions until React applies the persisted order.
     // FLIP uses their final layout positions to settle without teleporting.
-    const before = d.rows.map((row) => row.getBoundingClientRect().top + window.scrollY);
+    const before = d.rows.map((row) => row.getBoundingClientRect().top + readScrollY());
     let observer: MutationObserver | undefined;
     let timeout = 0;
     function finish() {
@@ -45,7 +56,7 @@ export function useSortableRows() {
         row.removeAttribute('data-sort-moving');
       }
       if (!animate || reducedMotion()) return;
-      const after = d!.rows.map((row) => row.getBoundingClientRect().top + window.scrollY);
+      const after = d!.rows.map((row) => row.getBoundingClientRect().top + readScrollY());
       d!.rows.forEach((row, i) => {
         if (!row.isConnected) return;
         const delta = before[i] - after[i];
@@ -75,7 +86,7 @@ export function useSortableRows() {
     [],
   );
   function render(d: Drag) {
-    const delta = d.y - d.startY + window.scrollY - d.scroll;
+    const delta = d.y - d.startY + readScrollY() - d.scroll;
     const center = d.offsets[d.origin] + d.heights[d.origin] / 2 + delta;
     let over = d.origin;
     for (let i = 0; i < d.rows.length; i++) {
@@ -116,7 +127,7 @@ export function useSortableRows() {
         : d.y > bottom
           ? Math.min(10, (d.y - bottom) / 5)
           : 0;
-    if (speed) window.scrollBy(0, speed);
+    if (speed) scrollByY(speed);
     render(d);
     d.frame = requestAnimationFrame(tick);
   }
@@ -142,7 +153,7 @@ export function useSortableRows() {
         over: origin,
         startY: e.clientY,
         y: e.clientY,
-        scroll: window.scrollY,
+        scroll: readScrollY(),
         commit,
         frame: 0,
       };

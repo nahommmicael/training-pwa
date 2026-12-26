@@ -12,7 +12,8 @@ const config: CapacitorConfig = {
   },
   plugins: {
     LocalNotifications: {
-      sound: 'default',
+      sound: 'rest_chime.wav',
+      presentationOptions: ['badge', 'sound', 'banner', 'list'],
     },
   },
 };

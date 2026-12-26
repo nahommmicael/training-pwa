@@ -9,7 +9,11 @@ import {
   calculateEffectiveLoadKg,
   computeProgressionTarget,
   formatWeight,
+  getReferenceBodyweightKg,
+  getStrengthScaleFactor,
+  resolveCalibrationProfile,
   roundToStep,
+  type CalibrationProfile,
 } from './progression';
 import { calculateWeeklyMuscleVolume } from './recomp';
 import { getHistoryForExercise } from './workoutActions';
@@ -180,6 +184,17 @@ const EXERCISE_STANDARDS_80KG: Record<string, TierThresholds> = {
   pull_up_free: [85, 100, 117.5, 135],
   chin_up_free: [87.5, 102.5, 120, 137.5],
   dip_free: [85, 102.5, 122.5, 142.5],
+  // Curated free-weight, bench & bodyweight classics (Paket 2)
+  incline_db_fly: [12, 17, 23, 30],
+  db_preacher_curl: [12, 17, 22, 28],
+  db_curl_standing: [13, 18, 24, 30],
+  db_triceps_overhead: [22, 31, 41, 52],
+  db_rear_delt_fly: [8, 12, 16, 21],
+  close_grip_bench_press: [60, 82.5, 105, 130],
+  barbell_front_squat: [70, 100, 130, 160],
+  bench_dips: [56, 68, 82, 98],
+  inverted_row: [56, 68, 82, 98],
+  bodyweight_calf_raise: [85, 102, 122, 145],
 };
 
 const TIER_LABEL_EN: Record<StrengthTierId, string> = {
@@ -194,31 +209,22 @@ function tierDisplayName(tier: StrengthTierMeta, isEn: boolean): string {
   return isEn ? TIER_LABEL_EN[tier.id] : tier.label;
 }
 
-const LOWER_BODY_MUSCLES = new Set([
-  'quads',
-  'glutes',
-  'hamstrings',
-  'adductors',
-  'calves',
-  'abs',
-]);
-
 function getThresholdsForExercise(
   exercise: Exercise,
-  userBodyweightKg: number = 80,
+  userBodyweightKg?: number,
   female: boolean = false,
+  bodyForm?: CalibrationProfile,
 ): TierThresholds {
-  const defaultRefBw = female ? 64 : 80;
-  const safeBw = userBodyweightKg > 35 ? userBodyweightKg : defaultRefBw;
+  const profile = resolveCalibrationProfile({ bodyForm, female });
+  const defaultRefBw = getReferenceBodyweightKg(profile);
+  const safeBw =
+    userBodyweightKg !== undefined && Number.isFinite(userBodyweightKg) && userBodyweightKg > 35
+      ? userBodyweightKg
+      : defaultRefBw;
   // Gentle allometric-like bodyweight scaling anchored at 80 kg = 1.0x
   const bwFactor = 0.4 + 0.6 * (safeBw / 80);
-  // Evidence-based relative strength scaling for female lifters (~62% upper, ~78% lower/core)
-  const sexFactor = !female
-    ? 1
-    : LOWER_BODY_MUSCLES.has(exercise.primaryMuscle)
-      ? 0.78
-      : 0.62;
-  const factor = bwFactor * sexFactor;
+  // Evidence-based relative strength scaling (male 1.0, female ~62%/78%, neutral midpoint ~81%/89%)
+  const factor = bwFactor * getStrengthScaleFactor(exercise.primaryMuscle, profile);
 
   let base = EXERCISE_STANDARDS_80KG[exercise.id];
   if (!base) {
@@ -264,6 +270,7 @@ export function evaluateStrengthLevel(params: {
   e1RmOverride?: number;
   userBodyweightKg?: number;
   female?: boolean;
+  bodyForm?: CalibrationProfile;
   lang?: 'de' | 'en';
 }): StrengthLevelResult {
   const {
@@ -271,13 +278,19 @@ export function evaluateStrengthLevel(params: {
     weightKg,
     reps,
     e1RmOverride,
-    userBodyweightKg = 80,
+    userBodyweightKg,
     female = false,
+    bodyForm,
     lang = 'de',
   } = params;
   const isEn = lang === 'en';
+  const profile = resolveCalibrationProfile({ bodyForm, female });
+  const safeUserBw =
+    userBodyweightKg !== undefined && Number.isFinite(userBodyweightKg) && userBodyweightKg > 35
+      ? userBodyweightKg
+      : getReferenceBodyweightKg(profile);
 
-  const thresholds = getThresholdsForExercise(exercise, userBodyweightKg, female);
+  const thresholds = getThresholdsForExercise(exercise, safeUserBw, female, profile);
   const [tAvg, tInt, tAth, tEli] = thresholds;
 
   const e1Rm =
@@ -463,14 +476,20 @@ const MUSCLE_RANK_BUCKETS: Array<{
 export function calculateMuscleGroupLevels(
   logs: WorkoutLog[],
   exercises: Exercise[],
-  userBodyweightKg: number = 80,
+  userBodyweightKg?: number,
   female: boolean = false,
+  bodyForm?: CalibrationProfile,
 ): {
   groups: MuscleGroupLevel[];
   overallPct: number;
   overallTier: StrengthTierMeta;
   ratedGroupsCount: number;
 } {
+  const profile = resolveCalibrationProfile({ bodyForm, female });
+  const resolvedBw =
+    userBodyweightKg !== undefined && Number.isFinite(userBodyweightKg) && userBodyweightKg > 35
+      ? userBodyweightKg
+      : getReferenceBodyweightKg(profile);
   const cutoff = Date.now() - 45 * 24 * 60 * 60 * 1000;
 
   const groups: MuscleGroupLevel[] = MUSCLE_RANK_BUCKETS.map((bucket) => {
@@ -513,8 +532,9 @@ export function calculateMuscleGroupLevels(
         weightKg: bestSet.w,
         reps: bestSet.r,
         e1RmOverride: bestSet.e1,
-        userBodyweightKg,
+        userBodyweightKg: resolvedBw,
         female,
+        bodyForm: profile,
       });
 
       let gainPct: number | null = null;
@@ -763,6 +783,7 @@ export function getTodayTargetsInReach(params: {
   exercisesMap: Map<string, Exercise>;
   userBodyweightKg?: number;
   female?: boolean;
+  bodyForm?: CalibrationProfile;
   lang?: 'de' | 'en';
 }): TodayMission[] {
   const {
@@ -770,9 +791,16 @@ export function getTodayTargetsInReach(params: {
     logs,
     exercisesMap,
     female = false,
-    userBodyweightKg = female ? 64 : 80,
+    bodyForm,
     lang = 'de',
   } = params;
+  const profile = resolveCalibrationProfile({ bodyForm, female });
+  const userBodyweightKg =
+    params.userBodyweightKg !== undefined &&
+    Number.isFinite(params.userBodyweightKg) &&
+    params.userBodyweightKg > 35
+      ? params.userBodyweightKg
+      : getReferenceBodyweightKg(profile);
   const isEn = lang === 'en';
   const missions: TodayMission[] = [];
   const seenIds = new Set<string>();
@@ -793,6 +821,7 @@ export function getTodayTargetsInReach(params: {
       defaultStartKg: ex.defaultStartKg,
       userBodyweightKg,
       female,
+      bodyForm: profile,
       primaryMuscle: ex.primaryMuscle,
       isTimeBased: ex.isTimeBased,
       lang,
@@ -820,6 +849,7 @@ export function getTodayTargetsInReach(params: {
         e1RmOverride: latest.bestE1Rm,
         userBodyweightKg,
         female,
+        bodyForm: profile,
         lang,
       });
       if (level.nextTier && level.deltaReps !== null && level.deltaReps <= 3) {

@@ -1,3 +1,25 @@
+import type {
+  ActiveCardioEntry,
+  CardioEffort,
+  CardioIntervalConfig,
+  CardioMachineId,
+  CardioMetrics,
+  CardioMode,
+  LoggedCardioEntry,
+  PlannedCardioBlock,
+} from '../engine/cardio';
+
+export type {
+  ActiveCardioEntry,
+  CardioEffort,
+  CardioIntervalConfig,
+  CardioMachineId,
+  CardioMetrics,
+  CardioMode,
+  LoggedCardioEntry,
+  PlannedCardioBlock,
+};
+
 export type MuscleGroup =
   | 'chest_upper'
   | 'chest'
@@ -41,6 +63,31 @@ export function inferExerciseEquipment(
     return 'bodyweight';
   }
   return 'machine';
+}
+
+const EQUIPMENT_SEARCH_ALIASES: Record<EquipmentCategory, string[]> = {
+  machine: ['maschine', 'gerät', 'machine', 'multipresse', 'smith'],
+  barbell: ['langhantel', 'lh', 'sz', 'ez', 'barbell', 'stange'],
+  dumbbell: ['kurzhantel', 'kh', 'dumbbell', 'db'],
+  cable: ['kabel', 'kabelzug', 'seil', 'cable', 'latzug', 'pulldown'],
+  bodyweight: ['körpergewicht', 'eigengewicht', 'bodyweight', 'bw', 'frei'],
+};
+
+export function matchesExerciseSearch(
+  ex: Pick<Exercise, 'id' | 'name' | 'weightUnit' | 'equipment'>,
+  query: string,
+  localizedName: string,
+  muscleLabel: string,
+): boolean {
+  const q = query.trim().toLowerCase();
+  if (!q) return true;
+  const equip = inferExerciseEquipment(ex);
+  const aliases = EQUIPMENT_SEARCH_ALIASES[equip].join(' ');
+  const haystack = `${localizedName} ${ex.name} ${muscleLabel} ${aliases}`.toLowerCase();
+  return q
+    .split(/\s+/)
+    .filter(Boolean)
+    .every((token) => haystack.includes(token));
 }
 
 export interface EquipmentSetup {
@@ -97,6 +144,7 @@ export interface WorkoutTemplate {
   estimatedMinutes: number;
   order: number;
   slots: TemplateSlot[];
+  cardioBlocks?: PlannedCardioBlock[];
 }
 
 export type RirFeedback = 'too_easy' | 'optimal' | 'limit';
@@ -146,6 +194,7 @@ export interface ActiveWorkout {
   comebackMode?: boolean;
   currentExerciseIndex: number;
   exercises: ActiveExerciseState[];
+  cardioEntries?: ActiveCardioEntry[];
   restTimer: RestTimerState | null;
 }
 
@@ -185,6 +234,7 @@ export interface WorkoutLog {
   plannedSets?: number;
   isPartial?: boolean;
   entries: LoggedExerciseEntry[];
+  cardioEntries?: LoggedCardioEntry[];
 }
 
 export type CircumferenceKey = 'waist' | 'hip' | 'chest' | 'arm' | 'thigh' | 'shoulder';
@@ -254,6 +304,8 @@ export interface WeeklyPlanOverride {
   activeDates: string[];
   /** Optional explicit templateId assigned to a specific dateKey in this week */
   dayTemplates?: Record<string, string>;
+  /** Original templateIds displaced for this week when another session moved onto their dateKey */
+  displacedTemplates?: Record<string, string>;
 }
 
 export interface AppSettings {

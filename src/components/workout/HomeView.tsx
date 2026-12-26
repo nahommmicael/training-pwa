@@ -5,6 +5,7 @@ import { SlidingSegmentedControl } from '../ui/SlidingSegmentedControl';
 import React, { useEffect, useMemo, useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import {
+  Activity,
   CalendarClock,
   CalendarDays,
   CalendarRange,
@@ -40,6 +41,7 @@ import {
   computeWeeklySchedule,
   formatGermanFullDate,
   getTemplateShortCode,
+  moveSessionInWeek,
   reorderQueueForChoice,
   toLocalDateKey,
 } from '../../engine/schedule';
@@ -48,12 +50,16 @@ import {
   getTodayTargetsInReach,
 } from '../../engine/standards';
 import { evaluateCoachInsight, dismissCoachInsight } from '../../engine/insights';
+import { formatCardioBrief, type ActiveCardioEntry } from '../../engine/cardio';
 import {
   estimateWorkoutMinutes,
   getLatestUserBodyweightKg,
+  logStandaloneCardioSession,
   resolveSlotForSessionMode,
   startWorkoutFromTemplate,
 } from '../../engine/workoutActions';
+import type { CardioActivityState } from '../../engine/workoutLiveActivity';
+import { CardioLiveRunner, CardioPickerSheet, type CardioSavePayload } from './CardioSheet';
 import { isNativeIos } from '../../engine/nativeBridge';
 import {
   CIRCUMFERENCE_META,
@@ -84,8 +90,10 @@ interface HomeViewProps {
   bodyMetrics: BodyMetric[];
   settings: AppSettings;
   female?: boolean;
+  bodyForm?: 'male' | 'female' | 'neutral';
   activeWorkout?: ActiveWorkout | null;
   onResumeWorkout?: () => void;
+  onCardioActivityChange?: (state: CardioActivityState | null) => void;
 }
 
 function isStandaloneMode(): boolean {
@@ -104,8 +112,10 @@ export const HomeView: React.FC<HomeViewProps> = ({
   bodyMetrics,
   settings,
   female: femaleProp,
+  bodyForm: bodyFormProp,
   activeWorkout = null,
   onResumeWorkout,
+  onCardioActivityChange,
 }) => {
   const { m, language } = useI18n();
   const activeProfile = useLiveQuery(
@@ -118,6 +128,13 @@ export const HomeView: React.FC<HomeViewProps> = ({
     [settings.activeProfileId],
   );
   const isFemale = femaleProp ?? activeProfile?.bodyForm === 'female';
+  const calibrationBodyForm: 'male' | 'female' | 'neutral' =
+    bodyFormProp ??
+    (femaleProp !== undefined
+      ? femaleProp
+        ? 'female'
+        : 'male'
+      : activeProfile?.bodyForm ?? 'neutral');
   const sortedTemplates = useMemo(
     () => [...templates].sort((a, b) => a.order - b.order),
     [templates],
@@ -128,12 +145,51 @@ export const HomeView: React.FC<HomeViewProps> = ({
   const [comebackEnabled, setComebackEnabled] = useState<boolean | null>(null);
   const [pickerOpen, setPickerOpen] = useState(false);
   const [weekPlannerOpen, setWeekPlannerOpen] = useState(false);
+  const [cardioLogOpen, setCardioLogOpen] = useState(false);
+  const [runningCardio, setRunningCardio] = useState<Omit<ActiveCardioEntry, 'completed' | 'completedAt'> | null>(null);
+  const [cardioToast, setCardioToast] = useState<string | null>(null);
+
+  const commitStandaloneCardio = async (
+    entry: Omit<ActiveCardioEntry, 'completed' | 'completedAt'>,
+  ) => {
+    const saved = await logStandaloneCardioSession({
+      entry,
+      settings,
+      lang: language,
+    });
+    const mins = saved.cardioEntries?.[0]?.durationMinutes ?? entry.durationMinutes;
+    const load = saved.cardioEntries?.[0]?.estimatedLoad ?? 0;
+    setCardioToast(
+      language === 'en'
+        ? `Saved · ${mins} min cardio (≈ ${load} load)`
+        : `Gespeichert · ${mins} Min. Cardio (≈ ${load} Load)`,
+    );
+    window.setTimeout(() => setCardioToast(null), 3200);
+  };
+
+  const handleCardioSave = (payload: CardioSavePayload) => {
+    const entry = {
+      id: `sc_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+      machineId: payload.machineId,
+      mode: payload.mode,
+      durationMinutes: payload.durationMinutes,
+      effort: payload.effort,
+      metrics: payload.metrics,
+      intervals: payload.intervals,
+    };
+    if (payload.startLiveRunner) {
+      setRunningCardio(entry);
+    } else {
+      void commitStandaloneCardio(entry);
+    }
+  };
   const [padTarget, setPadTarget] = useState<'weight' | CircumferenceKey | null>(null);
   const [checkInOpen, setCheckInOpen] = useState(false);
   const [undoShiftSnapshot, setUndoShiftSnapshot] = useState<{
     weeklyOverride: AppSettings['weeklyOverride'];
     postponedDates: AppSettings['postponedDates'];
     forcedTrainingDates: AppSettings['forcedTrainingDates'];
+    label?: string;
   } | null>(null);
   const [exercisePreviewExpanded, setExercisePreviewExpanded] = useState(false);
 
@@ -196,8 +252,8 @@ export const HomeView: React.FC<HomeViewProps> = ({
   }, [schedule, settings.nextTemplateId, sortedTemplates]);
 
   const userBodyweightKg = useMemo(
-    () => getLatestUserBodyweightKg(bodyMetrics, isFemale),
-    [bodyMetrics, isFemale],
+    () => getLatestUserBodyweightKg(bodyMetrics, calibrationBodyForm),
+    [bodyMetrics, calibrationBodyForm],
   );
 
   const streakWeeklyTarget = Math.max(1, Math.min(3, schedule.weekTarget));
@@ -216,8 +272,9 @@ export const HomeView: React.FC<HomeViewProps> = ({
       candidateTemplate: activeTemplate,
       exercisesMap,
       lang: language,
+      bodyForm: calibrationBodyForm,
     });
-  }, [activeTemplate, exercisesMap, language, logs, now, sortedTemplates]);
+  }, [activeTemplate, exercisesMap, language, logs, now, sortedTemplates, calibrationBodyForm]);
 
   const comebackInfo = useMemo(() => checkComebackBreak(logs), [logs]);
   const isComebackActive =
@@ -231,9 +288,10 @@ export const HomeView: React.FC<HomeViewProps> = ({
       exercisesMap,
       userBodyweightKg,
       female: isFemale,
+      bodyForm: calibrationBodyForm,
       lang: language,
     });
-  }, [activeTemplate, logs, exercisesMap, userBodyweightKg, isFemale, language]);
+  }, [activeTemplate, logs, exercisesMap, userBodyweightKg, isFemale, calibrationBodyForm, language]);
 
   const [coachDismissed, setCoachDismissed] = useState<Record<string, number>>({});
   const coachInsight = useMemo(() => {
@@ -317,6 +375,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
       logs,
       userBodyweightKg,
       female: isFemale,
+      bodyForm: calibrationBodyForm,
     });
   };
 
@@ -552,6 +611,61 @@ export const HomeView: React.FC<HomeViewProps> = ({
     setForcePullForward(false);
   };
 
+  const handleMoveSessionInWeek = async (fromDateKey: string, toDateKey: string) => {
+    const activeDisplaced =
+      settings.weeklyOverride?.weekKey === schedule.weekKey
+        ? settings.weeklyOverride.displacedTemplates
+        : undefined;
+    const moved = moveSessionInWeek({
+      fromDateKey,
+      toDateKey,
+      days: schedule.days,
+      currentOpenDateKeys,
+      currentDayTemplates: currentOpenDayTemplates,
+      currentDisplacedTemplates: activeDisplaced,
+      fallbackTemplateId: settings.nextTemplateId,
+    });
+    if (!moved.changed) return;
+
+    const fromDay = schedule.days.find((d) => d.dateKey === fromDateKey);
+    const toDay = schedule.days.find((d) => d.dateKey === toDateKey);
+    const fromLabel = fromDay?.shortLabel ?? '';
+    const toLabel = toDay?.shortLabel ?? '';
+    const label = moved.replacedTemplateId
+      ? language === 'en'
+        ? `${fromLabel} → ${toLabel} (replaced ${toLabel} for this week)`
+        : `${fromLabel} → ${toLabel} (${toLabel} für diese Woche ersetzt)`
+      : language === 'en'
+        ? `${fromLabel} → ${toLabel} moved`
+        : `${fromLabel} → ${toLabel} verschoben`;
+
+    setUndoShiftSnapshot({
+      weeklyOverride: settings.weeklyOverride,
+      postponedDates: settings.postponedDates,
+      forcedTrainingDates: settings.forcedTrainingDates,
+      label,
+    });
+
+    await db.settings.put({
+      ...settings,
+      weeklyOverride: {
+        weekKey: schedule.weekKey,
+        activeDates: moved.activeDates,
+        dayTemplates: moved.dayTemplates,
+        displacedTemplates:
+          Object.keys(moved.displacedTemplates).length > 0
+            ? moved.displacedTemplates
+            : undefined,
+      },
+      postponedDates: [],
+      forcedTrainingDates: [],
+    });
+
+    if (fromDateKey === todayKey && !moved.activeDates.includes(todayKey)) {
+      setForcePullForward(false);
+    }
+  };
+
   const handleUndoShift = async () => {
     if (!undoShiftSnapshot) return;
     await db.settings.put({
@@ -745,13 +859,14 @@ export const HomeView: React.FC<HomeViewProps> = ({
         </div>
         {undoShiftSnapshot && (
           <div className="flex items-center justify-between gap-2 pt-0.5 text-[12px]" role="status">
-            <span className="text-ink-secondary">
-              {language === 'en' ? 'Session shifted' : 'Termin verschoben'}
+            <span className="text-ink-secondary truncate">
+              {undoShiftSnapshot.label ??
+                (language === 'en' ? 'Session shifted' : 'Termin verschoben')}
             </span>
             <button
               type="button"
               onClick={() => void handleUndoShift()}
-              className="inline-flex items-center gap-1 font-semibold active:opacity-70"
+              className="inline-flex shrink-0 items-center gap-1 font-semibold active:opacity-70"
               style={{ color: 'var(--app-action)' }}
             >
               <RotateCcw className="h-3.5 w-3.5" />
@@ -1174,6 +1289,19 @@ export const HomeView: React.FC<HomeViewProps> = ({
                 )}
               </button>
             )}
+            {activeTemplate.cardioBlocks && activeTemplate.cardioBlocks.length > 0 && (
+              <div className="pt-1.5 flex flex-wrap gap-1.5">
+                {activeTemplate.cardioBlocks.map((cb) => (
+                  <span
+                    key={cb.id}
+                    className="inline-flex items-center gap-1.5 rounded-full bg-white/[0.06] border border-white/[0.08] px-2.5 py-1 text-[11.5px] font-medium text-white/85"
+                  >
+                    <Activity className="h-3 w-3 shrink-0" style={{ color: 'var(--app-action)' }} />
+                    {formatCardioBrief(cb, language)}
+                  </span>
+                ))}
+              </div>
+            )}
           </div>
 
           {/* Optional Comeback Mode (>= 10 days break) */}
@@ -1553,6 +1681,27 @@ export const HomeView: React.FC<HomeViewProps> = ({
           </div>
 
           {/* Clean Apple Inset-Grouped Day List with Segmented Controls */}
+          {undoShiftSnapshot && (
+            <div
+              role="status"
+              className="rounded-2xl bg-black/45 border border-white/[0.08] px-3.5 py-2.5 flex items-center justify-between gap-2 text-[12px]"
+            >
+              <span className="text-ink-secondary truncate">
+                {undoShiftSnapshot.label ??
+                  (language === 'en' ? 'Session shifted' : 'Termin verschoben')}
+              </span>
+              <button
+                type="button"
+                onClick={() => void handleUndoShift()}
+                className="inline-flex shrink-0 items-center gap-1 font-semibold active:opacity-70"
+                style={{ color: 'var(--app-action)' }}
+              >
+                <RotateCcw className="h-3.5 w-3.5" />
+                {m.home.undo}
+              </button>
+            </div>
+          )}
+
           {schedule.days.some(
             (d) =>
               d.status === 'completed' ||
@@ -1591,68 +1740,121 @@ export const HomeView: React.FC<HomeViewProps> = ({
                         <span className="text-[12px] font-medium text-accent-green shrink-0">
                           {day.templateCode ?? (language === 'en' ? 'Done' : 'Erledigt')} ✓
                         </span>
-                      ) : sortedTemplates.length >= 5 ? (
-                        <div className="relative inline-flex h-8 max-w-[176px] items-center gap-1.5 rounded-full bg-black/50 border border-white/[0.09] px-3 shrink-0">
-                          <span className="text-[12px] font-semibold text-white truncate">
-                            {(() => {
-                              const currentOpt =
-                                sortedTemplates.find((t) => t.id === day.templateId) ??
-                                sortedTemplates[0];
-                              return currentOpt
-                                ? localizeTemplateText(currentOpt.code, language)
-                                : '•';
-                            })()}
-                          </span>
-                          <ChevronDown className="h-3.5 w-3.5 text-ink-secondary shrink-0" />
-                          <select
-                            aria-label={`${day.longLabel} ${
-                              language === 'en' ? 'workout' : 'Einheit'
-                            }`}
-                            value={day.templateId ?? sortedTemplates[0]?.id ?? ''}
-                            onChange={(e) =>
-                              void handleSetDayTemplateInWeek(
-                                day.dateKey,
-                                e.target.value,
-                              )
-                            }
-                            className="absolute inset-0 h-full w-full opacity-0 cursor-pointer text-[16px]"
-                          >
-                            {sortedTemplates.map((opt) => (
-                              <option
-                                key={opt.id}
-                                value={opt.id}
-                                className="bg-[#18181b] text-white"
-                              >
-                                {localizeTemplateText(opt.code, language)}
-                              </option>
-                            ))}
-                          </select>
-                        </div>
                       ) : (
-                        <div className="flex items-center rounded-full bg-black/50 p-0.5 shrink-0">
-                          {sortedTemplates.map((opt) => {
-                            const codeShort = getTemplateShortCode(opt.code, opt.shortCode);
-                            const isChosen = day.templateId === opt.id;
-                            return (
-                              <button
-                                key={opt.id}
-                                type="button"
-                                onClick={() =>
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          {!day.isPast && (
+                            <div className="relative inline-flex h-7 items-center gap-1 rounded-full bg-white/[0.06] border border-white/[0.08] px-2 text-[11px] font-medium text-ink-secondary">
+                              <span>→</span>
+                              <select
+                                aria-label={
+                                  language === 'en'
+                                    ? `Move ${day.longLabel} to another day`
+                                    : `${day.longLabel} verschieben`
+                                }
+                                value=""
+                                onChange={(e) => {
+                                  if (e.target.value) {
+                                    void handleMoveSessionInWeek(day.dateKey, e.target.value);
+                                  }
+                                }}
+                                className="absolute inset-0 h-full w-full opacity-0 cursor-pointer text-[16px]"
+                              >
+                                <option value="">
+                                  {language === 'en' ? 'Move to…' : 'Verschieben nach…'}
+                                </option>
+                                {schedule.days
+                                  .filter(
+                                    (target) =>
+                                      target.dateKey !== day.dateKey &&
+                                      !target.isPast &&
+                                      target.status !== 'completed',
+                                  )
+                                  .map((target) => {
+                                    const occupied =
+                                      target.status === 'due_today' ||
+                                      target.status === 'planned';
+                                    return (
+                                      <option
+                                        key={target.dateKey}
+                                        value={target.dateKey}
+                                        className="bg-[#18181b] text-white"
+                                      >
+                                        {target.longLabel}
+                                        {occupied
+                                          ? language === 'en'
+                                            ? ' (replace for this week)'
+                                            : ' (für diese Woche ersetzen)'
+                                          : ''}
+                                      </option>
+                                    );
+                                  })}
+                              </select>
+                            </div>
+                          )}
+                          {sortedTemplates.length >= 5 ? (
+                            <div className="relative inline-flex h-8 max-w-[152px] items-center gap-1.5 rounded-full bg-black/50 border border-white/[0.09] px-3 shrink-0">
+                              <span className="text-[12px] font-semibold text-white truncate">
+                                {(() => {
+                                  const currentOpt =
+                                    sortedTemplates.find((t) => t.id === day.templateId) ??
+                                    sortedTemplates[0];
+                                  return currentOpt
+                                    ? localizeTemplateText(currentOpt.code, language)
+                                    : '•';
+                                })()}
+                              </span>
+                              <ChevronDown className="h-3.5 w-3.5 text-ink-secondary shrink-0" />
+                              <select
+                                aria-label={`${day.longLabel} ${
+                                  language === 'en' ? 'workout' : 'Einheit'
+                                }`}
+                                value={day.templateId ?? sortedTemplates[0]?.id ?? ''}
+                                onChange={(e) =>
                                   void handleSetDayTemplateInWeek(
                                     day.dateKey,
-                                    opt.id,
+                                    e.target.value,
                                   )
                                 }
-                                className={`h-7 min-w-[34px] px-2 rounded-full text-[11px] font-semibold tabular-nums transition-colors ${
-                                  isChosen
-                                    ? 'bg-[#323236] text-white shadow-sm'
-                                    : 'text-ink-secondary active:text-white'
-                                }`}
+                                className="absolute inset-0 h-full w-full opacity-0 cursor-pointer text-[16px]"
                               >
-                                {codeShort}
-                              </button>
-                            );
-                          })}
+                                {sortedTemplates.map((opt) => (
+                                  <option
+                                    key={opt.id}
+                                    value={opt.id}
+                                    className="bg-[#18181b] text-white"
+                                  >
+                                    {localizeTemplateText(opt.code, language)}
+                                  </option>
+                                ))}
+                              </select>
+                            </div>
+                          ) : (
+                            <div className="flex items-center rounded-full bg-black/50 p-0.5 shrink-0">
+                              {sortedTemplates.map((opt) => {
+                                const codeShort = getTemplateShortCode(opt.code, opt.shortCode);
+                                const isChosen = day.templateId === opt.id;
+                                return (
+                                  <button
+                                    key={opt.id}
+                                    type="button"
+                                    onClick={() =>
+                                      void handleSetDayTemplateInWeek(
+                                        day.dateKey,
+                                        opt.id,
+                                      )
+                                    }
+                                    className={`h-7 min-w-[34px] px-2 rounded-full text-[11px] font-semibold tabular-nums transition-colors ${
+                                      isChosen
+                                        ? 'bg-[#323236] text-white shadow-sm'
+                                        : 'text-ink-secondary active:text-white'
+                                    }`}
+                                  >
+                                    {codeShort}
+                                  </button>
+                                );
+                              })}
+                            </div>
+                          )}
                         </div>
                       )}
                     </div>
@@ -1745,6 +1947,46 @@ export const HomeView: React.FC<HomeViewProps> = ({
         }}
         onClose={() => setPadTarget(null)}
       />
+
+      {/* Quiet standalone Cardio quick-log row */}
+      <div className="flex flex-col items-center gap-1.5 pt-1">
+        <button
+          type="button"
+          onClick={() => setCardioLogOpen(true)}
+          className="inline-flex items-center gap-1.5 rounded-full bg-white/[0.05] border border-white/[0.08] px-3.5 py-2 text-[12.5px] font-medium text-ink-secondary active:bg-white/[0.1] active:text-white transition-colors"
+        >
+          <Activity className="h-3.5 w-3.5" style={{ color: 'var(--app-action)' }} />
+          {language === 'en' ? 'Log cardio (optional)' : 'Cardio loggen (optional)'}
+        </button>
+        {cardioToast && (
+          <p role="status" className="text-[12px] font-medium text-accent-green">
+            {cardioToast}
+          </p>
+        )}
+      </div>
+
+      <CardioPickerSheet
+        open={cardioLogOpen}
+        onClose={() => setCardioLogOpen(false)}
+        lang={language}
+        modeVariant="log"
+        onSave={handleCardioSave}
+      />
+
+      {runningCardio && (
+        <CardioLiveRunner
+          open
+          onClose={() => setRunningCardio(null)}
+          lang={language}
+          key={runningCardio.id}
+          entry={runningCardio}
+          onActivityChange={onCardioActivityChange}
+          onComplete={(mins) => {
+            void commitStandaloneCardio({ ...runningCardio, durationMinutes: mins });
+            setRunningCardio(null);
+          }}
+        />
+      )}
     </div>
   );
 };

@@ -2,6 +2,7 @@ import { MotionDetails } from '../ui/MotionDetails';
 import { SlidingSegmentedControl } from '../ui/SlidingSegmentedControl';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Activity,
   ArchiveRestore,
   ArrowLeftRight,
   ArrowRight,
@@ -16,6 +17,8 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
+import { formatCardioBrief } from '../../engine/cardio';
+import { CardioPickerSheet } from '../workout/CardioSheet';
 import { ModalSheet } from '../ui/ModalSheet';
 import { PreferredFreeDaysDetails } from '../ui/PreferredFreeDaysPicker';
 import legPressMidImg from '../../assets/machines/leg_press_mid.png';
@@ -39,7 +42,14 @@ import { importFullBackup } from '../../db/backup';
 import { commitOnboardingPlan } from '../../db/onboardingCommit';
 import { getTemplateShortCode } from '../../engine/schedule';
 import { hapticSelection, haptics } from '../../engine/nativeBridge';
-import { MUSCLE_LABELS, type MuscleGroup } from '../../types/training';
+import { scrollAppToTop } from '../../engine/scroll';
+import {
+  matchesExerciseSearch,
+  MUSCLE_LABELS,
+  type EquipmentCategory,
+  type MuscleGroup,
+  type PlannedCardioBlock,
+} from '../../types/training';
 import {
   allowedExercise,
   alternatives,
@@ -236,7 +246,8 @@ type ActiveSheet =
   | { type: 'device'; id: string }
   | { type: 'swap'; slotId: string }
   | { type: 'catalog'; unitIndex?: number }
-  | { type: 'custom'; forSlotId?: string; unitIndex?: number };
+  | { type: 'custom'; forSlotId?: string; unitIndex?: number }
+  | { type: 'cardio'; unitCode: string; editingBlock?: PlannedCardioBlock };
 
 function toggleItem<T>(list: T[], item: T): T[] {
   return list.includes(item) ? list.filter((x) => x !== item) : [...list, item];
@@ -372,6 +383,7 @@ export interface OnboardingFlowProps {
   onSelectStone: (stone: StoneTheme) => void;
   onOpenLook: () => void;
   canDismiss: boolean;
+  previewMode?: boolean;
   hasExistingData: boolean;
   initialBodyForm?: 'male' | 'female' | 'neutral';
   initialPreferredFreeWeekdays?: number[];
@@ -390,6 +402,7 @@ export const OnboardingFlow: React.FC<OnboardingFlowProps> = ({
   onSelectStone,
   onOpenLook,
   canDismiss,
+  previewMode = false,
   hasExistingData,
   initialBodyForm,
   initialPreferredFreeWeekdays,
@@ -401,7 +414,7 @@ export const OnboardingFlow: React.FC<OnboardingFlowProps> = ({
   const stoneLabels = isEn ? STONE_LABELS_EN : STONE_LABELS;
   const stoneSubtitles = isEn ? STONE_SUBTITLES_EN : STONE_SUBTITLES;
   const [drafts, setDrafts] = useState<DraftMap>(() => {
-    if (canDismiss) {
+    if (canDismiss || previewMode) {
       const fresh = createInitialDrafts();
       const seededForm = profileBodyFormToDraft(initialBodyForm);
       for (const k of Object.keys(fresh) as Array<keyof DraftMap>) {
@@ -418,7 +431,7 @@ export const OnboardingFlow: React.FC<OnboardingFlowProps> = ({
     return loadSavedDrafts();
   });
   const [history, setHistory] = useState<RouteEntry[]>(() =>
-    canDismiss
+    canDismiss && !previewMode
       ? [{ screen: 'week', kind: 'guided' }]
       : [{ screen: 'style', kind: 'guided' }],
   );
@@ -438,11 +451,11 @@ export const OnboardingFlow: React.FC<OnboardingFlowProps> = ({
   const d = drafts[current.kind];
 
   useEffect(() => {
-    if (!canDismiss) saveDrafts(drafts);
-  }, [drafts, canDismiss]);
+    if (!canDismiss && !previewMode) saveDrafts(drafts);
+  }, [drafts, canDismiss, previewMode]);
 
   useEffect(() => {
-    window.scrollTo({ top: 0, left: 0, behavior: 'auto' });
+    scrollAppToTop('auto');
   }, [current.screen, current.kind]);
 
   // Preload 3D sculpture mesh silently while user is on the style step
@@ -529,8 +542,10 @@ export const OnboardingFlow: React.FC<OnboardingFlowProps> = ({
     setErrorMsg(null);
     try {
       const preview = evaluateDraft(d);
-      await commitOnboardingPlan(d);
-      clearSavedDrafts();
+      if (!previewMode) {
+        await commitOnboardingPlan(d);
+        clearSavedDrafts();
+      }
       const reduced =
         typeof window !== 'undefined' &&
         window.matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -545,13 +560,17 @@ export const OnboardingFlow: React.FC<OnboardingFlowProps> = ({
       setHandoff({
         planName,
         beat: 'preparing',
-        meta: isEn
-          ? `${daysCount} ${daysCount === 1 ? 'day' : 'days'} · ${unitsCount} ${
-              unitsCount === 1 ? 'workout' : 'workouts'
-            } · saved locally`
-          : `${daysCount} ${daysCount === 1 ? 'Tag' : 'Tage'} · ${unitsCount} ${
-              unitsCount === 1 ? 'Einheit' : 'Einheiten'
-            } · lokal gespeichert`,
+        meta: previewMode
+          ? isEn
+            ? 'Preview complete · local data untouched'
+            : 'Vorschau beendet · deine Daten bleiben unverändert'
+          : isEn
+            ? `${daysCount} ${daysCount === 1 ? 'day' : 'days'} · ${unitsCount} ${
+                unitsCount === 1 ? 'workout' : 'workouts'
+              } · saved locally`
+            : `${daysCount} ${daysCount === 1 ? 'Tag' : 'Tage'} · ${unitsCount} ${
+                unitsCount === 1 ? 'Einheit' : 'Einheiten'
+              } · lokal gespeichert`,
       });
     } catch (err) {
       setErrorMsg(
@@ -598,6 +617,14 @@ export const OnboardingFlow: React.FC<OnboardingFlowProps> = ({
     const file = e.target.files?.[0];
     e.target.value = '';
     if (!file) return;
+    if (previewMode) {
+      setErrorMsg(
+        isEn
+          ? 'Backup import is disabled in onboarding preview.'
+          : 'Backup-Import ist in der Onboarding-Vorschau deaktiviert.',
+      );
+      return;
+    }
     setBackupStatus(null);
     setErrorMsg(null);
     try {
@@ -758,7 +785,7 @@ export const OnboardingFlow: React.FC<OnboardingFlowProps> = ({
               <ChevronLeft className="h-4 w-4" />
               {m.common.back}
             </button>
-          ) : canDismiss ? (
+          ) : canDismiss && !previewMode ? (
             <span className="text-[12px] font-semibold tracking-wide uppercase text-ink-tertiary">
               {m.settings.startOnboarding}
             </span>
@@ -906,7 +933,7 @@ export const OnboardingFlow: React.FC<OnboardingFlowProps> = ({
                   {bodyForms.map((form) => {
                     const active = d.bodyForm === form;
                     const formLabel = isEn
-                      ? ({ Männlich: 'Male', Weiblich: 'Female', Divers: 'Neutral' }[form] ?? form)
+                      ? ({ Männlich: 'Male', Weiblich: 'Female', Divers: 'Diverse' }[form] ?? form)
                       : form;
                     return (
                       <button
@@ -1060,7 +1087,7 @@ export const OnboardingFlow: React.FC<OnboardingFlowProps> = ({
             d={d}
             patch={patch}
             correction={isCorrection}
-            isPlanSwitch={canDismiss}
+            isPlanSwitch={canDismiss && !previewMode}
             hasExistingData={hasExistingData}
             onNext={() => {
               const home = d.place === places[1] || d.studio === 'Nein';
@@ -1230,7 +1257,7 @@ export const OnboardingFlow: React.FC<OnboardingFlowProps> = ({
                     >
                       {isEn ? 'View template' : 'Vorlage ansehen'}
                     </button>
-                  </section>
+                </section>
                 );
               })}
             </div>
@@ -1262,6 +1289,9 @@ export const OnboardingFlow: React.FC<OnboardingFlowProps> = ({
             onTemplates={() => go('templates')}
             onGear={() => go('gear')}
             onOpenSwap={(slotId) => setSheet({ type: 'swap', slotId })}
+            onOpenCardio={(unitCode, editingBlock) =>
+              setSheet({ type: 'cardio', unitCode, editingBlock })
+            }
           />
         )}
 
@@ -1274,6 +1304,9 @@ export const OnboardingFlow: React.FC<OnboardingFlowProps> = ({
             onOpenCatalog={(unitIndex) => setSheet({ type: 'catalog', unitIndex })}
             onOpenCustom={(unitIndex) => setSheet({ type: 'custom', unitIndex })}
             onOpenSwap={(slotId) => setSheet({ type: 'swap', slotId })}
+            onOpenCardio={(unitCode, editingBlock) =>
+              setSheet({ type: 'cardio', unitCode, editingBlock })
+            }
             onOpenSummary={() => go('summary')}
             onPreview={() => go('result')}
           />
@@ -1304,6 +1337,55 @@ export const OnboardingFlow: React.FC<OnboardingFlowProps> = ({
           isReplacementScreen={current.screen === 'replacement'}
           patch={patch}
           onClose={() => setSheet(null)}
+        />
+      )}
+
+      {sheet?.type === 'cardio' && (
+        <CardioPickerSheet
+          open
+          onClose={() => setSheet(null)}
+          lang={isEn ? 'en' : 'de'}
+          modeVariant="plan"
+          initialValue={sheet.editingBlock}
+          onSave={(payload) => {
+            const unitCode = sheet.unitCode;
+            const existing = d.cardioByUnit?.[unitCode] ?? [];
+            const nextBlock: PlannedCardioBlock = {
+              id:
+                sheet.editingBlock?.id ??
+                `ocb_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+              machineId: payload.machineId,
+              mode: payload.mode,
+              targetMinutes: payload.durationMinutes,
+              effort: payload.effort,
+              intervals: payload.intervals ? { ...payload.intervals } : undefined,
+            };
+            const nextList = sheet.editingBlock
+              ? existing.map((b) => (b.id === sheet.editingBlock!.id ? nextBlock : b))
+              : [...existing, nextBlock];
+            patch({
+              cardioByUnit: {
+                ...(d.cardioByUnit ?? {}),
+                [unitCode]: nextList,
+              },
+            });
+          }}
+          onDelete={
+            sheet.editingBlock
+              ? () => {
+                  const unitCode = sheet.unitCode;
+                  const nextList = (d.cardioByUnit?.[unitCode] ?? []).filter(
+                    (b) => b.id !== sheet.editingBlock!.id,
+                  );
+                  patch({
+                    cardioByUnit: {
+                      ...(d.cardioByUnit ?? {}),
+                      [unitCode]: nextList,
+                    },
+                  });
+                }
+              : undefined
+          }
         />
       )}
 
@@ -2251,7 +2333,7 @@ function SummaryStep({
     {
       title: isEn ? '3D body view' : '3D-Körperform',
       info: isEn
-        ? ({ Männlich: 'Male', Weiblich: 'Female', Divers: 'Neutral' }[d.bodyForm] ?? d.bodyForm)
+        ? ({ Männlich: 'Male', Weiblich: 'Female', Divers: 'Diverse' }[d.bodyForm] ?? d.bodyForm)
         : d.bodyForm,
       onClick: onEditStyle,
     },
@@ -2494,6 +2576,7 @@ function ResultStep({
   onTemplates,
   onGear,
   onOpenSwap,
+  onOpenCardio,
 }: {
   d: OnboardingDraft;
   evaluated: ReturnType<typeof evaluateDraft>;
@@ -2509,6 +2592,7 @@ function ResultStep({
   onTemplates: () => void;
   onGear: () => void;
   onOpenSwap: (slotId: string) => void;
+  onOpenCardio: (unitCode: string, editingBlock?: PlannedCardioBlock) => void;
 }) {
   const { language } = useI18n();
   const isEn = language === 'en';
@@ -2694,7 +2778,30 @@ function ResultStep({
         </h3>
         <div className="apple-surface rounded-[22px] divide-y divide-white/[0.06]">
           {plan.units.map((u) => (
-            <UnitAccordion key={u.code} unit={u} d={d} conflicts={conflicts} />
+            <div key={u.code}>
+              <UnitAccordion unit={u} d={d} conflicts={conflicts} />
+              <div className="px-4 pb-3 flex flex-wrap items-center gap-1.5">
+                {(u.cardioBlocks ?? []).map((cb) => (
+                  <button
+                    key={cb.id}
+                    type="button"
+                    onClick={() => onOpenCardio(u.code, cb)}
+                    className="h-7 rounded-full bg-white/[0.07] border border-white/[0.1] px-2.5 text-[11.5px] font-medium text-white/90 inline-flex items-center gap-1.5 active:bg-white/[0.12]"
+                  >
+                    <Activity className="h-3 w-3 shrink-0" style={{ color: 'var(--app-action)' }} />
+                    <span>{formatCardioBrief(cb, isEn ? 'en' : 'de')}</span>
+                  </button>
+                ))}
+                <button
+                  type="button"
+                  onClick={() => onOpenCardio(u.code)}
+                  className="h-7 rounded-full bg-white/[0.03] border border-dashed border-white/[0.14] px-2.5 text-[11.5px] font-medium text-ink-secondary inline-flex items-center gap-1 active:text-white active:bg-white/[0.08]"
+                >
+                  <Plus className="h-3 w-3" style={{ color: 'var(--app-action)' }} />
+                  {isEn ? 'Optional cardio' : 'Optional: Cardio'}
+                </button>
+              </div>
+            </div>
           ))}
         </div>
       </section>
@@ -2888,6 +2995,7 @@ function EditorStep({
   onOpenCatalog,
   onOpenCustom,
   onOpenSwap,
+  onOpenCardio,
   onOpenSummary,
   onPreview,
 }: {
@@ -2897,6 +3005,7 @@ function EditorStep({
   onOpenCatalog: (unitIndex?: number) => void;
   onOpenCustom: (unitIndex?: number) => void;
   onOpenSwap: (slotId: string) => void;
+  onOpenCardio: (unitCode: string, editingBlock?: PlannedCardioBlock) => void;
   onOpenSummary: () => void;
   onPreview: () => void;
 }) {
@@ -3229,6 +3338,27 @@ function EditorStep({
                       {isEn ? '+ Custom' : '+ Eigene'}
                     </button>
                   </div>
+                  <div className="flex flex-wrap items-center gap-1.5 pt-1">
+                    {(d.cardioByUnit?.[`U${uIdx + 1}`] ?? []).map((cb) => (
+                      <button
+                        key={cb.id}
+                        type="button"
+                        onClick={() => onOpenCardio(`U${uIdx + 1}`, cb)}
+                        className="h-8 rounded-full bg-white/[0.07] border border-white/[0.1] px-3 text-[12px] font-medium text-white inline-flex items-center gap-1.5 active:bg-white/[0.12]"
+                      >
+                        <Activity className="h-3.5 w-3.5" style={{ color: 'var(--app-action)' }} />
+                        <span>{formatCardioBrief(cb, isEn ? 'en' : 'de')}</span>
+                      </button>
+                    ))}
+                    <button
+                      type="button"
+                      onClick={() => onOpenCardio(`U${uIdx + 1}`)}
+                      className="h-8 rounded-full bg-white/[0.03] border border-dashed border-white/[0.14] px-3 text-[12px] font-medium text-ink-secondary inline-flex items-center gap-1.5 active:text-white active:bg-white/[0.08]"
+                    >
+                      <Activity className="h-3.5 w-3.5" style={{ color: 'var(--app-action)' }} />
+                      {isEn ? '+ Optional cardio' : '+ Cardio (optional)'}
+                    </button>
+                  </div>
                 </section>
               );
             })}
@@ -3306,6 +3436,27 @@ function EditorStep({
               </p>
               <div className="-mx-4 -mb-4 border-t border-white/[0.06]">
                 <UnitAccordion unit={u} d={d} editable onOpenSwap={onOpenSwap} />
+                <div className="px-4 py-3 border-t border-white/[0.06] flex flex-wrap items-center gap-1.5">
+                  {(d.cardioByUnit?.[u.code] ?? []).map((cb) => (
+                    <button
+                      key={cb.id}
+                      type="button"
+                      onClick={() => onOpenCardio(u.code, cb)}
+                      className="h-8 rounded-full bg-white/[0.07] border border-white/[0.1] px-3 text-[12px] font-medium text-white inline-flex items-center gap-1.5 active:bg-white/[0.12]"
+                    >
+                      <Activity className="h-3.5 w-3.5" style={{ color: 'var(--app-action)' }} />
+                      <span>{formatCardioBrief(cb, isEn ? 'en' : 'de')}</span>
+                    </button>
+                  ))}
+                  <button
+                    type="button"
+                    onClick={() => onOpenCardio(u.code)}
+                    className="h-8 rounded-full bg-white/[0.03] border border-dashed border-white/[0.14] px-3 text-[12px] font-medium text-ink-secondary inline-flex items-center gap-1.5 active:text-white active:bg-white/[0.08]"
+                  >
+                    <Activity className="h-3.5 w-3.5" style={{ color: 'var(--app-action)' }} />
+                    {isEn ? '+ Optional cardio' : '+ Cardio (optional)'}
+                  </button>
+                </div>
               </div>
             </section>
           );
@@ -3851,7 +4002,7 @@ function CatalogPickerSheet({
   const [mode, setMode] = useState<'list' | 'custom'>('list');
   const [query, setQuery] = useState('');
   const [muscleFilter, setMuscleFilter] = useState<string>('all');
-  const q = query.trim().toLowerCase();
+  const [equipFilter, setEquipFilter] = useState<'all' | EquipmentCategory>('all');
 
   const customUnits = getNormalizedCustomUnits(d);
   const safeIdx = Math.min(Math.max(0, unitIndex), Math.max(0, customUnits.length - 1));
@@ -3863,16 +4014,32 @@ function CatalogPickerSheet({
       id,
       entry: describeExercise(d, id),
       primaryMuscle: d.custom[id]?.muscle,
+      equipment: (d.custom[id]?.measure === 'reps' || d.custom[id]?.measure === 'time'
+        ? 'bodyweight'
+        : 'machine') as EquipmentCategory,
+      weightUnit: (d.custom[id]?.measure === 'assistance'
+        ? 'assisted'
+        : d.custom[id]?.measure === 'reps' || d.custom[id]?.measure === 'time'
+          ? 'bodyweight_plus'
+          : 'total') as 'total' | 'per_hand' | 'bodyweight_plus' | 'assisted',
     })),
     ...[...catalog.entries()].map(([id, entry]) => ({
       id,
       entry,
       primaryMuscle: entry.primaryMuscle,
+      equipment: entry.equipment,
+      weightUnit: entry.weightUnit,
     })),
   ].filter(
-    ({ id, entry, primaryMuscle }) =>
+    ({ id, entry, primaryMuscle, equipment, weightUnit }) =>
       matchesMuscleFilter(id, primaryMuscle, muscleFilter) &&
-      `${entry.name} ${entry.muscle}`.toLowerCase().includes(q),
+      (equipFilter === 'all' || equipment === equipFilter) &&
+      matchesExerciseSearch(
+        { id, name: entry.name, equipment, weightUnit },
+        query,
+        entry.name,
+        entry.muscle,
+      ),
   );
 
   const handleToggleExercise = (id: string) => {
@@ -3960,6 +4127,43 @@ function CatalogPickerSheet({
                   }}
                 >
                   {chip.label}
+                </button>
+              );
+            })}
+          </div>
+
+          <div
+            className="flex gap-1.5 overflow-x-auto pb-0.5 -mx-1 px-1 no-scrollbar"
+            role="group"
+            aria-label="Geräte-Filter"
+          >
+            {(
+              [
+                ['all', 'Alle Geräte'],
+                ['machine', 'Maschine'],
+                ['barbell', 'Langhantel / SZ'],
+                ['dumbbell', 'Kurzhantel'],
+                ['cable', 'Kabel'],
+                ['bodyweight', 'Körpergewicht'],
+              ] as Array<['all' | EquipmentCategory, string]>
+            ).map(([cat, lbl]) => {
+              const active = equipFilter === cat;
+              return (
+                <button
+                  key={cat}
+                  type="button"
+                  aria-pressed={active}
+                  onClick={() => {
+                    hapticSelection();
+                    setEquipFilter(cat);
+                  }}
+                  className={`shrink-0 h-7 px-2.5 rounded-full text-[11.5px] font-semibold transition active:scale-95 ${
+                    active
+                      ? 'bg-white text-black'
+                      : 'bg-white/[0.05] border border-white/[0.08] text-ink-secondary'
+                  }`}
+                >
+                  {lbl}
                 </button>
               );
             })}

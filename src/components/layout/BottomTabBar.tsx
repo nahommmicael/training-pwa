@@ -40,6 +40,7 @@ export const BottomTabBar: React.FC<BottomTabBarProps> = ({
     <nav
       aria-label="Hauptbereiche"
       className="fixed left-0 right-0 bottom-[max(12px,var(--safe-bottom))] z-30 flex justify-center px-3 pointer-events-none"
+      style={{ touchAction: 'manipulation' }}
     >
       <SlidingSegmentedControl
         index={activeIndex}

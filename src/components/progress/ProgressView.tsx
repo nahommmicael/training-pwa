@@ -3,6 +3,7 @@ import { SlidingSegmentedControl } from '../ui/SlidingSegmentedControl';
 import React, { useEffect, useMemo, useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import {
+  Activity,
   AlertCircle,
   Award,
   Calendar,
@@ -27,6 +28,11 @@ import {
   calculateWeeklyMuscleVolume,
   evaluateRecompStatus,
 } from '../../engine/recomp';
+import {
+  formatCardioBrief,
+  formatCardioMetricsInline,
+  getCardioMachineName,
+} from '../../engine/cardio';
 import { toLocalDateKey } from '../../engine/schedule';
 import {
   calculateMuscleGroupLevels,
@@ -65,6 +71,7 @@ import {
   localizeTierLabel,
   useI18n,
 } from '../../i18n';
+import { scrollAppToTop } from '../../engine/scroll';
 const Dashboard = React.lazy(() => import('./Dashboard'));
 interface ProgressViewProps {
   settings: AppSettings;
@@ -77,6 +84,8 @@ interface ProgressViewProps {
   forcedPrestigeTier?: number | null;
   prestigeWaveTrigger?: number;
   veinIntensity?: number;
+  surfaceRoughness?: number;
+  surfaceContrast?: number;
   demoMode?: DemoProfileKind;
   onChangeDemoMode?: (mode: DemoProfileKind) => void;
   forcedBodyModel?: 'male' | 'female';
@@ -102,7 +111,9 @@ export const ProgressView: React.FC<ProgressViewProps> = ({
   templates,
   forcedPrestigeTier = null,
   prestigeWaveTrigger = 0,
-  veinIntensity = 0.35,
+  veinIntensity = 0.25,
+  surfaceRoughness = 0.5,
+  surfaceContrast = 1.0,
   demoMode: controlledDemoMode,
   onChangeDemoMode,
   forcedBodyModel,
@@ -162,13 +173,14 @@ export const ProgressView: React.FC<ProgressViewProps> = ({
   const isPreviewReadOnly = demoMode !== 'real' || overrideLogs !== null;
   const activeLogs = overrideLogs !== null ? overrideLogs : demoData ? demoData.logs : logs;
   const activeMetrics = demoData ? demoData.metrics : bodyMetrics;
-  const isFemaleScale = useMemo(() => {
-    if (forcedBodyModel === 'female') return true;
-    if (forcedBodyModel === 'male') return false;
-    if (demoMode === 'female') return true;
-    if (demoMode === 'male') return false;
-    return activeProfile?.bodyForm === 'female';
+  const calibrationBodyForm = useMemo<'male' | 'female' | 'neutral'>(() => {
+    if (forcedBodyModel === 'female') return 'female';
+    if (forcedBodyModel === 'male') return 'male';
+    if (demoMode === 'female') return 'female';
+    if (demoMode === 'male') return 'male';
+    return activeProfile?.bodyForm ?? 'neutral';
   }, [forcedBodyModel, demoMode, activeProfile]);
+  const isFemaleScale = calibrationBodyForm === 'female';
   const filteredHistoryLogs = useMemo(() => {
     const base = [...activeLogs].sort((a, b) => b.finishedAt - a.finishedAt);
     if (historyPeriod === 'all') return base;
@@ -202,8 +214,8 @@ export const ProgressView: React.FC<ProgressViewProps> = ({
   const segmentIndex = SEGMENTS.findIndex(([id]) => id === segment);
 
   const userBw = useMemo(
-    () => getLatestUserBodyweightKg(activeMetrics, isFemaleScale),
-    [activeMetrics, isFemaleScale],
+    () => getLatestUserBodyweightKg(activeMetrics, calibrationBodyForm),
+    [activeMetrics, calibrationBodyForm],
   );
 
   const weightStats = useMemo(() => calculateRolling7DayWeight(activeMetrics), [activeMetrics]);
@@ -213,8 +225,8 @@ export const ProgressView: React.FC<ProgressViewProps> = ({
     [activeLogs, exercisesMap],
   );
   const muscleRankings = useMemo(
-    () => calculateMuscleGroupLevels(activeLogs, exercises, userBw, isFemaleScale),
-    [activeLogs, exercises, userBw, isFemaleScale],
+    () => calculateMuscleGroupLevels(activeLogs, exercises, userBw, isFemaleScale, calibrationBodyForm),
+    [activeLogs, exercises, userBw, isFemaleScale, calibrationBodyForm],
   );
   const dayOneStats = useMemo(
     () => calculateSinceDayOneGains(activeLogs, exercisesMap, userBw),
@@ -491,19 +503,22 @@ export const ProgressView: React.FC<ProgressViewProps> = ({
                       : undefined
             }
             female={isFemaleScale}
+            bodyForm={calibrationBodyForm}
             forcedPrestigeTier={forcedPrestigeTier}
             prestigeWaveTrigger={prestigeWaveTrigger}
             veinIntensity={veinIntensity}
+            surfaceRoughness={surfaceRoughness}
+            surfaceContrast={surfaceContrast}
             forcedAtlasMode={forcedAtlasMode}
             showStrength={(id) => {
               setSelectedExerciseId(id);
               setDayFilter('all');
               setSegment('strength');
-              window.scrollTo(0, 0);
+              scrollAppToTop('auto');
             }}
             showHistory={() => {
               setSegment('history');
-              window.scrollTo(0, 0);
+              scrollAppToTop('auto');
             }}
           />
         </React.Suspense>
@@ -869,6 +884,7 @@ export const ProgressView: React.FC<ProgressViewProps> = ({
                     weightUnit: ex.weightUnit,
                     userBodyweightKg: userBw,
                     female: isFemaleScale,
+                    bodyForm: calibrationBodyForm,
                     primaryMuscle: ex.primaryMuscle,
                   });
               const lvl = evaluateStrengthLevel({
@@ -878,6 +894,7 @@ export const ProgressView: React.FC<ProgressViewProps> = ({
                 e1RmOverride: latest?.bestE1Rm,
                 userBodyweightKg: userBw,
                 female: isFemaleScale,
+                bodyForm: calibrationBodyForm,
                 lang: language,
               });
               const exSeries = isSelected ? exerciseStrengthSeries : [];
@@ -1103,9 +1120,22 @@ export const ProgressView: React.FC<ProgressViewProps> = ({
                       {localizeTemplateText(log.templateTitle, language)}
                     </p>
                     <p className="mt-0.5 text-[12px] text-ink-secondary tabular-nums">
-                      {log.totalSets}{' '}
-                      {log.totalSets === 1 ? m.common.setSingular : m.common.setPlural} ·{' '}
-                      {log.totalVolumeKg.toLocaleString(locale)} kg {m.summary.volume}
+                      {(() => {
+                        const cEntries = log.cardioEntries ?? [];
+                        const cMins = cEntries.reduce((s, c) => s + c.durationMinutes, 0);
+                        const cLoad = cEntries.reduce((s, c) => s + c.estimatedLoad, 0);
+                        if (log.totalSets === 0 && cEntries.length > 0) {
+                          const firstName = getCardioMachineName(cEntries[0].machineId, language);
+                          return `${firstName} · ${cMins} ${m.common.minShort} · ≈ ${cLoad}`;
+                        }
+                        const cardioSuffix =
+                          cMins > 0 ? ` · ${cMins} ${m.common.minShort} Cardio` : '';
+                        return `${log.totalSets} ${
+                          log.totalSets === 1 ? m.common.setSingular : m.common.setPlural
+                        } · ${log.totalVolumeKg.toLocaleString(locale)} kg ${
+                          m.summary.volume
+                        }${cardioSuffix}`;
+                      })()}
                     </p>
                   </div>
                   <ChevronRight className="h-4 w-4 text-ink-tertiary shrink-0" />
@@ -1230,6 +1260,36 @@ export const ProgressView: React.FC<ProgressViewProps> = ({
               </div>
               );
             })}
+
+            {selectedLog.cardioEntries && selectedLog.cardioEntries.length > 0 && (
+              <div className="rounded-2xl bg-white/[0.045] border border-white/[0.08] p-3 space-y-2">
+                <p className="text-[12px] font-semibold text-ink-secondary inline-flex items-center gap-1.5">
+                  <Activity className="h-3.5 w-3.5" style={{ color: 'var(--app-action)' }} />
+                  {isEn ? 'Cardio · separate from strength' : 'Cardio · getrennt vom Kraft-Volumen'}
+                </p>
+                {selectedLog.cardioEntries.map((ce) => {
+                  const details = formatCardioMetricsInline(ce.metrics, language);
+                  return (
+                    <div
+                      key={ce.id}
+                      className="rounded-xl bg-black/40 px-3 py-2 flex items-center justify-between gap-2 text-[13px]"
+                    >
+                      <div className="min-w-0">
+                        <p className="font-medium text-white truncate">
+                          {formatCardioBrief(ce, language)}
+                        </p>
+                        {details && (
+                          <p className="text-[11.5px] text-ink-secondary truncate">{details}</p>
+                        )}
+                      </div>
+                      <span className="shrink-0 text-[12px] text-ink-secondary tabular-nums">
+                        ≈ {ce.estimatedLoad}
+                      </span>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
 
             {!isPreviewReadOnly && deleteId === selectedLog.id ? (
               <div className="space-y-2 text-center">

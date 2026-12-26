@@ -107,6 +107,12 @@ export function buildWorkoutTemplatesFromOnboarding(
           ...s,
           alternativeExerciseIds: [...s.alternativeExerciseIds],
         })),
+        cardioBlocks: u.cardioBlocks?.length
+          ? u.cardioBlocks.map((b) => ({
+              ...b,
+              intervals: b.intervals ? { ...b.intervals } : undefined,
+            }))
+          : undefined,
       };
     });
     return {
@@ -136,6 +142,12 @@ export function buildWorkoutTemplatesFromOnboarding(
         ...s,
         alternativeExerciseIds: [...s.alternativeExerciseIds],
       })),
+      cardioBlocks: u.cardioBlocks?.length
+        ? u.cardioBlocks.map((b) => ({
+            ...b,
+            intervals: b.intervals ? { ...b.intervals } : undefined,
+          }))
+        : undefined,
     };
   });
 

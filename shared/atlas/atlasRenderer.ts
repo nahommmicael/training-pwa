@@ -215,7 +215,7 @@ vec3 applyPrestigeFinish(
 
   // Under active heatmap muscles, veins recede almost completely so data stays 100% legible
   float veinDamp = heatDamp * heatDamp;
-  float veinGain = clamp(veinIntensity, 0.0, 1.0) * 1.65;
+  float veinGain = clamp(veinIntensity, 0.0, 1.0) * 1.485;
   float baseLip = recessedLip * min(veinGain, 1.0);
 
   // Per-tier calibration at default veinIntensity = 0.35:
@@ -333,11 +333,6 @@ export function acquireWebGLContext(
 function disposeWebGLRenderer(renderer: T.WebGLRenderer): void {
   try {
     renderer.dispose();
-  } catch {
-    /* ignore */
-  }
-  try {
-    renderer.forceContextLoss();
   } catch {
     /* ignore */
   }
@@ -733,7 +728,7 @@ export function renderTierUpgradeReveal(
   surface = applyPrestigeFinish(
     surface, vObjPos, grainN, keyDir, rimDir,
     stoneFine, keyWrap, facing, fresnel, roughSpec, backRim,
-    activeTier, 1.0, 0.35
+    activeTier, 1.0, 0.25
   );
 
   // Subtle metallic ascending wave where the new cracks ignite
@@ -748,7 +743,7 @@ export function renderTierUpgradeReveal(
  }`,
   });
 
-  const DURATION_MS = 3800;
+  const DURATION_MS = 5400;
   let model: T.Mesh | null = null;
   let disposed = false;
   let finished = false;
@@ -794,8 +789,8 @@ export function renderTierUpgradeReveal(
     if (!startTs) startTs = now;
     const t = Math.min(1, Math.max(0, (now - startTs) / DURATION_MS));
     const smooth = t * t * t * (t * (t * 6 - 15) + 10);
-    // Wave finishes ascending at t=0.68 so the viewer admires the newly refined sculpture
-    const waveT = Math.min(1, t / 0.68);
+    // Wave finishes ascending at t=0.58 (~3.1s) so the viewer admires the refined sculpture longer
+    const waveT = Math.min(1, t / 0.58);
     mat.uniforms.prestigeWave.value = waveT;
     // Ultra-subtle gallery push-in (950 -> 915) for calm depth without close-up texture softness
     camera.position.z = 950 - 35 * smooth;
@@ -835,7 +830,7 @@ export function renderTierUpgradeReveal(
           finishOnce();
           return;
         }
-        reducedTimer = window.setTimeout(finishOnce, 2200);
+        reducedTimer = window.setTimeout(finishOnce, 3200);
         return;
       }
       startTs = 0;
@@ -889,7 +884,9 @@ export function renderAtlas(
       prestige: { value: 0 },
       prevPrestige: { value: 0 },
       prestigeWave: { value: -1.0 },
-      veinIntensity: { value: 0.35 },
+      veinIntensity: { value: 0.25 },
+      surfaceRoughness: { value: 0.5 },
+      surfaceContrast: { value: 1.0 },
     },
     vertexShader: `
  attribute vec3 muscleIdx;
@@ -937,6 +934,8 @@ export function renderAtlas(
  uniform float prevPrestige;
  uniform float prestigeWave;
  uniform float veinIntensity;
+ uniform float surfaceRoughness;
+ uniform float surfaceContrast;
  varying vec3 normalV;
  varying vec3 vObjPos;
  varying float vVolHeat;
@@ -989,7 +988,10 @@ export function renderAtlas(
   float mineralGrain = stoneMacro * 0.42 + stoneMid * 0.34 + stoneFine * 0.24;
 
   // Perturb normal slightly for tactile matte stone surface (eliminates smooth plastic feel)
-  vec3 grainN = normalize(n + vec3(stoneFine - 0.5, stoneMid - 0.5, 0.0) * 0.09);
+  float rgh = clamp(surfaceRoughness, 0.0, 1.0);
+  float ctr = clamp(surfaceContrast, 0.0, 1.0);
+  float grainPerturb = mix(0.025, 0.165, rgh);
+  vec3 grainN = normalize(n + vec3(stoneFine - 0.5, stoneMid - 0.5, 0.0) * grainPerturb);
 
   // Sculptural gallery raking light — deeper shadows & crisp muscle contours
   vec3 keyDir = normalize(vec3(-0.46, 0.68, 0.56));
@@ -1003,23 +1005,29 @@ export function renderAtlas(
   float fresnel = pow(max(0.0, 1.0 - facing), 2.75);
 
   // Deep sculptural contrast with velvety basalt shadow falloff
-  float edgeDepth = mix(0.38, 1.0, pow(max(0.0, facing), 0.52));
-  float sculptLight = (0.07 + 0.88 * pow(keyWrap, 1.28) + 0.11 * fillWrap + 0.06 * hemi) * edgeDepth;
+  float edgeDepth = mix(mix(0.48, 0.28, ctr), 1.0, pow(max(0.0, facing), 0.52));
+  float shadowFloor = mix(0.13, 0.03, ctr);
+  float keyPower = mix(0.95, 1.62, ctr);
+  float keyGain = mix(0.74, 1.04, ctr);
+  float sculptLight = (shadowFloor + keyGain * pow(keyWrap, keyPower) + 0.11 * fillWrap + 0.06 * hemi) * edgeDepth;
 
   // Honed dark basalt stone albedo modulated by mineral grain & active theme undertone
-  float grainShade = mix(0.84, 1.14, mineralGrain);
+  float grainAmp = mix(0.45, 1.55, rgh);
+  float grainShade = mix(1.0 - 0.16 * grainAmp, 1.0 + 0.14 * grainAmp, mineralGrain);
   vec3 basaltAlbedo = baseTint * 0.86 * grainShade;
   vec3 surface = basaltAlbedo * sculptLight;
 
-  // Rough matte mineral grazing sheen (no wide plastic highlight!) + delicate quartz flecks
+  // Rough matte mineral grazing sheen + delicate quartz flecks
   vec3 halfVec = normalize(keyDir + vec3(0.0, 0.0, 1.0));
-  float roughSpec = pow(max(0.0, dot(grainN, halfVec)), 46.0);
-  float micaFlecks = pow(max(0.0, stoneFine), 6.0) * keyWrap * 0.04;
-  surface += mix(vec3(0.58, 0.62, 0.68), baseTint * 2.1, 0.4) * (roughSpec * 0.035 + micaFlecks);
+  float roughSpec = pow(max(0.0, dot(grainN, halfVec)), mix(22.0, 68.0, rgh));
+  float specGain = mix(0.095, 0.015, rgh);
+  float micaFlecks = pow(max(0.0, stoneFine), 6.0) * keyWrap * mix(0.02, 0.06, rgh);
+  surface += mix(vec3(0.58, 0.62, 0.68), baseTint * 2.1, 0.4) * (roughSpec * specGain + micaFlecks);
 
   // Crisp architectural rim light to separate dark stone cleanly from the glass card
   float backRim = pow(max(0.0, dot(grainN, rimDir)), 2.2);
-  surface += mix(vec3(0.46, 0.50, 0.56), baseTint * 1.9, 0.48) * (fresnel * 0.22 + backRim * 0.11);
+  float rimGain = mix(0.13, 0.32, ctr);
+  surface += mix(vec3(0.46, 0.50, 0.56), baseTint * 1.9, 0.48) * (fresnel * rimGain + backRim * (rimGain * 0.5));
 
   // 5-Stufen-Skulptur: echte brüchige Voronoi-Risse, aus denen Quarz/Silber/Bronze/Gold schimmert
   float waveY = mix(-1.05, 1.05, clamp(prestigeWave, 0.0, 1.0));
@@ -1333,6 +1341,11 @@ export function renderAtlas(
     },
     setVeinIntensity(intensity: number) {
       mat.uniforms.veinIntensity.value = Math.max(0, Math.min(1, intensity));
+      request();
+    },
+    setSurface(roughness: number, contrast: number) {
+      mat.uniforms.surfaceRoughness.value = Math.max(0, Math.min(1, roughness));
+      mat.uniforms.surfaceContrast.value = Math.max(0, Math.min(1, contrast));
       request();
     },
     rotate(dx: number) {

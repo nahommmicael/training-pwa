@@ -68,7 +68,7 @@ export const TierUpgradeOverlay: React.FC<TierUpgradeOverlayProps> = ({
       window.matchMedia('(prefers-reduced-motion: reduce)').matches;
     const fadeTimer = window.setTimeout(() => {
       if (!aborted) setFadingOut(true);
-    }, reduced ? 1800 : 3320);
+    }, reduced ? 2720 : 4920);
 
     import('../../../shared/atlas/atlasRenderer')
       .then(({ renderTierUpgradeReveal }) => {
@@ -121,7 +121,7 @@ export const TierUpgradeOverlay: React.FC<TierUpgradeOverlayProps> = ({
 
       <div
         className="relative z-10 flex flex-col items-center text-center gap-3.5 max-w-[320px] px-2 animate-apple-resolve-long motion-reduce:animate-none"
-        style={{ animationDuration: '3800ms' }}
+        style={{ animationDuration: '5400ms' }}
       >
         <div className="flex flex-col items-center gap-1.5">
           <p

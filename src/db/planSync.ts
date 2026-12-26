@@ -31,6 +31,12 @@ export async function mirrorTemplateToActivePlan(
       ...s,
       alternativeExerciseIds: [...s.alternativeExerciseIds],
     })),
+    cardioBlocks: updatedTemplate.cardioBlocks
+      ? updatedTemplate.cardioBlocks.map((b) => ({
+          ...b,
+          intervals: b.intervals ? { ...b.intervals } : undefined,
+        }))
+      : undefined,
   };
 
   await db.plans.put({

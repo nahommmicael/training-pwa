@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import {
+  Activity,
   Award,
   ChevronDown,
   ChevronRight,
@@ -19,6 +20,7 @@ import { db } from '../../db/database';
 import { ActivityRing } from '../ui/ActivityRing';
 import { ModalSheet } from '../ui/ModalSheet';
 import { NumberPadSheet } from '../ui/NumberPadSheet';
+import { getCardioMachineName } from '../../engine/cardio';
 import { computeWeeklySchedule, toLocalDateKey } from '../../engine/schedule';
 import {
   calculateMuscleGroupLevels,
@@ -101,10 +103,13 @@ type Props = {
   showHistory: () => void;
   forcedFemale?: boolean;
   female?: boolean;
+  bodyForm?: 'male' | 'female' | 'neutral';
   forcedPrestigeTier?: number | null;
   prestigeWaveTrigger?: number;
   forcedAtlasMode?: 'volume' | 'recovery';
   veinIntensity?: number;
+  surfaceRoughness?: number;
+  surfaceContrast?: number;
 };
 
 const periods = [7, 28, 90, 'all'] as const;
@@ -348,10 +353,13 @@ export default function Dashboard({
   showHistory,
   forcedFemale,
   female,
+  bodyForm,
   forcedPrestigeTier = null,
   prestigeWaveTrigger = 0,
   forcedAtlasMode,
-  veinIntensity = 0.35,
+  veinIntensity = 0.25,
+  surfaceRoughness = 0.5,
+  surfaceContrast = 1.0,
 }: Props) {
   const { m, language, locale } = useI18n();
   const isEn = language === 'en';
@@ -494,6 +502,7 @@ export default function Dashboard({
     recent,
     summary,
     previous,
+    cardioSummary,
     liftDetails,
     weeks,
     totalSessions,
@@ -510,8 +519,14 @@ export default function Dashboard({
   );
   const bodySymmetry = useMemo(() => symmetry(summary28), [summary28]);
   const readiness = useMemo(
-    () => muscleReadiness(logs, exercises, Date.now()),
-    [logs, exercises],
+    () =>
+      muscleReadiness(
+        logs,
+        exercises,
+        Date.now(),
+        bodyForm ?? (forcedFemale === true ? 'female' : forcedFemale === false ? 'male' : undefined),
+      ),
+    [logs, exercises, bodyForm, forcedFemale],
   );
   const { weight, byMeasure } = useMemo(
     () => measurements(metrics, today, period),
@@ -828,6 +843,8 @@ export default function Dashboard({
           prestigeTier={effectivePrestigeTier}
           prestigeWaveKey={effectivePrestigeWaveKey}
           veinIntensity={veinIntensity}
+          surfaceRoughness={surfaceRoughness}
+          surfaceContrast={surfaceContrast}
           onRotateSnap={() => haptics.atlasSnap()}
           formatExerciseName={(name) => localizeExerciseByName(name, language)}
         />
@@ -894,6 +911,44 @@ export default function Dashboard({
           </small>
         )}
       </section>
+
+      {/* Quiet Cardio Summary Card (separate from strength volume & symmetry) */}
+      {cardioSummary.totalMinutes > 0 && (
+        <section className="panel apple-surface symmetry-card">
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+            <h2 style={{ display: 'inline-flex', alignItems: 'center', gap: 7, margin: 0 }}>
+              <Activity size={16} style={{ color: 'var(--app-action)' }} aria-hidden="true" />
+              Cardio
+            </h2>
+            <small style={{ margin: 0, fontVariantNumeric: 'tabular-nums' }}>
+              {cardioSummary.sessionsCount} {isEn ? (cardioSummary.sessionsCount === 1 ? 'session' : 'sessions') : (cardioSummary.sessionsCount === 1 ? 'Einheit' : 'Einheiten')}
+            </small>
+          </div>
+          <small>
+            {isEn
+              ? 'Separate from strength volume and PRs. Load is an estimate based on duration, effort, and machine.'
+              : 'Getrennt von Kraft-Volumen und PRs. Belastung ist eine Näherung aus Dauer, Gefühl und Gerät.'}
+          </small>
+          <div className="symmetry-labels" style={{ marginTop: 4 }}>
+            <span>
+              {isEn ? 'Time' : 'Dauer'}{' '}
+              <strong>
+                {cardioSummary.totalMinutes} {isEn ? 'min' : 'Min.'}
+              </strong>
+            </span>
+            <span>
+              {isEn ? 'Est. load' : '≈ Belastung'}{' '}
+              <strong>≈ {cardioSummary.totalEstimatedLoad}</strong>
+            </span>
+          </div>
+          {cardioSummary.topMachineId && (
+            <small>
+              {isEn ? 'Most used' : 'Häufigstes Gerät'}:{' '}
+              {getCardioMachineName(cardioSummary.topMachineId, language)}
+            </small>
+          )}
+        </section>
+      )}
 
       {/* Strength Progression */}
       <section className="panel apple-surface data-panel">

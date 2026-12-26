@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Activity,
   AlertCircle,
   ArrowLeftRight,
   ArrowRight,
@@ -9,12 +10,22 @@ import {
   ChevronUp,
   Info,
   Minus,
+  Play,
   Plus,
   Settings2,
   Trash2,
 } from 'lucide-react';
+import {
+  formatCardioBrief,
+  formatCardioMetricsInline,
+  getCardioMachineName,
+  type ActiveCardioEntry,
+} from '../../engine/cardio';
+import type { CardioActivityState } from '../../engine/workoutLiveActivity';
+import { CardioLiveRunner, CardioPickerSheet, type CardioSavePayload } from './CardioSheet';
 import { db } from '../../db/database';
 import { unlockAudio, useScreenWakeLock } from '../../engine/hardware';
+import { scrollAppToTop } from '../../engine/scroll';
 import { haptics, hapticSelection } from '../../engine/nativeBridge';
 import {
   applyFollowSetAdjustment,
@@ -32,6 +43,7 @@ import {
 } from '../../engine/workoutActions';
 import {
   inferExerciseEquipment,
+  matchesExerciseSearch,
   MUSCLE_LABELS,
   type ActiveSet,
   type ActiveWorkout,
@@ -62,9 +74,11 @@ interface ActiveWorkoutViewProps {
   logs: WorkoutLog[];
   userBodyweightKg: number;
   female: boolean;
+  bodyForm?: 'male' | 'female' | 'neutral';
   onMinimize?: () => void;
   onRequestFinish: () => void;
   onDiscardWorkout: () => void;
+  onCardioActivityChange?: (state: CardioActivityState | null) => void;
 }
 
 function formatDuration(sec: number): string {
@@ -87,9 +101,11 @@ export const ActiveWorkoutView: React.FC<ActiveWorkoutViewProps> = ({
   logs,
   userBodyweightKg,
   female,
+  bodyForm,
   onMinimize,
   onRequestFinish,
   onDiscardWorkout,
+  onCardioActivityChange,
 }) => {
   const { m, language } = useI18n();
   useScreenWakeLock(true);
@@ -106,6 +122,11 @@ export const ActiveWorkoutView: React.FC<ActiveWorkoutViewProps> = ({
   const [quickCreateName, setQuickCreateName] = useState('');
   const [quickCreateMuscle, setQuickCreateMuscle] = useState<MuscleGroup>('chest');
   const [quickCreateBodyweight, setQuickCreateBodyweight] = useState(false);
+  const [cardioSheetState, setCardioSheetState] = useState<{
+    open: boolean;
+    editingEntry?: ActiveCardioEntry;
+  }>({ open: false });
+  const [runningCardio, setRunningCardio] = useState<ActiveCardioEntry | null>(null);
   const [setupOpen, setSetupOpen] = useState(false);
   const [finishConfirmOpen, setFinishConfirmOpen] = useState(false);
   const [warmupsChecked, setWarmupsChecked] = useState<Record<string, boolean>>({});
@@ -175,11 +196,12 @@ export const ActiveWorkoutView: React.FC<ActiveWorkoutViewProps> = ({
       defaultStartKg: currentExercise.defaultStartKg,
       userBodyweightKg,
       female,
+      bodyForm,
       primaryMuscle: currentExercise.primaryMuscle,
       isTimeBased: currentExercise.isTimeBased,
       lang: language,
     });
-  }, [currentItem, currentExercise, historyNewestFirst, userBodyweightKg, female, language]);
+  }, [currentItem, currentExercise, historyNewestFirst, userBodyweightKg, female, bodyForm, language]);
 
   const workingWeightForWarmup = useMemo(() => {
     if (!currentItem) return 0;
@@ -197,9 +219,10 @@ export const ActiveWorkoutView: React.FC<ActiveWorkoutViewProps> = ({
       minWarmupKg: currentExercise.minWarmupKg,
       userBodyweightKg,
       female,
+      bodyForm,
       primaryMuscle: currentExercise.primaryMuscle,
     });
-  }, [currentItem?.warmupEnabled, currentExercise, workingWeightForWarmup, userBodyweightKg, female]);
+  }, [currentItem?.warmupEnabled, currentExercise, workingWeightForWarmup, userBodyweightKg, female, bodyForm]);
 
   const { prevBestE1Rm, prevBestTierIdx } = useMemo(() => {
     if (!currentExercise || currentExercise.isTimeBased || historyNewestFirst.length === 0) {
@@ -232,13 +255,14 @@ export const ActiveWorkoutView: React.FC<ActiveWorkoutViewProps> = ({
             e1RmOverride: bestE1,
             userBodyweightKg,
             female,
+            bodyForm,
           })
         : null;
     return {
       prevBestE1Rm: bestE1,
       prevBestTierIdx: prevLevel ? prevLevel.tier.index : -1,
     };
-  }, [currentExercise, historyNewestFirst, userBodyweightKg, female]);
+  }, [currentExercise, historyNewestFirst, userBodyweightKg, female, bodyForm]);
 
   if (!currentItem || !currentExercise) return null;
 
@@ -257,12 +281,12 @@ export const ActiveWorkoutView: React.FC<ActiveWorkoutViewProps> = ({
     const prefersReduced =
       typeof window !== 'undefined' &&
       window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
-    window.scrollTo({ top: 0, left: 0, behavior: prefersReduced ? 'auto' : 'smooth' });
+    scrollAppToTop(prefersReduced ? 'auto' : 'smooth');
     await updateActive((prev) => ({
       ...prev,
       currentExerciseIndex: index,
     }));
-    window.scrollTo({ top: 0, left: 0, behavior: 'auto' });
+    scrollAppToTop('auto');
   };
 
   const updateSet = async (
@@ -345,6 +369,7 @@ export const ActiveWorkoutView: React.FC<ActiveWorkoutViewProps> = ({
             e1RmOverride: setE1,
             userBodyweightKg,
             female,
+            bodyForm,
           }).tier;
       const isLevelUp =
         !currentExercise.isTimeBased &&
@@ -543,6 +568,7 @@ export const ActiveWorkoutView: React.FC<ActiveWorkoutViewProps> = ({
       historyNewestFirst: newHistory,
       userBodyweightKg,
       female,
+      bodyForm,
       comebackMode: active.comebackMode,
       startWeightOverrideKg,
     });
@@ -738,6 +764,77 @@ export const ActiveWorkoutView: React.FC<ActiveWorkoutViewProps> = ({
         ? { label: m.workout.lowSleep, className: 'bg-status-warn/15 text-status-warn' }
         : null;
 
+  const saveCardioInWorkout = async (
+    payload: CardioSavePayload,
+    editingId?: string,
+  ) => {
+    const entry: ActiveCardioEntry = {
+      id: editingId ?? `ac_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+      machineId: payload.machineId,
+      mode: payload.mode,
+      durationMinutes: payload.durationMinutes,
+      effort: payload.effort,
+      metrics: payload.metrics,
+      intervals: payload.intervals,
+      completed: payload.startLiveRunner ? false : true,
+      completedAt: payload.startLiveRunner ? undefined : Date.now(),
+    };
+    await updateActive((prev) => {
+      const list = prev.cardioEntries ?? [];
+      const nextList = editingId
+        ? list.map((c) => (c.id === editingId ? entry : c))
+        : [...list, entry];
+      return { ...prev, cardioEntries: nextList };
+    });
+    if (payload.startLiveRunner) {
+      setRunningCardio(entry);
+    }
+  };
+
+  const toggleCardioCompleted = async (entryId: string) => {
+    haptics.setComplete({});
+    await updateActive((prev) => ({
+      ...prev,
+      cardioEntries: (prev.cardioEntries ?? []).map((c) =>
+        c.id === entryId
+          ? {
+              ...c,
+              completed: !c.completed,
+              completedAt: !c.completed ? Date.now() : undefined,
+            }
+          : c,
+      ),
+    }));
+  };
+
+  const removeCardioFromWorkout = async (entryId: string) => {
+    await updateActive((prev) => {
+      const next = (prev.cardioEntries ?? []).filter((c) => c.id !== entryId);
+      return { ...prev, cardioEntries: next.length > 0 ? next : undefined };
+    });
+  };
+
+  const cardioEntries = active.cardioEntries ?? [];
+
+  const handleCompleteCardioRun = async (completedMinutes: number) => {
+    if (!runningCardio) return;
+    const id = runningCardio.id;
+    await updateActive((prev) => ({
+      ...prev,
+      cardioEntries: (prev.cardioEntries ?? []).map((c) =>
+        c.id === id
+          ? {
+              ...c,
+              durationMinutes: completedMinutes,
+              completed: true,
+              completedAt: Date.now(),
+            }
+          : c,
+      ),
+    }));
+    setRunningCardio(null);
+  };
+
   const addExerciseToSession = async (ex: Exercise) => {
     const hist = getHistoryForExercise(ex.id, logs);
     const sets = buildActiveSetsForExercise({
@@ -748,6 +845,7 @@ export const ActiveWorkoutView: React.FC<ActiveWorkoutViewProps> = ({
       historyNewestFirst: hist,
       userBodyweightKg,
       female,
+      bodyForm,
       comebackMode: active.comebackMode,
     });
     const newSlotId = `adhoc_${ex.id}_${Date.now()}`;
@@ -915,6 +1013,19 @@ export const ActiveWorkoutView: React.FC<ActiveWorkoutViewProps> = ({
         >
           <Plus className="h-3.5 w-3.5" style={{ color: 'var(--app-action)' }} />
           <span>{language === 'en' ? 'Add' : 'Übung'}</span>
+        </button>
+        <button
+          type="button"
+          onClick={() => setCardioSheetState({ open: true })}
+          aria-label={language === 'en' ? 'Add cardio finisher' : 'Cardio-Finisher hinzufügen'}
+          className="h-9 px-3 rounded-full bg-white/[0.06] border border-white/[0.09] text-[12px] font-semibold text-ink-secondary flex items-center gap-1 shrink-0 active:bg-white/[0.14]"
+        >
+          <Activity className="h-3.5 w-3.5" style={{ color: 'var(--app-action)' }} />
+          <span>
+            {cardioEntries.length > 0
+              ? `Cardio (${cardioEntries.filter((c) => c.completed).length}/${cardioEntries.length})`
+              : 'Cardio'}
+          </span>
         </button>
       </div>
 
@@ -1205,6 +1316,7 @@ export const ActiveWorkoutView: React.FC<ActiveWorkoutViewProps> = ({
                   e1RmOverride: setE1,
                   userBodyweightKg,
                   female,
+                  bodyForm,
                 }).tier
               : null;
           const isSetLevelUp =
@@ -1685,6 +1797,88 @@ export const ActiveWorkoutView: React.FC<ActiveWorkoutViewProps> = ({
         </button>
       </div>
 
+      {/* Optional Cardio Finisher Section */}
+      {cardioEntries.length > 0 && (
+        <section className="apple-surface rounded-[24px] p-4 space-y-2.5">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2 min-w-0">
+              <Activity className="h-4 w-4 shrink-0" style={{ color: 'var(--app-action)' }} />
+              <p className="text-[13.5px] font-semibold text-white truncate">
+                {language === 'en' ? 'Cardio finisher' : 'Cardio-Finisher'}
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => setCardioSheetState({ open: true })}
+              className="text-[12px] font-semibold"
+              style={{ color: 'var(--app-action)' }}
+            >
+              + {language === 'en' ? 'Add' : 'Weiteres'}
+            </button>
+          </div>
+          <div className="space-y-2">
+            {cardioEntries.map((ce) => {
+              const metricsText = formatCardioMetricsInline(ce.metrics, language);
+              return (
+                <div
+                  key={ce.id}
+                  className={`rounded-2xl border px-3 py-2.5 flex items-center justify-between gap-2 ${
+                    ce.completed
+                      ? 'bg-[#122618]/70 border-accent-green/25'
+                      : 'bg-white/[0.04] border-white/[0.08]'
+                  }`}
+                >
+                  <button
+                    type="button"
+                    onClick={() => setCardioSheetState({ open: true, editingEntry: ce })}
+                    className="flex-1 min-w-0 text-left"
+                  >
+                    <p className="text-[13.5px] font-semibold text-white truncate">
+                      {formatCardioBrief(ce, language)}
+                    </p>
+                    <p className="text-[11.5px] text-ink-secondary truncate">
+                      {metricsText
+                        ? metricsText
+                        : ce.completed
+                          ? language === 'en'
+                            ? 'Completed · separate from strength volume'
+                            : 'Erledigt · getrennt vom Kraft-Volumen'
+                          : language === 'en'
+                            ? 'Tap to edit or start timer'
+                            : 'Tippen zum Anpassen oder Timer starten'}
+                    </p>
+                  </button>
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    {!ce.completed && (
+                      <button
+                        type="button"
+                        aria-label={language === 'en' ? `Start ${getCardioMachineName(ce.machineId, language)}` : `${getCardioMachineName(ce.machineId, language)} starten`}
+                        onClick={() => setRunningCardio(ce)}
+                        className="h-9 w-9 rounded-full bg-white/[0.09] text-white flex items-center justify-center active:bg-white/[0.18]"
+                      >
+                        <Play className="h-3.5 w-3.5 fill-current" />
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      aria-label={ce.completed ? (language === 'en' ? 'Undo cardio' : 'Cardio öffnen') : (language === 'en' ? 'Mark cardio done' : 'Cardio abhaken')}
+                      onClick={() => void toggleCardioCompleted(ce.id)}
+                      className={`h-9 w-9 rounded-full flex items-center justify-center transition-colors ${
+                        ce.completed
+                          ? 'bg-accent-green text-black'
+                          : 'bg-white/[0.08] border border-white/[0.12] text-ink-secondary'
+                      }`}
+                    >
+                      <Check className="h-4 w-4" strokeWidth={2.5} />
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </section>
+      )}
+
       {/* Equipment Busy Swap Sheet */}
       <ModalSheet
         open={swapOpen}
@@ -1718,6 +1912,7 @@ export const ActiveWorkoutView: React.FC<ActiveWorkoutViewProps> = ({
                     weightUnit: alt.weightUnit,
                     userBodyweightKg,
                     female,
+                    bodyForm,
                     primaryMuscle: alt.primaryMuscle,
                   });
                 return (
@@ -1946,19 +2141,14 @@ export const ActiveWorkoutView: React.FC<ActiveWorkoutViewProps> = ({
       >
         {(() => {
           const q = addExQuery.trim();
-          const qLower = q.toLowerCase();
           const filtered = allExercises.filter((ex) => {
             if (equipFilter !== 'all' && inferExerciseEquipment(ex) !== equipFilter) {
               return false;
             }
-            if (!qLower) return true;
-            const localized = localizeExerciseName(ex.id, ex.name, language).toLowerCase();
-            const muscle = getMuscleLabel(ex.primaryMuscle, language).toLowerCase();
-            return (
-              localized.includes(qLower) ||
-              ex.name.toLowerCase().includes(qLower) ||
-              muscle.includes(qLower)
-            );
+            if (!q) return true;
+            const localized = localizeExerciseName(ex.id, ex.name, language);
+            const muscle = getMuscleLabel(ex.primaryMuscle, language);
+            return matchesExerciseSearch(ex, q, localized, muscle);
           });
 
           return (
@@ -1975,7 +2165,7 @@ export const ActiveWorkoutView: React.FC<ActiveWorkoutViewProps> = ({
                   [
                     ['all', language === 'en' ? 'All' : 'Alle'],
                     ['machine', language === 'en' ? 'Machine' : 'Maschine'],
-                    ['barbell', language === 'en' ? 'Barbell' : 'Langhantel'],
+                    ['barbell', language === 'en' ? 'Barbell / EZ' : 'Langhantel / SZ'],
                     ['dumbbell', language === 'en' ? 'Dumbbell' : 'Kurzhantel'],
                     ['cable', language === 'en' ? 'Cable' : 'Kabel'],
                     ['bodyweight', language === 'en' ? 'Bodyweight' : 'Körpergewicht'],
@@ -2164,6 +2354,36 @@ export const ActiveWorkoutView: React.FC<ActiveWorkoutViewProps> = ({
         }}
         onClose={() => setPadState(null)}
       />
+
+      {/* Cardio Finisher Picker & Live Timer */}
+      <CardioPickerSheet
+        open={cardioSheetState.open}
+        onClose={() => setCardioSheetState({ open: false })}
+        lang={language}
+        modeVariant="log"
+        initialValue={cardioSheetState.editingEntry}
+        onSave={(payload) => {
+          void saveCardioInWorkout(payload, cardioSheetState.editingEntry?.id);
+        }}
+        onDelete={
+          cardioSheetState.editingEntry
+            ? () => void removeCardioFromWorkout(cardioSheetState.editingEntry!.id)
+            : undefined
+        }
+      />
+
+      {runningCardio && (
+        <CardioLiveRunner
+          open
+          onClose={() => setRunningCardio(null)}
+          lang={language}
+          key={runningCardio.id}
+          entry={runningCardio}
+          onActivityChange={onCardioActivityChange}
+          workoutSessionId={active.sessionId ?? `workout:${active.startedAt}`}
+          onComplete={(mins) => void handleCompleteCardioRun(mins)}
+        />
+      )}
     </div>
   );
 };

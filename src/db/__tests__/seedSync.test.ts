@@ -12,6 +12,19 @@ const NEW_HOME_IDS = [
   'db_bent_over_row',
 ];
 
+const NEW_PAKET2_IDS = [
+  'incline_db_fly',
+  'db_preacher_curl',
+  'db_curl_standing',
+  'db_triceps_overhead',
+  'db_rear_delt_fly',
+  'close_grip_bench_press',
+  'barbell_front_squat',
+  'bench_dips',
+  'inverted_row',
+  'bodyweight_calf_raise',
+];
+
 describe('Non-destruktiver Seed-Sync', () => {
   beforeEach(async () => {
     await db.delete();
@@ -60,8 +73,8 @@ describe('Non-destruktiver Seed-Sync', () => {
     const allExercises = await db.exercises.toArray();
     const byId = new Map(allExercises.map((e) => [e.id, e]));
 
-    // Alle 5 neuen Zuhause-Übungen wurden non-destruktiv ergänzt
-    for (const id of NEW_HOME_IDS) {
+    // Alle 5 neuen Zuhause-Übungen & alle 10 Paket-2-Übungen wurden non-destruktiv ergänzt
+    for (const id of [...NEW_HOME_IDS, ...NEW_PAKET2_IDS]) {
       expect(byId.has(id)).toBe(true);
     }
 

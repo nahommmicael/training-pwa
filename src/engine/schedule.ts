@@ -582,6 +582,114 @@ export function applyDayTemplateChoiceInWeek(params: {
 }
 
 /**
+ * Non-destructively moves one scheduled session (`fromDateKey` -> `toDateKey`)
+ * within the current week:
+ * - Never stacks two sessions onto `toDateKey`: if `toDateKey` already had a session,
+ *   that original session is dropped for this week and recorded in `displacedTemplates`.
+ * - If the moved session is later moved away from `toDateKey`, the originally displaced
+ *   session on `toDateKey` is automatically restored.
+ * - Never mutates `completed` or past days, and never alters the base plan.
+ */
+export function moveSessionInWeek(params: {
+  fromDateKey: string;
+  toDateKey: string;
+  days: ScheduledWeekDay[];
+  currentOpenDateKeys: string[];
+  currentDayTemplates: Record<string, string>;
+  currentDisplacedTemplates?: Record<string, string>;
+  fallbackTemplateId?: string;
+}): {
+  activeDates: string[];
+  dayTemplates: Record<string, string>;
+  displacedTemplates: Record<string, string>;
+  replacedTemplateId?: string;
+  restoredTemplateId?: string;
+  changed: boolean;
+} {
+  const {
+    fromDateKey,
+    toDateKey,
+    days,
+    currentOpenDateKeys,
+    currentDayTemplates,
+    currentDisplacedTemplates,
+    fallbackTemplateId,
+  } = params;
+
+  if (!fromDateKey || !toDateKey || fromDateKey === toDateKey) {
+    return {
+      activeDates: currentOpenDateKeys,
+      dayTemplates: currentDayTemplates,
+      displacedTemplates: currentDisplacedTemplates ?? {},
+      changed: false,
+    };
+  }
+
+  const fromDay = days.find((d) => d.dateKey === fromDateKey);
+  const toDay = days.find((d) => d.dateKey === toDateKey);
+  const openSet = new Set(currentOpenDateKeys);
+
+  if (
+    !fromDay ||
+    !toDay ||
+    !openSet.has(fromDateKey) ||
+    fromDay.status === 'completed' ||
+    toDay.status === 'completed' ||
+    toDay.isPast
+  ) {
+    return {
+      activeDates: currentOpenDateKeys,
+      dayTemplates: currentDayTemplates,
+      displacedTemplates: currentDisplacedTemplates ?? {},
+      changed: false,
+    };
+  }
+
+  const movedTemplateId =
+    currentDayTemplates[fromDateKey] ?? fromDay.templateId ?? fallbackTemplateId;
+  const nextDayTemplates: Record<string, string> = { ...currentDayTemplates };
+  const nextDisplaced: Record<string, string> = { ...(currentDisplacedTemplates ?? {}) };
+
+  let restoredTemplateId: string | undefined;
+  let replacedTemplateId: string | undefined;
+
+  // Source: if this day previously displaced another session, restore that original session!
+  if (nextDisplaced[fromDateKey]) {
+    const origId = nextDisplaced[fromDateKey];
+    openSet.add(fromDateKey);
+    nextDayTemplates[fromDateKey] = origId;
+    restoredTemplateId = origId;
+    delete nextDisplaced[fromDateKey];
+  } else {
+    openSet.delete(fromDateKey);
+    delete nextDayTemplates[fromDateKey];
+  }
+
+  // Target: if already occupied, record its original template for this week (without stacking)
+  if (openSet.has(toDateKey)) {
+    const prevTargetId = nextDayTemplates[toDateKey] ?? toDay.templateId;
+    if (prevTargetId && !nextDisplaced[toDateKey]) {
+      nextDisplaced[toDateKey] = prevTargetId;
+    }
+    replacedTemplateId = prevTargetId;
+  }
+
+  openSet.add(toDateKey);
+  if (movedTemplateId) {
+    nextDayTemplates[toDateKey] = movedTemplateId;
+  }
+
+  return {
+    activeDates: [...openSet].sort(),
+    dayTemplates: nextDayTemplates,
+    displacedTemplates: nextDisplaced,
+    replacedTemplateId,
+    restoredTemplateId,
+    changed: true,
+  };
+}
+
+/**
  * Domino-shifts `fromDateKey` to the next day in the week (Mon..Sun),
  * cascading any colliding scheduled workouts forward onto the next available day (including Sat/Sun).
  */
@@ -917,7 +1025,12 @@ export function computeWeeklySchedule(params: {
   const weekStartMs = monday.getTime();
   const weekEndMs = weekStartMs + 7 * 24 * 60 * 60 * 1000;
 
+  // Only non-cardio-only logs fulfill planned strength slots in the weekly schedule.
   for (const log of logs) {
+    const isCardioOnly =
+      log.templateId === 'cardio_standalone' ||
+      (log.entries.length === 0 && (log.cardioEntries?.length ?? 0) > 0);
+    if (isCardioOnly) continue;
     if (log.finishedAt >= weekStartMs && log.finishedAt < weekEndMs) {
       const k = toLocalDateKey(new Date(log.finishedAt));
       const arr = logsByDate.get(k) ?? [];
@@ -1482,6 +1595,7 @@ export function checkTimeRecoveryStatus(params: {
   candidateTemplate: WorkoutTemplate;
   exercisesMap?: Map<string, Exercise>;
   lang?: 'de' | 'en';
+  bodyForm?: 'male' | 'female' | 'neutral';
 }): TimeRecoveryAdvice {
   const {
     nowMs = Date.now(),
@@ -1490,11 +1604,21 @@ export function checkTimeRecoveryStatus(params: {
     candidateTemplate,
     exercisesMap,
     lang = 'de',
+    bodyForm,
   } = params;
+  const sameMuscleWindowH = bodyForm === 'female' ? 36 : bodyForm === 'neutral' ? 39 : 42;
+  const systemicWindowH = bodyForm === 'female' ? 16 : bodyForm === 'neutral' ? 17 : 18;
   const isEn = lang === 'en';
-  if (logs.length === 0) return { kind: 'ready' };
+  const strengthLogs = logs.filter(
+    (l) =>
+      !(
+        l.templateId === 'cardio_standalone' ||
+        (l.entries.length === 0 && (l.cardioEntries?.length ?? 0) > 0)
+      ),
+  );
+  if (strengthLogs.length === 0) return { kind: 'ready' };
 
-  const latest = [...logs].sort((a, b) => b.finishedAt - a.finishedAt)[0];
+  const latest = [...strengthLogs].sort((a, b) => b.finishedAt - a.finishedAt)[0];
   const hoursSinceLast = (nowMs - latest.finishedAt) / (1000 * 60 * 60);
 
   if (hoursSinceLast < 2) {
@@ -1532,8 +1656,8 @@ export function checkTimeRecoveryStatus(params: {
     exercisesMap,
   );
 
-  // 1. Same muscle group < 42h
-  if (hoursSinceLast < 42 && sameMuscleConflict) {
+  // 1. Same muscle group < calibrated recovery window (male 42h, neutral 39h, female 36h)
+  if (hoursSinceLast < sameMuscleWindowH && sameMuscleConflict) {
     const sorted = [...templates].sort((a, b) => a.order - b.order);
     const suggestedTemplate = sorted.find(
       (t) =>
@@ -1578,10 +1702,10 @@ export function checkTimeRecoveryStatus(params: {
     };
   }
 
-  // 2. Systemic / CNS recovery < 18h (e.g. evening workout -> early next morning)
-  if (hoursSinceLast < 18) {
+  // 2. Systemic / CNS recovery < calibrated window (male 18h, neutral 17h, female 16h)
+  if (hoursSinceLast < systemicWindowH) {
     const optimalReadyClock = formatRoundedReadyClock(
-      latest.finishedAt + 18 * 60 * 60 * 1000,
+      latest.finishedAt + systemicWindowH * 60 * 60 * 1000,
     );
     return {
       kind: 'too_soon_after_session',
@@ -1608,6 +1732,7 @@ export function checkMuscleRecoveryGuard(params: {
   candidateTemplate: WorkoutTemplate;
   exercisesMap?: Map<string, Exercise>;
   lang?: 'de' | 'en';
+  bodyForm?: 'male' | 'female' | 'neutral';
 }): {
   shouldSuggestSwap: boolean;
   hoursSinceLast?: number;
