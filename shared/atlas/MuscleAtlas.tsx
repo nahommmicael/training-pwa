@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useState } from 'react';
 import { ChevronRight, List, PersonStanding, Info } from 'lucide-react';
 import { SheetFrame } from './ui';
 import { AtlasView } from './AtlasView';
@@ -11,6 +11,7 @@ const formatDay = (day: number, lang: 'de' | 'en' = 'de') =>
   });
 import {
   balance,
+  chestBreakdown,
   band,
   bins,
   recoveryBand,
@@ -157,7 +158,30 @@ function AreaDetails({
         </small>
       )}
 
-      <h3>{isEn ? 'Top exercises' : 'Übungen'}</h3>
+      {row.id === 'chest' && (
+        <>
+          <h3>{isEn ? 'Chest emphasis' : 'Brust-Schwerpunkte'}</h3>
+          <small>{isEn ? 'Direct sets by exercise emphasis' : 'Direkte Sätze nach Übungsschwerpunkt'}</small>
+          <div className="list region-sources">
+            {chestBreakdown(row.direct).map(({ section, sets, exercises }) => (
+              <div className="row" key={section} style={{ flexDirection: 'column', alignItems: 'stretch', gap: 6 }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', gap: 10 }}>
+                  <span style={{ fontWeight: 600 }}>{{ upper: isEn ? 'Upper chest' : 'Obere Brust', middle: isEn ? 'Middle chest' : 'Mittlere Brust', lower: isEn ? 'Lower chest' : 'Untere Brust', unknown: isEn ? 'Unclassified' : 'Nicht zugeordnet' }[section]}</span>
+                  <small>{setText(sets, lang)}</small>
+                </div>
+                {exercises.map((exercise) => (
+                  <div key={exercise.name} style={{ display: 'flex', justifyContent: 'space-between', gap: 10 }}>
+                    <small>{formatExerciseName(exercise.name)}</small><small>{setText(exercise.sets, lang)}</small>
+                  </div>
+                ))}
+                {!sets && <small>{isEn ? 'No direct sets in this period' : 'Keine direkten Sätze im Zeitraum'}</small>}
+              </div>
+            ))}
+          </div>
+        </>
+      )}
+
+      {row.id !== 'chest' && <h3>{isEn ? 'Top exercises' : 'Übungen'}</h3>}
       {gap && (
         <p className="calm-hint">
           {isEn
@@ -165,7 +189,7 @@ function AreaDetails({
             : 'Einige ältere Sätze sind keinem Muskel zugeordnet. Gezeigt werden alle bekannten Sätze.'}
         </p>
       )}
-      {groupedDirect.length > 0 ? (
+      {row.id !== 'chest' && (groupedDirect.length > 0 ? (
         <div className="list region-sources">
           {groupedDirect.map((item) => {
             const pct = Math.max(8, Math.round((item.sets / maxExSets) * 100));
@@ -208,7 +232,7 @@ function AreaDetails({
             ? 'No direct sets logged for this muscle group yet.'
             : 'Noch keine direkten Sätze für diese Muskelgruppe eingetragen.'}
         </p>
-      )}
+      ))}
 
       {sources.length > groupedDirect.length && (
         <button
@@ -255,15 +279,10 @@ function AreaDetails({
   );
 }
 
-const visits = new Map<number | string, number>();
-function due(id: number | string) {
-  return Date.now() - (visits.get(id) ?? 0) >= 15 * 60 * 1000;
-}
 export function MuscleAtlas({
   summary,
   previous,
   period,
-  profile,
   days,
   lang = 'de',
   formatExerciseName = (name) => name,
@@ -276,6 +295,7 @@ export function MuscleAtlas({
   surfaceRoughness = 0.5,
   surfaceContrast = 1.0,
   onRotateSnap,
+  onRegionSelect,
 }: {
   summary: Summary;
   previous?: Summary;
@@ -293,67 +313,23 @@ export function MuscleAtlas({
   surfaceRoughness?: number;
   surfaceContrast?: number;
   onRotateSnap?: () => void;
+  onRegionSelect?: () => void;
 }) {
   const isEn = lang === 'en';
   const [list, setList] = useState(false);
   const [selected, select] = useState<Region | 'info' | 'tier'>();
-  const panel = useRef<HTMLElement>(null);
-  const plate = useRef<HTMLDivElement>(null);
-  const [play, setPlay] = useState<'waiting' | 'playing' | 'still'>(() =>
-    due(profile) && !window.matchMedia('(prefers-reduced-motion: reduce)').matches
-      ? 'waiting'
-      : 'still',
-  );
   const limits = bins(period, days);
   const split = balance(summary);
   const gaps = summary.unknown > 0 || summary.gaps;
   const close = () => select(undefined);
+  const selectRegion = (id: Region) => {
+    if (selected === id) return;
+    onRegionSelect?.();
+    select(id);
+  };
 
-  // Replay only after a longer absence from this profile’s atlas.
-  useEffect(() => {
-    const target = plate.current;
-    if (!target || !summary.hasData || panel.current?.closest('.sample') || list) {
-      setPlay('still');
-      return;
-    }
-    let timer: number | undefined;
-    let visible = false;
-    const reduced = window.matchMedia('(prefers-reduced-motion: reduce)');
-    let pending = due(profile) && !reduced.matches;
-    const reveal = () => {
-      if (document.hidden || !visible || !pending) return;
-      pending = false;
-      visits.set(profile, Date.now());
-      setPlay('playing');
-      timer = window.setTimeout(() => setPlay('still'), 1500);
-    };
-    const visibility = () => {
-      if (document.hidden) {
-        if (!pending) visits.set(profile, Date.now());
-        return;
-      }
-      pending = due(profile) && !reduced.matches;
-      reveal();
-    };
-    setPlay(pending ? 'waiting' : 'still');
-    const observer = new IntersectionObserver(
-      ([entry]) => {
-        visible = entry.intersectionRatio >= 0.3;
-        reveal();
-      },
-      { threshold: 0.3 },
-    );
-    observer.observe(target);
-    document.addEventListener('visibilitychange', visibility);
-    return () => {
-      if (!pending && !document.hidden) visits.set(profile, Date.now());
-      observer.disconnect();
-      window.clearTimeout(timer);
-      document.removeEventListener('visibilitychange', visibility);
-    };
-  }, [profile, summary.hasData, list]);
   return (
-    <section ref={panel} className="panel apple-surface atlas-card" data-mode={mode}>
+    <section className="panel apple-surface atlas-card" data-mode={mode}>
       <div className="between">
         <h2>{isEn ? 'Muscle Atlas' : 'Muskelatlas'}</h2>
         <button
@@ -458,7 +434,7 @@ export function MuscleAtlas({
             <button
               key={row.id}
               className="region-line"
-              onClick={() => select(row.id)}
+              onClick={() => selectRegion(row.id)}
               disabled={!summary.hasData}
             >
               <span>
@@ -495,9 +471,9 @@ export function MuscleAtlas({
         </div>
       )}
       <div style={{ display: list ? 'none' : 'contents' }}>
-          <div ref={plate} className="atlas-plate" data-reveal={play}>
+          <div className="atlas-plate" data-reveal="still">
             <AtlasView
-              phase={play}
+              phase="still"
               summary={summary}
               period={period}
               days={days}
@@ -510,7 +486,7 @@ export function MuscleAtlas({
               surfaceContrast={surfaceContrast}
               lang={lang}
               onRotateSnap={onRotateSnap}
-              select={(id) => (mode === 'recovery' || summary.hasData) && select(id)}
+              select={(id) => (mode === 'recovery' || summary.hasData) && selectRegion(id)}
             />
           </div>
           {(summary.hasData || mode === 'recovery') && (

@@ -5,6 +5,7 @@ private final class BouncingBridgeViewController: CAPBridgeViewController {
     override func capacitorDidLoad() {
         super.capacitorDidLoad()
         bridge?.registerPluginInstance(WorkoutLiveActivityPlugin())
+        bridge?.registerPluginInstance(TextureHapticsPlugin())
     }
 
     override func viewDidLoad() {

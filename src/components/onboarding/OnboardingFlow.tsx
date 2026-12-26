@@ -21,10 +21,7 @@ import { formatCardioBrief } from '../../engine/cardio';
 import { CardioPickerSheet } from '../workout/CardioSheet';
 import { ModalSheet } from '../ui/ModalSheet';
 import { PreferredFreeDaysDetails } from '../ui/PreferredFreeDaysPicker';
-import legPressMidImg from '../../assets/machines/leg_press_mid.png';
-import horizontalChestPressImg from '../../assets/machines/horizontal_chest_press.png';
-import inclineChestPressImg from '../../assets/machines/incline_chest_press.png';
-import latMachineImg from '../../assets/machines/lat_machine.png';
+import { strengthImage } from '../../engine/catalogImages';
 import {
   STONE_LABELS,
   STONE_LABELS_EN,
@@ -545,6 +542,7 @@ export const OnboardingFlow: React.FC<OnboardingFlowProps> = ({
       if (!previewMode) {
         await commitOnboardingPlan(d);
         clearSavedDrafts();
+        haptics.stoneClick();
       }
       const reduced =
         typeof window !== 'undefined' &&
@@ -884,7 +882,11 @@ export const OnboardingFlow: React.FC<OnboardingFlowProps> = ({
                       type="button"
                       data-stone={id}
                       aria-pressed={active}
-                      onClick={() => onSelectStone(id)}
+                      onClick={() => {
+                        if (active) return;
+                        onSelectStone(id);
+                        haptics.sandShift();
+                      }}
                       className={`app-stone-tile relative flex flex-col justify-between min-h-[clamp(82px,11.6dvh,104px)] rounded-[20px] p-3 text-left transition-all active:scale-[0.98] ${
                         active
                           ? 'ring-2 ring-white/90 shadow-[0_12px_30px_rgba(0,0,0,0.48)]'
@@ -3485,42 +3487,8 @@ function EditorStep({
    MODAL SHEETS
    ═══════════════════════════════════════════════════════════════ */
 
-// 17-Slot-Registry für neutrale Liquid-Glass-Geräteillustrationen (Pakete 2–4 per Drop-in nachrüstbar)
-const MACHINE_ASSETS: Record<string, string | undefined> = {
-  leg_press_mid: legPressMidImg,
-  leg_press_calf: legPressMidImg,
-  leg_press_calf_raise: legPressMidImg,
-  leg_press_high: legPressMidImg,
-  horizontal_chest_press: horizontalChestPressImg,
-  incline_chest_press: inclineChestPressImg,
-  lat_machine: latMachineImg,
-  // Pakete 2–4 (theme-neutrales Fallback bis Asset-Drop-in):
-  chest_supported_machine_row: undefined,
-  seated_leg_curl: undefined,
-  lying_leg_curl: undefined,
-  hack_squat: undefined,
-  hip_thrust_machine: undefined,
-  hip_abduction_machine: undefined,
-  abductor_machine: undefined,
-  lat_pulldown_bar: undefined,
-  lat_pulldown_wide: undefined,
-  close_grip_lat_pulldown: undefined,
-  close_grip_pulldown: undefined,
-  close_grip_row: undefined,
-  seated_cable_row_close: undefined,
-  lateral_raise_machine: undefined,
-  machine_lateral_raise: undefined,
-  ab_machine: undefined,
-  ab_crunch_machine: undefined,
-  standing_calf_raise: undefined,
-  cable_rope: undefined,
-  kneeling_cable_crunch: undefined,
-  db_incline_bench: undefined,
-  incline_db_lateral_raise: undefined,
-};
-
 function MachineDiagram({ id, compact = false }: { id: string; compact?: boolean }) {
-  const src = MACHINE_ASSETS[id];
+  const src = strengthImage(id);
   const label = gear[id]?.[0] ?? 'Gerät';
   return (
     <div
@@ -4202,6 +4170,10 @@ function CatalogPickerSheet({
                     onClick={() => handleToggleExercise(id)}
                     className="w-full px-3.5 py-3 flex items-center justify-between gap-2 text-left"
                   >
+                    {strengthImage(id) && (
+                      <img src={strengthImage(id)} alt="" loading="lazy" decoding="async"
+                        className="w-16 aspect-video rounded-lg object-cover shrink-0" />
+                    )}
                     <span className="min-w-0">
                       <span className="block text-[14px] font-medium text-white truncate">
                         {entry.name}

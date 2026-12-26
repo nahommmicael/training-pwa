@@ -1,5 +1,6 @@
 import { Capacitor } from '@capacitor/core';
 import { Haptics, ImpactStyle, NotificationType } from '@capacitor/haptics';
+import { playTexture, stopTexture, supportsTextureHaptics, type TexturePreset } from './textureHaptics';
 
 export type HapticImpactStyle = 'light' | 'medium' | 'heavy';
 export type HapticNotificationKind = 'success' | 'warning' | 'error';
@@ -15,6 +16,8 @@ export interface HapticsDriver {
   selectionStart(): void;
   selectionChanged(): void;
   selectionEnd(): void;
+  texture?(preset: TexturePreset, id: string): Promise<boolean>;
+  stopTexture?(id?: string): void;
 }
 
 const IMPACT_MAP: Record<HapticImpactStyle, ImpactStyle> = {
@@ -30,6 +33,8 @@ const NOTIFICATION_MAP: Record<HapticNotificationKind, NotificationType> = {
 };
 
 const capacitorDriver: HapticsDriver = {
+  texture(preset, id) { return playTexture(preset, id); },
+  stopTexture,
   isSupported() {
     try {
       return Capacitor.isNativePlatform();
@@ -57,14 +62,24 @@ const capacitorDriver: HapticsDriver = {
 let activeDriver: HapticsDriver = capacitorDriver;
 let hapticsEnabled = true;
 let selectionDepth = 0;
+let textureId = 0;
+let textureBusyUntil = 0;
+let goldBusyUntil = 0;
+const TEXTURE_DURATION_MS: Record<TexturePreset, number> = {
+  sandShift: 190, stoneClick: 35, goldPulse: 780, weightLock: 165, restDone: 250, detent: 25,
+};
+let activeTextureCancel: (() => void) | null = null;
 let activeSequenceCancel: (() => void) | null = null;
 const lastTriggeredByChannel = new Map<string, number>();
 
 const NOOP_HANDLE: HapticHandle = { cancel() {} };
 
 export function __setHapticsDriverForTests(driver: HapticsDriver | null): void {
+  activeTextureCancel?.();
   activeDriver = driver ?? capacitorDriver;
   lastTriggeredByChannel.clear();
+  textureBusyUntil = 0;
+  goldBusyUntil = 0;
   selectionDepth = 0;
   activeSequenceCancel?.();
   activeSequenceCancel = null;
@@ -73,6 +88,8 @@ export function __setHapticsDriverForTests(driver: HapticsDriver | null): void {
 export function setHapticsEnabled(enabled: boolean): void {
   hapticsEnabled = enabled;
   if (!enabled) {
+    activeTextureCancel?.();
+    activeDriver.stopTexture?.();
     activeSequenceCancel?.();
     activeSequenceCancel = null;
   }
@@ -152,6 +169,51 @@ function runSequence(steps: SequenceStep[]): HapticHandle {
   return { cancel };
 }
 
+/** Native texture with one cancellable owner and a silent legacy fallback. */
+function signature(preset: TexturePreset, fallback: () => HapticHandle): HapticHandle {
+  if (!canFire()) return NOOP_HANDLE;
+  if (activeDriver === capacitorDriver && !supportsTextureHaptics()) return fallback();
+  const driver = activeDriver;
+  if (!driver.texture) return fallback();
+  const now = Date.now();
+  if (preset !== 'goldPulse' && now < goldBusyUntil) return NOOP_HANDLE;
+  if (preset === 'detent' && now < textureBusyUntil) return NOOP_HANDLE;
+  if (preset !== 'goldPulse' && shouldThrottle('texture', 90)) return NOOP_HANDLE;
+
+  activeSequenceCancel?.();
+  activeTextureCancel?.();
+  const id = String(++textureId);
+  textureBusyUntil = now + TEXTURE_DURATION_MS[preset];
+  if (preset === 'goldPulse') goldBusyUntil = textureBusyUntil;
+  let cancelled = false;
+  let fallbackHandle: HapticHandle | undefined;
+  const cancel = () => {
+    if (cancelled) return;
+    cancelled = true;
+    driver.stopTexture?.(id);
+    fallbackHandle?.cancel();
+    if (activeTextureCancel === cancel) {
+      activeTextureCancel = null;
+      textureBusyUntil = 0;
+      goldBusyUntil = 0;
+    }
+  };
+  activeTextureCancel = cancel;
+
+  const onUnavailable = () => {
+    if (!cancelled && canFire() && activeDriver === driver) fallbackHandle = fallback();
+  };
+  void driver.texture(preset, id).then((handled) => {
+    if (!handled) onUnavailable();
+  }).catch(onUnavailable);
+  return { cancel };
+}
+
+function impactFallback(style: HapticImpactStyle): HapticHandle {
+  activeDriver.impact(style);
+  return NOOP_HANDLE;
+}
+
 // ---------------------------------------------------------------------------
 // Low-level primitives (re-exported by nativeBridge for full compatibility)
 // ---------------------------------------------------------------------------
@@ -201,7 +263,7 @@ export const haptics = {
   /** Tactile 90° cardinal detent while rotating/stepping the 3D Muscle Atlas. */
   atlasSnap(): void {
     if (!canFire() || shouldThrottle('atlas-snap', 80)) return;
-    activeDriver.impact('light');
+    haptics.detent();
   },
 
   /**
@@ -217,21 +279,34 @@ export const haptics = {
     ]);
   },
 
-  /**
-   * Earned Strength Tier Upgrade (Basalt -> Quartz -> Bronze -> Silver -> Gold):
-   * 3 ascending beats synced with the metallic wave rising across the 3D sculpture.
-   * Gold (tier 4) adds a crisp heavy anchor right before the success resolution.
-   * Collapses to a single calm success pulse under Reduced Motion.
-   */
+  /** A very light tactile stop for precise, committed selections. */
+  detent(): HapticHandle {
+    return signature('detent', () => impactFallback('light'));
+  },
+
+  /** Texture for an actual stone/theme change. */
+  sandShift(): HapticHandle {
+    if (prefersReducedMotion()) {
+      if (canFire()) return impactFallback('light');
+      return NOOP_HANDLE;
+    }
+    return signature('sandShift', () => impactFallback('light'));
+  },
+
+  /** Confirmation for completed sets and committed save actions. */
+  stoneClick(): HapticHandle {
+    return signature('stoneClick', () => impactFallback('medium'));
+  },
+
+  /** Gold swell on the visual peak; the overlay owns cancellation. */
   tierUpgrade(tierIndex = 1): HapticHandle {
     if (!canFire()) return NOOP_HANDLE;
     if (prefersReducedMotion()) {
       activeDriver.notification('success');
       return NOOP_HANDLE;
     }
-    const isGold = tierIndex >= 4;
-    return runSequence(
-      isGold
+    return signature('goldPulse', () => runSequence(
+      tierIndex >= 4
         ? [
             { atMs: 280, kind: 'impact', style: 'light' },
             { atMs: 760, kind: 'impact', style: 'medium' },
@@ -243,54 +318,28 @@ export const haptics = {
             { atMs: 760, kind: 'impact', style: 'medium' },
             { atMs: 1280, kind: 'notification', type: 'success' },
           ],
-    );
+    ));
   },
 
-  /**
-   * Set completion feedback scaled cleanly to significance:
-   * - Normal set: solid medium impact
-   * - Last set of exercise: clean success notification
-   * - Personal Record in set: crisp 2-beat celebration (light -> success)
-   * - Exercise strength tier level-up: 3-beat ascending cadence
-   */
+  /** PRs get the grounded double impulse. Level-up swell belongs to the overlay. */
   setComplete(outcome: {
     allSetsDone?: boolean;
     isPr?: boolean;
     isLevelUp?: boolean;
   } = {}): HapticHandle {
-    if (!canFire()) return NOOP_HANDLE;
-    const reduced = prefersReducedMotion();
-
-    if (outcome.isLevelUp) {
-      if (reduced) {
-        activeDriver.notification('success');
-        return NOOP_HANDLE;
-      }
-      return runSequence([
-        { atMs: 0, kind: 'impact', style: 'light' },
-        { atMs: 90, kind: 'impact', style: 'medium' },
-        { atMs: 200, kind: 'notification', type: 'success' },
-      ]);
+    if (outcome.isPr || outcome.isLevelUp) {
+      return signature('weightLock', () => {
+        if (prefersReducedMotion()) {
+          activeDriver.notification('success');
+          return NOOP_HANDLE;
+        }
+        return runSequence([
+          { atMs: 0, kind: 'impact', style: 'medium' },
+          { atMs: 110, kind: 'notification', type: 'success' },
+        ]);
+      });
     }
-
-    if (outcome.isPr) {
-      if (reduced) {
-        activeDriver.notification('success');
-        return NOOP_HANDLE;
-      }
-      return runSequence([
-        { atMs: 0, kind: 'impact', style: 'light' },
-        { atMs: 85, kind: 'notification', type: 'success' },
-      ]);
-    }
-
-    if (outcome.allSetsDone) {
-      activeDriver.notification('success');
-      return NOOP_HANDLE;
-    }
-
-    activeDriver.impact('medium');
-    return NOOP_HANDLE;
+    return haptics.stoneClick();
   },
 
   /** Soft undo tap when unchecking a completed set. */
@@ -323,33 +372,24 @@ export const haptics = {
     );
   },
 
-  /** Workout finish confirmation (PR / tier-up vs standard session). */
-  workoutFinished(opts: { hasPr?: boolean; hasTierUp?: boolean } = {}): HapticHandle {
-    if (!canFire()) return NOOP_HANDLE;
-    if (opts.hasTierUp) {
-      // TierUpgradeOverlay will play its own synced choreography when closed/opened;
-      // give an immediate crisp confirmation now.
-      activeDriver.notification('success');
-      return NOOP_HANDLE;
-    }
-    if (opts.hasPr) {
-      if (prefersReducedMotion()) {
-        activeDriver.notification('success');
-        return NOOP_HANDLE;
-      }
-      return runSequence([
-        { atMs: 0, kind: 'impact', style: 'medium' },
-        { atMs: 110, kind: 'notification', type: 'success' },
-      ]);
-    }
-    activeDriver.impact('medium');
-    return NOOP_HANDLE;
+  weightLock(): HapticHandle {
+    return signature('weightLock', () => runSequence([
+      { atMs: 0, kind: 'impact', style: 'medium' },
+      { atMs: 110, kind: 'notification', type: 'success' },
+    ]));
   },
 
-  /** Rest timer finished. */
+  /** Grounded finish confirmation, including PRs. */
+  workoutFinished(_opts: { hasPr?: boolean; hasTierUp?: boolean } = {}): HapticHandle {
+    return haptics.weightLock();
+  },
+
+  /** Rest timer finished in the foreground. */
   restTimerDone(): void {
-    if (!canFire()) return;
-    activeDriver.notification('success');
+    signature('restDone', () => {
+      activeDriver.notification('success');
+      return NOOP_HANDLE;
+    });
   },
 
   /** Selection tick for segmented controls, pickers, sliders (throttled). */

@@ -860,6 +860,25 @@
 }
 
 /* Symmetrie-Check */
+.progress-modern .symmetry-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.progress-modern .symmetry-info {
+  flex: 0 0 44px;
+  min-height: 44px;
+  display: grid;
+  place-items: center;
+  color: var(--action);
+  border-radius: 50%;
+}
+.progress-modern .symmetry-info:focus-visible {
+  outline: 2px solid var(--action);
+  outline-offset: -2px;
+}
+
 .progress-modern .symmetry-card h2 {
   margin-bottom: 2px;
 }

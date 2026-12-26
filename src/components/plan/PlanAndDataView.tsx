@@ -301,6 +301,7 @@ export const PlanAndDataView: React.FC<PlanAndDataViewProps> = ({
       },
     );
 
+    haptics.stoneClick();
     setEditingSlot(null);
     setSlotDraft(null);
     markLocalStateDirty();

@@ -23,6 +23,7 @@ import {
   within,
   spanDays,
   summarize,
+  chestSection,
   regions,
   type Period,
   type Region,
@@ -298,7 +299,7 @@ export function dashboardData(
           const secondary = Array.from(new Set((ex?.secondaryMuscles ?? []).map(region))).filter(
             (r): r is Region => !!r && r !== main,
           );
-          return { name: e.exerciseName, main, secondary, sets: e.sets.length };
+          return { name: e.exerciseName, main, secondary, sets: e.sets.length, chestSection: main === 'chest' ? chestSection(ex?.name ?? e.exerciseName, e.exerciseId, e.primaryMuscle === 'chest_upper' || ex?.primaryMuscle === 'chest_upper') : undefined };
         }),
     }))
     .filter((s) => s.day <= today)

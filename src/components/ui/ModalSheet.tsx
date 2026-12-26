@@ -9,6 +9,7 @@ interface ModalSheetProps {
   title: string;
   subtitle?: string;
   children: React.ReactNode;
+  footer?: React.ReactNode;
 }
 
 let openSheetLockCount = 0;
@@ -65,6 +66,7 @@ export const ModalSheet: React.FC<ModalSheetProps> = ({
   title,
   subtitle,
   children,
+  footer,
 }) => {
   useEffect(() => {
     if (!open) return;
@@ -91,11 +93,11 @@ export const ModalSheet: React.FC<ModalSheetProps> = ({
       <div
         ref={gesture.panel}
         role="dialog" aria-modal="true" aria-label={title}
-        className="relative w-full max-w-md rounded-t-[30px] bg-[#141416] px-5 pt-2.5 pb-safe shadow-[0_-20px_56px_rgba(0,0,0,0.8),inset_0_1px_0_rgba(255,255,255,0.1)] max-h-[88dvh] flex flex-col animate-sheet"
+        className="relative w-full max-w-md rounded-t-[30px] bg-[#141416] px-5 pt-2.5 pb-safe shadow-[0_-20px_56px_rgba(0,0,0,0.8),inset_0_1px_0_rgba(255,255,255,0.1)] max-h-[min(88dvh,calc(100dvh-env(safe-area-inset-top)-12px))] flex flex-col animate-sheet"
         onClick={(e) => e.stopPropagation()}
       >
         <div {...gesture.handle} className="motion-sheet-handle"><div className="h-1 w-9 rounded-full bg-white/25" /></div>
-        <div className="flex items-start justify-between gap-3 pb-3">
+        <div className="flex shrink-0 items-start justify-between gap-3 pb-3">
           <div>
             <h2 className="text-[19px] font-semibold tracking-tight text-white">
               {title}
@@ -113,7 +115,8 @@ export const ModalSheet: React.FC<ModalSheetProps> = ({
             <X className="h-4 w-4" strokeWidth={2} />
           </button>
         </div>
-        <div className="overflow-y-auto overscroll-contain pt-1 pb-2">{children}</div>
+        <div className="min-h-0 min-w-0 overflow-y-auto overflow-x-hidden overscroll-contain no-scrollbar pt-1 pb-2">{children}</div>
+        {footer && <div className="shrink-0 pt-3">{footer}</div>}
       </div>
     </div>,
     document.body,

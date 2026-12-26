@@ -62,7 +62,6 @@ export const TierUpgradeOverlay: React.FC<TierUpgradeOverlayProps> = ({
     if (!el) return;
     let aborted = false;
     let handle: { dispose(): void } | undefined;
-    hapticRef.current = haptics.tierUpgrade(clampedTo);
     const reduced =
       typeof window !== 'undefined' &&
       window.matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -75,6 +74,8 @@ export const TierUpgradeOverlay: React.FC<TierUpgradeOverlayProps> = ({
         if (aborted) return;
         handle = renderTierUpgradeReveal(el, female, fromTier, toTier, () => {
           if (!aborted) finishImmediately();
+        }, () => {
+          if (!aborted && !doneRef.current) hapticRef.current = haptics.tierUpgrade(clampedTo);
         });
       })
       .catch(() => {
@@ -96,10 +97,10 @@ export const TierUpgradeOverlay: React.FC<TierUpgradeOverlayProps> = ({
       type="button"
       onClick={finishImmediately}
       aria-label={isEn ? 'Tap to skip' : 'Tippen zum Überspringen'}
-      className="fixed inset-0 z-50 flex flex-col items-center justify-between pt-safe pb-[max(env(safe-area-inset-bottom,0px),24px)] px-6 select-none cursor-pointer backdrop-blur-md transition-opacity duration-[480ms] ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none"
+      className="fixed inset-0 z-50 flex flex-col items-center justify-between pt-safe pb-[max(env(safe-area-inset-bottom,0px),24px)] px-6 select-none cursor-pointer transition-opacity duration-[480ms] ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none"
       style={{
         opacity: fadingOut ? 0 : 1,
-        background: `radial-gradient(64% 44% at 50% 44%, rgba(${auraRgb}, 0.065) 0%, rgba(5, 6, 8, 0.985) 66%, rgba(3, 4, 6, 0.996) 100%)`,
+        background: `radial-gradient(110% 72% at 50% 44%, rgba(${auraRgb}, 0.10), rgba(8, 9, 12, 0.96) 74%), #101216`,
       }}
     >
       <canvas
@@ -113,7 +114,7 @@ export const TierUpgradeOverlay: React.FC<TierUpgradeOverlayProps> = ({
         className="pointer-events-none absolute inset-0"
         style={{
           background:
-            'radial-gradient(115% 42% at 50% 61%, rgba(4, 5, 7, 0.78) 0%, rgba(4, 5, 7, 0.48) 48%, rgba(4, 5, 7, 0) 100%), linear-gradient(to top, rgba(4, 5, 7, 0.94) 0%, rgba(4, 5, 7, 0.52) 34%, rgba(4, 5, 7, 0) 64%)',
+            'radial-gradient(115% 42% at 50% 61%, rgba(8, 9, 12, 0.58) 0%, rgba(8, 9, 12, 0.32) 48%, rgba(8, 9, 12, 0) 100%), linear-gradient(to top, rgba(8, 9, 12, 0.86) 0%, rgba(8, 9, 12, 0.40) 34%, rgba(8, 9, 12, 0) 64%)',
         }}
       />
 

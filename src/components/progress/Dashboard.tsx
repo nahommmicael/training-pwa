@@ -7,6 +7,7 @@ import {
   Check,
   Eye,
   EyeOff,
+  Info,
   Minus,
   Plus,
   SlidersHorizontal,
@@ -378,7 +379,7 @@ export default function Dashboard({
       /* Session only */
     }
   }
-  const [sheet, open] = useState<'period' | 'weeks' | 'body' | 'measures' | null>(null);
+  const [sheet, open] = useState<'period' | 'weeks' | 'body' | 'measures' | 'symmetry' | null>(null);
   const [bodyTab, setBodyTab] = useState<'weight' | CircumferenceKey>('weight');
   const [padMeasure, setPadMeasure] = useState<'weight' | CircumferenceKey | null>(null);
   const close = () => open(null);
@@ -722,7 +723,6 @@ export default function Dashboard({
             type="button"
             className="week-insight week-insight-btn"
             onClick={() => {
-              haptics.selection();
               setFactStep((s) => s + 1);
             }}
             aria-label={isEn ? 'Show next training stat' : 'Nächsten Trainingsfakt anzeigen'}
@@ -846,18 +846,25 @@ export default function Dashboard({
           surfaceRoughness={surfaceRoughness}
           surfaceContrast={surfaceContrast}
           onRotateSnap={() => haptics.atlasSnap()}
+          onRegionSelect={() => haptics.detent()}
           formatExerciseName={(name) => localizeExerciseByName(name, language)}
         />
       </AtlasContext.Provider>
 
       {/* Symmetry check card (28-tage fractional balance) */}
       <section className="panel apple-surface symmetry-card">
-        <h2>{isEn ? 'Symmetry check' : 'Symmetrie-Check'}</h2>
-        <small>
-          {isEn
-            ? 'Last 28 days · checks front-to-back muscle balance. Assisting muscles count half (e.g. triceps on presses).'
-            : 'Letzte 28 Tage · prüft das Gleichgewicht von Vorder- und Rückseite. Hilfsmuskeln zählen halb mit (z. B. Trizeps beim Drücken).'}
-        </small>
+        <div className="symmetry-header">
+          <div>
+            <h2>{isEn ? 'Symmetry check' : 'Symmetrie-Check'}</h2>
+            <small>{isEn ? 'Last 28 days' : 'Letzte 28 Tage'}</small>
+          </div>
+          <button type="button" className="symmetry-info text"
+            aria-label={isEn ? 'About symmetry check' : 'Informationen zum Symmetrie-Check'}
+            aria-haspopup="dialog" aria-expanded={sheet === 'symmetry'}
+            onClick={() => open('symmetry')}>
+            <Info size={19} aria-hidden="true" />
+          </button>
+        </div>
         {(bodySymmetry.push + bodySymmetry.pull > 0) && (
           <div className="symmetry-row">
             <div className="symmetry-labels">
@@ -881,6 +888,12 @@ export default function Dashboard({
               <i style={{ flexGrow: bodySymmetry.hamPct, flexBasis: 0 }} />
             </div>
           </div>
+        )}
+        {bodySymmetry.push + bodySymmetry.pull >= 6 && bodySymmetry.pushPullStatus === null && (
+          <small>{isEn ? 'Pushing and pulling are balanced.' : 'Drücken und Ziehen sind ausgewogen.'}</small>
+        )}
+        {bodySymmetry.push + bodySymmetry.pull + bodySymmetry.quad + bodySymmetry.ham === 0 && (
+          <small>{isEn ? 'No training data yet.' : 'Noch keine Trainingsdaten.'}</small>
         )}
         {bodySymmetry.pushPullStatus === 'push' && (
           <small>
@@ -1180,6 +1193,16 @@ export default function Dashboard({
       <button type="button" className="text history-link" onClick={showHistory}>
         {isEn ? 'Full workout history' : 'Zur gesamten Historie'} <ChevronRight size={16} />
       </button>
+
+      {sheet === 'symmetry' && (
+        <Sheet title={isEn ? 'Symmetry check' : 'Symmetrie-Check'} onClose={close}>
+          <p className="text-[14px] leading-relaxed text-ink-secondary pb-3">
+            {isEn
+              ? 'The last 28 days show the balance between front and back muscles. Assisting muscles count half (e.g. triceps on presses).'
+              : 'Die letzten 28 Tage zeigen das Gleichgewicht von Vorder- und Rückseite. Hilfsmuskeln zählen halb mit (z. B. Trizeps beim Drücken).'}
+          </p>
+        </Sheet>
+      )}
 
       {/* Period Picker Sheet */}
       {sheet === 'period' && (

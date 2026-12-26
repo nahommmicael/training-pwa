@@ -32,6 +32,7 @@ import {
   type PlannedCardioBlock,
 } from '../../engine/cardio';
 import { haptics } from '../../engine/haptics';
+import { cardioImage } from '../../engine/catalogImages';
 import type { CardioActivityState } from '../../engine/workoutLiveActivity';
 import { playTimerChime, unlockAudio } from '../../engine/hardware';
 import { ModalSheet } from '../ui/ModalSheet';
@@ -92,7 +93,7 @@ export const CardioPickerSheet: React.FC<CardioPickerSheetProps> = ({
   onDelete,
 }) => {
   const isEn = lang === 'en';
-  const [tier, setTier] = useState<'core' | 'extended'>('core');
+  const machineRail = useRef<HTMLDivElement>(null);
   const [machineId, setMachineId] = useState<CardioMachineId>('treadmill');
   const [mode, setMode] = useState<CardioMode>('steady');
   const [durationMinutes, setDurationMinutes] = useState<number>(15);
@@ -108,8 +109,6 @@ export const CardioPickerSheet: React.FC<CardioPickerSheetProps> = ({
   useEffect(() => {
     if (!open) return;
     const initMachine = initialValue?.machineId ?? 'treadmill';
-    const spec = getCardioMachine(initMachine);
-    setTier(spec.tier);
     setMachineId(initMachine);
     setMode(initialValue?.mode ?? 'steady');
     setDurationMinutes(
@@ -134,10 +133,17 @@ export const CardioPickerSheet: React.FC<CardioPickerSheetProps> = ({
   }, [open, initialValue]);
 
   const machineSpec = useMemo(() => getCardioMachine(machineId), [machineId]);
-  const visibleMachines = useMemo(
-    () => CARDIO_MACHINES.filter((m) => m.tier === tier),
-    [tier],
-  );
+  useEffect(() => {
+    if (!open) return;
+    const rail = machineRail.current;
+    const selected = rail?.querySelector<HTMLElement>('[aria-pressed="true"]');
+    if (rail && selected) {
+      const left = selected.offsetLeft;
+      if (left < rail.scrollLeft || left + selected.offsetWidth > rail.scrollLeft + rail.clientWidth) {
+        rail.scrollTo({ left: Math.max(0, left - 12), behavior: 'auto' });
+      }
+    }
+  }, [open, machineId]);
 
   const effectiveIntervalCfg: CardioIntervalConfig = useMemo(
     () => ({
@@ -195,7 +201,7 @@ export const CardioPickerSheet: React.FC<CardioPickerSheetProps> = ({
   });
 
   const handleSubmit = (startLiveRunner = false) => {
-    haptics.selection();
+    haptics.stoneClick();
     if (startLiveRunner) unlockAudio();
     onSave(buildPayload(startLiveRunner));
     onClose();
@@ -227,72 +233,108 @@ export const CardioPickerSheet: React.FC<CardioPickerSheetProps> = ({
             ? 'Log cardio'
             : 'Cardio loggen'
       }
-      subtitle={
-        isEn
-          ? 'Indoor gym machines · kept separate from strength volume'
-          : 'Studio-Geräte · getrennt vom Kraft-Volumen'
+      footer={
+        <div className="space-y-2">
+          <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1 px-1 text-[12px] text-ink-secondary">
+            <span className="tabular-nums">
+              {isEn ? 'Duration' : 'Dauer'} <strong className="text-white font-semibold">{mode === 'intervals' ? formatClock(computeIntervalTotalSeconds(effectiveIntervalCfg)) : effectiveMinutes + (isEn ? ' min' : ' Min.')}</strong>
+            </span>
+            <span className="tabular-nums">{isEn ? 'Est. load' : 'Geschätzte Belastung'} <strong className="text-white font-semibold">≈ {estLoad}</strong></span>
+          </div>
+          <div className="space-y-1">
+            {modeVariant === 'plan' ? (
+              <button
+                type="button"
+                onClick={() => handleSubmit(false)}
+                className="w-full h-12 rounded-full bg-[var(--app-action)] text-black text-[15px] font-semibold active:scale-[0.985] transition"
+              >
+                {isEn ? 'Save cardio block' : 'Cardio-Block speichern'}
+              </button>
+            ) : mode === 'intervals' ? (
+              <>
+                <button
+                  type="button"
+                  onClick={() => handleSubmit(true)}
+                  className="w-full h-12 rounded-full bg-[var(--app-action)] text-black text-[15px] font-semibold inline-flex items-center justify-center gap-2 active:scale-[0.985] transition"
+                >
+                  <Play className="h-4 w-4 fill-current" />
+                  {isEn ? 'Start interval timer' : 'Intervall-Timer starten'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleSubmit(false)}
+                  className="w-full h-10 rounded-full bg-white/[0.06] border border-white/[0.09] text-[13px] font-semibold text-white/85 active:bg-white/[0.12]"
+                >
+                  {isEn ? 'Log completed now' : 'Direkt als erledigt speichern'}
+                </button>
+              </>
+            ) : (
+              <>
+                <button
+                  type="button"
+                  onClick={() => handleSubmit(false)}
+                  className="w-full h-12 rounded-full bg-[var(--app-action)] text-black text-[15px] font-semibold active:scale-[0.985] transition"
+                >
+                  {isEn ? 'Save & complete' : 'Speichern & abhaken'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleSubmit(true)}
+                  className="w-full h-10 rounded-full bg-white/[0.06] border border-white/[0.09] text-[13px] font-semibold text-white/85 inline-flex items-center justify-center gap-1.5 active:bg-white/[0.12]"
+                >
+                  <Timer className="h-3.5 w-3.5" style={{ color: 'var(--app-action)' }} />
+                  {isEn ? 'Start with timer' : 'Mit Timer starten'}
+                </button>
+              </>
+            )}
+
+            {onDelete && (
+              <button
+                type="button"
+                onClick={() => {
+                  onDelete();
+                  onClose();
+                }}
+                className="w-full min-h-[36px] rounded-full text-[13px] font-medium text-accent-red inline-flex items-center justify-center gap-1.5 active:opacity-75"
+              >
+                <Trash2 className="h-3.5 w-3.5" />
+                {isEn ? 'Remove cardio' : 'Cardio entfernen'}
+              </button>
+            )}
+          </div>
+        </div>
       }
     >
-      <div className="space-y-4 pb-3">
-        {/* Geräte-Kategorie (Kern vs. Erweitert) */}
-        <div className="space-y-2.5">
-          <div className="flex items-center justify-between gap-2">
-            <span className="text-[12px] font-semibold uppercase tracking-wider text-white/65">
-              {isEn ? 'Machine' : 'Gerät'}
-            </span>
-            <div className="inline-flex rounded-full bg-white/[0.06] p-0.5">
-              {(
-                [
-                  ['core', isEn ? 'Core (8)' : 'Kern (8)'],
-                  ['extended', isEn ? 'More (4)' : 'Weitere (4)'],
-                ] as const
-              ).map(([tKey, label]) => {
-                const active = tier === tKey;
-                return (
-                  <button
-                    key={tKey}
-                    type="button"
-                    aria-pressed={active}
-                    onClick={() => {
-                      haptics.selection();
-                      setTier(tKey);
-                    }}
-                    className={`h-7 rounded-full px-2.5 text-[11.5px] font-semibold transition-colors ${
-                      active ? 'bg-white text-black' : 'text-ink-secondary'
-                    }`}
-                  >
-                    {label}
-                  </button>
-                );
-              })}
-            </div>
+      <div className="space-y-4 pb-2 min-w-0">
+        <section className="space-y-2">
+          <div className="flex items-baseline justify-between gap-2">
+            <h3 className="min-w-0 text-[14px] font-medium text-white">{getCardioMachineName(machineId, lang)}</h3>
+            <span className="text-[12px] text-ink-secondary tabular-nums">{CARDIO_MACHINES.findIndex((m) => m.id === machineId) + 1} / {CARDIO_MACHINES.length}</span>
           </div>
-
-          <div className="grid grid-cols-2 gap-1.5">
-            {visibleMachines.map((m) => {
-              const active = m.id === machineId;
+          <div ref={machineRail} className="relative flex gap-2 overflow-x-auto no-scrollbar overscroll-x-contain snap-x snap-proximity pb-1" role="group" aria-label={isEn ? 'Select machine' : 'Gerät auswählen'}>
+            {CARDIO_MACHINES.map((machine) => {
+              const active = machine.id === machineId;
               return (
                 <button
-                  key={m.id}
+                  key={machine.id}
                   type="button"
                   aria-pressed={active}
                   onClick={() => {
-                    haptics.selection();
-                    setMachineId(m.id);
+                    if (!active) haptics.detent();
+                    setMachineId(machine.id);
                   }}
-                  className={`min-h-[42px] rounded-2xl px-3 py-2 text-left text-[13px] font-medium flex items-center justify-between gap-1.5 transition-colors active:scale-[0.98] ${
-                    active
-                      ? 'bg-white text-black font-semibold'
-                      : 'bg-white/[0.05] border border-white/[0.08] text-white/88'
-                  }`}
+                  className={`relative flex w-[132px] shrink-0 snap-start flex-col overflow-hidden rounded-2xl border text-left transition-colors active:opacity-80 ${active ? 'border-[var(--app-action)] bg-white/[0.07]' : 'border-white/[0.09] bg-white/[0.025]'}`}
                 >
-                  <span className="truncate">{isEn ? m.nameEn : m.nameDe}</span>
-                  {active && <Check className="h-3.5 w-3.5 shrink-0" strokeWidth={2.6} />}
+                  <img src={cardioImage(machine.id)} alt="" loading="lazy" decoding="async" className="w-full aspect-video object-contain" />
+                  <span className={`flex min-h-[44px] items-center gap-1 px-2 py-1 text-[12px] leading-tight font-medium ${active ? 'text-[var(--app-action)]' : 'text-white/75'}`}>
+                    <span className="min-w-0 flex-1 break-words">{isEn ? machine.nameEn : machine.nameDe}</span>
+                    {active && <Check className="h-4 w-4 shrink-0" />}
+                  </span>
                 </button>
               );
             })}
           </div>
-        </div>
+        </section>
 
         {/* Modus: Standard (Steady) | Intervalle */}
         <SlidingSegmentedControl
@@ -318,7 +360,7 @@ export const CardioPickerSheet: React.FC<CardioPickerSheetProps> = ({
                 role="tab"
                 aria-selected={active}
                 onClick={() => {
-                  haptics.selection();
+                  if (active) return;
                   setMode(mKey);
                 }}
                 className="relative z-10 min-h-10 rounded-full text-[13px] font-semibold transition-colors"
@@ -338,9 +380,6 @@ export const CardioPickerSheet: React.FC<CardioPickerSheetProps> = ({
                 <label className="text-[12px] font-semibold uppercase tracking-wider text-white/65">
                   {isEn ? 'Duration (min)' : 'Dauer (Min.)'}
                 </label>
-                <span className="text-[11.5px] text-ink-secondary tabular-nums">
-                  {isEn ? `Est. load ≈ ${estLoad}` : `Geschätzte Belastung ≈ ${estLoad}`}
-                </span>
               </div>
 
               <div className="flex items-center gap-2">
@@ -357,6 +396,7 @@ export const CardioPickerSheet: React.FC<CardioPickerSheetProps> = ({
                 </button>
                 <input
                   type="number"
+                  aria-label={isEn ? 'Duration in minutes' : 'Dauer in Minuten'}
                   inputMode="numeric"
                   min={1}
                   max={240}
@@ -365,7 +405,7 @@ export const CardioPickerSheet: React.FC<CardioPickerSheetProps> = ({
                     const n = parseInt(e.target.value, 10);
                     setDurationMinutes(Number.isFinite(n) && n >= 0 ? Math.min(240, n) : 0);
                   }}
-                  className="flex-1 h-11 rounded-2xl bg-black/45 border border-white/[0.10] text-center text-[18px] font-semibold text-white tabular-nums focus:outline-none focus:ring-2 focus:ring-[rgba(var(--app-action-rgb,126,178,232),0.55)]"
+                  className="min-w-0 flex-1 h-11 rounded-2xl bg-black/45 border border-white/[0.10] text-center text-[18px] font-semibold text-white tabular-nums focus:outline-none focus:ring-2 focus:ring-[rgba(var(--app-action-rgb,126,178,232),0.55)]"
                 />
                 <button
                   type="button"
@@ -391,9 +431,9 @@ export const CardioPickerSheet: React.FC<CardioPickerSheetProps> = ({
                         haptics.selection();
                         setDurationMinutes(mins);
                       }}
-                      className={`flex-1 h-8 rounded-full text-[12.5px] font-semibold tabular-nums transition-colors ${
+                      className={`min-w-0 flex-1 min-h-11 rounded-xl text-[12.5px] font-semibold tabular-nums transition-colors ${
                         active
-                          ? 'bg-white/[0.18] text-white border border-white/[0.22]'
+                          ? 'bg-[rgba(var(--app-action-rgb),0.14)] border border-[var(--app-action)] text-[var(--app-action)]'
                           : 'bg-white/[0.05] text-ink-secondary border border-white/[0.07]'
                       }`}
                     >
@@ -403,74 +443,6 @@ export const CardioPickerSheet: React.FC<CardioPickerSheetProps> = ({
                 })}
               </div>
             </div>
-
-            {/* Subjektive Belastung */}
-            <div className="space-y-1.5">
-              <span className="text-[12px] font-semibold uppercase tracking-wider text-white/65">
-                {isEn ? 'Effort (optional)' : 'Belastung (optional)'}
-              </span>
-              <div className="grid grid-cols-3 gap-1.5">
-                {EFFORT_OPTIONS.map((eff) => {
-                  const active = effort === eff;
-                  return (
-                    <button
-                      key={eff}
-                      type="button"
-                      aria-pressed={active}
-                      onClick={() => {
-                        haptics.selection();
-                        setEffort(eff);
-                      }}
-                      className={`h-10 rounded-full text-[12.5px] font-semibold transition-colors ${
-                        active
-                          ? 'bg-white text-black'
-                          : 'bg-white/[0.06] border border-white/[0.08] text-ink-secondary'
-                      }`}
-                    >
-                      {getCardioEffortLabel(eff, lang)}
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-
-            {/* Optionale gerätespezifische Werte */}
-            {modeVariant === 'log' && (
-              <MotionDetails
-                className="rounded-2xl bg-white/[0.03] border border-white/[0.07] px-3.5 py-2.5"
-                summaryClassName="flex items-center justify-between cursor-pointer list-none text-[13px] font-medium text-white/85 w-full"
-                summary={
-                  <>
-                    <span>{isEn ? 'Optional machine details' : 'Optionale Gerätewerte'}</span>
-                    <ChevronDown className="h-4 w-4 text-ink-secondary" />
-                  </>
-                }
-              >
-                <div className="grid grid-cols-2 gap-2.5 pt-3">
-                  {machineSpec.optionalMetrics.map((mKey) => {
-                    const meta = METRIC_LABELS[mKey];
-                    return (
-                      <label key={mKey} className="space-y-1">
-                        <span className="block text-[11.5px] text-ink-secondary">
-                          {isEn ? meta.en : meta.de}
-                          {meta.unit ? ` (${meta.unit})` : ''}
-                        </span>
-                        <input
-                          type="number"
-                          inputMode="decimal"
-                          step={meta.step}
-                          min={0}
-                          value={metricInputValue(mKey)}
-                          onChange={(e) => setMetricInputValue(mKey, e.target.value)}
-                          placeholder="—"
-                          className="w-full h-10 rounded-xl bg-black/45 border border-white/[0.09] px-3 text-[16px] text-white tabular-nums placeholder:text-ink-tertiary focus:outline-none focus:ring-2 focus:ring-[rgba(var(--app-action-rgb,126,178,232),0.55)]"
-                        />
-                      </label>
-                    );
-                  })}
-                </div>
-              </MotionDetails>
-            )}
           </div>
         ) : (
           <div className="space-y-3.5">
@@ -496,9 +468,9 @@ export const CardioPickerSheet: React.FC<CardioPickerSheetProps> = ({
                         setRounds(preset.rounds);
                         setEffort('hard');
                       }}
-                      className={`h-8 rounded-full px-3 text-[12px] font-semibold tabular-nums transition-colors ${
+                      className={`min-h-11 rounded-xl px-3 text-[12px] font-semibold tabular-nums transition-colors ${
                         active
-                          ? 'bg-white text-black'
+                          ? 'bg-[rgba(var(--app-action-rgb),0.14)] border border-[var(--app-action)] text-[var(--app-action)]'
                           : 'bg-white/[0.06] border border-white/[0.08] text-ink-secondary'
                       }`}
                     >
@@ -510,12 +482,12 @@ export const CardioPickerSheet: React.FC<CardioPickerSheetProps> = ({
             </div>
 
             {/* Work / Rest / Rounds Stepper */}
-            <div className="grid grid-cols-3 gap-2">
-              <div className="rounded-2xl bg-black/40 border border-white/[0.07] p-2.5 text-center space-y-1.5">
-                <p className="text-[11px] text-ink-secondary">
+            <div className="space-y-1.5">
+              <div className="flex items-center gap-2 rounded-xl bg-white/[0.035] border border-white/[0.07] px-2 py-1">
+                <p className="flex-1 min-w-0 text-[13px] text-ink-secondary">
                   {isEn ? 'Fast (s)' : 'Schnell (s)'}
                 </p>
-                <p className="text-[17px] font-semibold text-white tabular-nums">{workSec}</p>
+                <p className="w-10 text-right text-[19px] font-semibold text-white tabular-nums">{workSec}</p>
                 <div className="flex items-center justify-center gap-1">
                   <button
                     type="button"
@@ -524,7 +496,7 @@ export const CardioPickerSheet: React.FC<CardioPickerSheetProps> = ({
                       haptics.stepperTick();
                       setWorkSec((v) => Math.max(10, v - 5));
                     }}
-                    className="h-8 w-8 rounded-lg bg-white/[0.08] text-white flex items-center justify-center active:bg-white/[0.16]"
+                    className="h-11 w-11 rounded-lg bg-white/[0.08] text-white flex items-center justify-center active:bg-white/[0.16]"
                   >
                     <Minus className="h-3.5 w-3.5" />
                   </button>
@@ -535,18 +507,18 @@ export const CardioPickerSheet: React.FC<CardioPickerSheetProps> = ({
                       haptics.stepperTick();
                       setWorkSec((v) => Math.min(300, v + 5));
                     }}
-                    className="h-8 w-8 rounded-lg bg-white/[0.08] text-white flex items-center justify-center active:bg-white/[0.16]"
+                    className="h-11 w-11 rounded-lg bg-white/[0.08] text-white flex items-center justify-center active:bg-white/[0.16]"
                   >
                     <Plus className="h-3.5 w-3.5" />
                   </button>
                 </div>
               </div>
 
-              <div className="rounded-2xl bg-black/40 border border-white/[0.07] p-2.5 text-center space-y-1.5">
-                <p className="text-[11px] text-ink-secondary">
+              <div className="flex items-center gap-2 rounded-xl bg-white/[0.035] border border-white/[0.07] px-2 py-1">
+                <p className="flex-1 min-w-0 text-[13px] text-ink-secondary">
                   {isEn ? 'Easy (s)' : 'Langsam (s)'}
                 </p>
-                <p className="text-[17px] font-semibold text-white tabular-nums">{restSec}</p>
+                <p className="w-10 text-right text-[19px] font-semibold text-white tabular-nums">{restSec}</p>
                 <div className="flex items-center justify-center gap-1">
                   <button
                     type="button"
@@ -555,7 +527,7 @@ export const CardioPickerSheet: React.FC<CardioPickerSheetProps> = ({
                       haptics.stepperTick();
                       setRestSec((v) => Math.max(0, v - 5));
                     }}
-                    className="h-8 w-8 rounded-lg bg-white/[0.08] text-white flex items-center justify-center active:bg-white/[0.16]"
+                    className="h-11 w-11 rounded-lg bg-white/[0.08] text-white flex items-center justify-center active:bg-white/[0.16]"
                   >
                     <Minus className="h-3.5 w-3.5" />
                   </button>
@@ -566,18 +538,18 @@ export const CardioPickerSheet: React.FC<CardioPickerSheetProps> = ({
                       haptics.stepperTick();
                       setRestSec((v) => Math.min(300, v + 5));
                     }}
-                    className="h-8 w-8 rounded-lg bg-white/[0.08] text-white flex items-center justify-center active:bg-white/[0.16]"
+                    className="h-11 w-11 rounded-lg bg-white/[0.08] text-white flex items-center justify-center active:bg-white/[0.16]"
                   >
                     <Plus className="h-3.5 w-3.5" />
                   </button>
                 </div>
               </div>
 
-              <div className="rounded-2xl bg-black/40 border border-white/[0.07] p-2.5 text-center space-y-1.5">
-                <p className="text-[11px] text-ink-secondary">
+              <div className="flex items-center gap-2 rounded-xl bg-white/[0.035] border border-white/[0.07] px-2 py-1">
+                <p className="flex-1 min-w-0 text-[13px] text-ink-secondary">
                   {isEn ? 'Rounds' : 'Runden'}
                 </p>
-                <p className="text-[17px] font-semibold text-white tabular-nums">{rounds}</p>
+                <p className="w-10 text-right text-[19px] font-semibold text-white tabular-nums">{rounds}</p>
                 <div className="flex items-center justify-center gap-1">
                   <button
                     type="button"
@@ -586,7 +558,7 @@ export const CardioPickerSheet: React.FC<CardioPickerSheetProps> = ({
                       haptics.stepperTick();
                       setRounds((v) => Math.max(1, v - 1));
                     }}
-                    className="h-8 w-8 rounded-lg bg-white/[0.08] text-white flex items-center justify-center active:bg-white/[0.16]"
+                    className="h-11 w-11 rounded-lg bg-white/[0.08] text-white flex items-center justify-center active:bg-white/[0.16]"
                   >
                     <Minus className="h-3.5 w-3.5" />
                   </button>
@@ -597,89 +569,83 @@ export const CardioPickerSheet: React.FC<CardioPickerSheetProps> = ({
                       haptics.stepperTick();
                       setRounds((v) => Math.min(30, v + 1));
                     }}
-                    className="h-8 w-8 rounded-lg bg-white/[0.08] text-white flex items-center justify-center active:bg-white/[0.16]"
+                    className="h-11 w-11 rounded-lg bg-white/[0.08] text-white flex items-center justify-center active:bg-white/[0.16]"
                   >
                     <Plus className="h-3.5 w-3.5" />
                   </button>
                 </div>
               </div>
             </div>
-
-            <div className="rounded-2xl bg-white/[0.04] border border-white/[0.07] px-3.5 py-2.5 flex items-center justify-between text-[12.5px]">
-              <span className="text-ink-secondary tabular-nums">
-                {isEn ? 'Total time' : 'Gesamtdauer'}:{' '}
-                <strong className="text-white">
-                  {formatClock(computeIntervalTotalSeconds(effectiveIntervalCfg))}
-                </strong>{' '}
-                ({effectiveMinutes} {isEn ? 'min' : 'Min.'})
-              </span>
-              <span className="text-ink-secondary tabular-nums">≈ {estLoad} Load</span>
-            </div>
           </div>
         )}
-
-        {/* Primäre Aktionen */}
-        <div className="space-y-2 pt-1">
-          {modeVariant === 'plan' ? (
-            <button
-              type="button"
-              onClick={() => handleSubmit(false)}
-              className="w-full h-12 rounded-full bg-white text-black text-[15px] font-semibold active:scale-[0.985] transition"
-            >
-              {isEn ? 'Save cardio block' : 'Cardio-Block speichern'}
-            </button>
-          ) : mode === 'intervals' ? (
-            <>
-              <button
-                type="button"
-                onClick={() => handleSubmit(true)}
-                className="w-full h-12 rounded-full bg-white text-black text-[15px] font-semibold inline-flex items-center justify-center gap-2 active:scale-[0.985] transition"
-              >
-                <Play className="h-4 w-4 fill-current" />
-                {isEn ? 'Start interval timer' : 'Intervall-Timer starten'}
-              </button>
-              <button
-                type="button"
-                onClick={() => handleSubmit(false)}
-                className="w-full h-10 rounded-full bg-white/[0.06] border border-white/[0.09] text-[13px] font-semibold text-white/85 active:bg-white/[0.12]"
-              >
-                {isEn ? 'Log completed now' : 'Direkt als erledigt speichern'}
-              </button>
-            </>
-          ) : (
-            <>
-              <button
-                type="button"
-                onClick={() => handleSubmit(false)}
-                className="w-full h-12 rounded-full bg-white text-black text-[15px] font-semibold active:scale-[0.985] transition"
-              >
-                {isEn ? 'Save & complete' : 'Speichern & abhaken'}
-              </button>
-              <button
-                type="button"
-                onClick={() => handleSubmit(true)}
-                className="w-full h-10 rounded-full bg-white/[0.06] border border-white/[0.09] text-[13px] font-semibold text-white/85 inline-flex items-center justify-center gap-1.5 active:bg-white/[0.12]"
-              >
-                <Timer className="h-3.5 w-3.5" style={{ color: 'var(--app-action)' }} />
-                {isEn ? 'Start with timer' : 'Mit Timer starten'}
-              </button>
-            </>
-          )}
-
-          {onDelete && (
-            <button
-              type="button"
-              onClick={() => {
-                onDelete();
-                onClose();
-              }}
-              className="w-full h-10 rounded-full text-[13px] font-medium text-accent-red inline-flex items-center justify-center gap-1.5 active:opacity-75"
-            >
-              <Trash2 className="h-3.5 w-3.5" />
-              {isEn ? 'Remove cardio' : 'Cardio entfernen'}
-            </button>
-          )}
+        {/* Subjektive Belastung */}
+        <div className="space-y-1.5">
+          <span className="text-[12px] font-semibold uppercase tracking-wider text-white/65">
+            {isEn ? 'Effort (optional)' : 'Belastung (optional)'}
+          </span>
+          <div className="grid grid-cols-3 gap-1.5">
+            {EFFORT_OPTIONS.map((eff) => {
+              const active = effort === eff;
+              return (
+                <button
+                  key={eff}
+                  type="button"
+                  aria-pressed={active}
+                  onClick={() => {
+                    haptics.selection();
+                    setEffort(eff);
+                  }}
+                  className={`min-h-11 rounded-xl px-1 text-[12.5px] font-semibold transition-colors ${
+                    active
+                      ? 'bg-[rgba(var(--app-action-rgb),0.14)] border border-[var(--app-action)] text-[var(--app-action)]'
+                      : 'bg-white/[0.06] border border-white/[0.08] text-ink-secondary'
+                  }`}
+                >
+                  {getCardioEffortLabel(eff, lang)}
+                </button>
+              );
+            })}
+          </div>
         </div>
+
+        {/* Optionale gerätespezifische Werte */}
+        {modeVariant === 'log' && (
+          <MotionDetails
+            className="rounded-2xl bg-white/[0.03] border border-white/[0.07] px-3.5 py-2.5"
+            summaryClassName="flex items-center justify-between cursor-pointer list-none text-[13px] font-medium text-white/85 w-full"
+            summary={
+              <>
+                <span>{isEn ? 'Optional machine details' : 'Optionale Gerätewerte'}</span>
+                <ChevronDown className="h-4 w-4 text-ink-secondary" />
+              </>
+            }
+          >
+            <div className="grid grid-cols-2 gap-2.5 pt-3">
+              {machineSpec.optionalMetrics.map((mKey) => {
+                const meta = METRIC_LABELS[mKey];
+                return (
+                  <label key={mKey} className="min-w-0 space-y-1">
+                    <span className="block text-[11.5px] text-ink-secondary">
+                      {isEn ? meta.en : meta.de}
+                      {meta.unit ? ` (${meta.unit})` : ''}
+                    </span>
+                    <input
+                      type="number"
+                      inputMode="decimal"
+                      step={meta.step}
+                      min={0}
+                      value={metricInputValue(mKey)}
+                      onChange={(e) => setMetricInputValue(mKey, e.target.value)}
+                      placeholder="—"
+                      className="w-full h-10 rounded-xl bg-black/45 border border-white/[0.09] px-3 text-[16px] text-white tabular-nums placeholder:text-ink-tertiary focus:outline-none focus:ring-2 focus:ring-[rgba(var(--app-action-rgb,126,178,232),0.55)]"
+                    />
+                  </label>
+                );
+              })}
+            </div>
+          </MotionDetails>
+        )}
+
       </div>
     </ModalSheet>
   );
@@ -770,7 +736,7 @@ export const CardioLiveRunner: React.FC<CardioLiveRunnerProps> = ({
     }
     const phaseKey = `${intervalState.round}:${intervalState.inWork ? 'w' : 'r'}`;
     if (lastPhaseRef.current && lastPhaseRef.current !== phaseKey) {
-      haptics.stepperTick();
+      haptics.detent();
       playTimerChime(true, 0.45);
     }
     lastPhaseRef.current = phaseKey;
@@ -781,14 +747,13 @@ export const CardioLiveRunner: React.FC<CardioLiveRunnerProps> = ({
     const mins = isIntervals
       ? computeIntervalTotalMinutes(cfg)
       : Math.max(1, Math.round(elapsedSec / 60) || entry.durationMinutes || 1);
-    haptics.restTimerDone();
+    if (!finishedRef.current) haptics.weightLock();
     onComplete(mins);
     onClose();
   };
 
   const skipToNextPhase = () => {
     if (!isIntervals || !intervalState || intervalState.done) return;
-    haptics.selection();
     const timestamp = Date.now();
     const phaseEndOffset = intervalState.endSec * 1000;
     setClock((previous) => ({

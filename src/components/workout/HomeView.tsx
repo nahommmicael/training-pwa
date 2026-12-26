@@ -60,7 +60,7 @@ import {
 } from '../../engine/workoutActions';
 import type { CardioActivityState } from '../../engine/workoutLiveActivity';
 import { CardioLiveRunner, CardioPickerSheet, type CardioSavePayload } from './CardioSheet';
-import { isNativeIos } from '../../engine/nativeBridge';
+import { isNativeIos, haptics } from '../../engine/nativeBridge';
 import {
   CIRCUMFERENCE_META,
   type ActiveWorkout,
@@ -661,6 +661,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
       forcedTrainingDates: [],
     });
 
+    haptics.stoneClick();
     if (fromDateKey === todayKey && !moved.activeDates.includes(todayKey)) {
       setForcePullForward(false);
     }

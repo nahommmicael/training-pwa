@@ -21,9 +21,10 @@ export const regions = {
 export type Region = keyof typeof regions;
 export const regionKeys = Object.keys(regions) as Region[];
 export type Period = 7 | 28 | 90 | 'all';
+export type ChestSection = 'upper' | 'middle' | 'lower' | 'unknown';
 export type AtlasSession = {
   day: number;
-  entries: { name: string; main?: Region; secondary?: Region[]; sets: number }[];
+  entries: { name: string; main?: Region; secondary?: Region[]; sets: number; chestSection?: ChestSection }[];
 };
 export function within<T extends AtlasSession>(logs: T[], end: number, period: Period) {
   if (period === 'all') return logs.filter((log) => log.day <= end);
@@ -66,6 +67,28 @@ export function summarize(logs: AtlasSession[]) {
 }
 export type Summary = ReturnType<typeof summarize>;
 export type Area = Summary['rows'][number];
+
+/** Classify the emphasis of direct chest exercises; ambiguous names remain unclassified. */
+export function chestSection(name: string, exerciseId = '', upper = false): ChestSection {
+  const text = `${exerciseId} ${name}`.toLowerCase();
+  if (upper || /incline|schräg|low.to.high|unten nach oben/.test(text)) return 'upper';
+  if (/decline|negativ|high.to.low|oben nach unten|\bdips?\b|dip_free|assisted_dips/.test(text)) return 'lower';
+  if (/flat|flach|horizontal|brustpresse|chest.press|bench.press|bankdrücken|butterfly|pec.deck|fly|liegestütz|push.up|floor.press/.test(text)) return 'middle';
+  return 'unknown';
+}
+
+export function chestBreakdown(direct: Area['direct']) {
+  const sections: ChestSection[] = ['upper', 'middle', 'lower', 'unknown'];
+  return sections.map((section) => {
+    const exercises = new Map<string, number>();
+    for (const { entry } of direct) {
+      if ((entry.chestSection ?? chestSection(entry.name)) !== section) continue;
+      exercises.set(entry.name, (exercises.get(entry.name) ?? 0) + entry.sets);
+    }
+    const items = [...exercises].map(([name, sets]) => ({ name, sets })).sort((a, b) => b.sets - a.sets);
+    return { section, exercises: items, sets: items.reduce((sum, item) => sum + item.sets, 0) };
+  }).filter((row) => row.section !== 'unknown' || row.sets > 0);
+}
 
 // Absolute bins scaled to the chosen period, never ranked against another muscle or person.
 export function bins(period: Period, actualDays?: number) {

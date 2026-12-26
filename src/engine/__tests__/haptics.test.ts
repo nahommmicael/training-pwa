@@ -32,6 +32,69 @@ describe('haptics centralized service', () => {
     vi.restoreAllMocks();
   });
 
+  it('routes signature moments to their presets and cancels native playback', async () => {
+    const { driver, events } = createMockDriver(true);
+    driver.texture = vi.fn(async () => true);
+    driver.stopTexture = vi.fn();
+    __setHapticsDriverForTests(driver);
+
+    haptics.sandShift();
+    vi.advanceTimersByTime(100);
+    haptics.stoneClick();
+    vi.advanceTimersByTime(100);
+    haptics.setComplete({ isPr: true });
+    vi.advanceTimersByTime(100);
+    haptics.workoutFinished();
+    vi.advanceTimersByTime(100);
+    haptics.restTimerDone();
+    vi.advanceTimersByTime(100);
+    const handle = haptics.tierUpgrade(4);
+    handle.cancel();
+    await Promise.resolve();
+
+    expect(vi.mocked(driver.texture).mock.calls.map(([preset]) => preset)).toEqual([
+      'sandShift', 'stoneClick', 'weightLock', 'weightLock', 'restDone', 'goldPulse',
+    ]);
+    expect(driver.stopTexture).toHaveBeenLastCalledWith(vi.mocked(driver.texture).mock.calls.at(-1)?.[1]);
+    expect(events).toEqual([]);
+  });
+
+  it('keeps quiet detents from interrupting signature patterns and respects cancellation', async () => {
+    const { driver } = createMockDriver(true);
+    driver.texture = vi.fn(async () => true);
+    driver.stopTexture = vi.fn();
+    __setHapticsDriverForTests(driver);
+
+    haptics.sandShift();
+    vi.advanceTimersByTime(100);
+    haptics.detent();
+    expect(driver.texture).toHaveBeenCalledTimes(1);
+    vi.advanceTimersByTime(100);
+    haptics.detent();
+    expect(driver.texture).toHaveBeenCalledTimes(2);
+    vi.advanceTimersByTime(100);
+    const gold = haptics.tierUpgrade(4);
+    vi.advanceTimersByTime(200);
+    haptics.stoneClick();
+    expect(driver.texture).toHaveBeenCalledTimes(3);
+    gold.cancel();
+    haptics.detent();
+    expect(driver.texture).toHaveBeenCalledTimes(4);
+    setHapticsEnabled(false);
+    haptics.detent();
+    expect(driver.texture).toHaveBeenCalledTimes(4);
+    await Promise.resolve();
+  });
+
+  it('falls back silently if Core Haptics is unavailable', async () => {
+    const { driver, events } = createMockDriver(true);
+    driver.texture = vi.fn(async () => false);
+    __setHapticsDriverForTests(driver);
+    haptics.stoneClick();
+    await Promise.resolve();
+    expect(events).toEqual(['impact:medium']);
+  });
+
   it('plays ascending beats for tierUpgrade and cancels cleanly on skip', () => {
     const { driver, events } = createMockDriver(true);
     __setHapticsDriverForTests(driver);

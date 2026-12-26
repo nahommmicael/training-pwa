@@ -151,9 +151,10 @@ vec3 applyPrestigeFinish(
   float backRim,
   float activeTier,
   float heatDamp,
-  float veinIntensity
+  float veinIntensity,
+  float goldPulse
 ) {
-  if (activeTier <= 0.5) return surface;
+  if (activeTier <= 0.5 && goldPulse <= 0.0) return surface;
 
   // 1. Progressive stone refinement: matte raw basalt -> deeper, richer satin obsidian
   float tierDepth = smoothstep(0.8, 4.0, activeTier) * heatDamp;
@@ -273,6 +274,11 @@ vec3 applyPrestigeFinish(
   surface = mix(surface, goldVein, clamp(vMask4 * (0.64 + 0.32 * clamp(glint, 0.0, 1.0)), 0.0, 1.0) * w4 * veinDamp);
   surface += goldBright * vMask4 * (0.16 + 0.38 * glint) * w4 * veinDamp;
   surface += goldBright * (sharpRim * 0.16 + backRim * 0.075 + specKey * 0.07 + pedestalBounce * 0.46) * w4 * heatDamp;
+
+  // Illuminate only the existing mineral veins. No height-dependent band or extra noise pass.
+  float pulseMask = clamp(crackMask * 2.8, 0.0, 1.0) * goldPulse;
+  surface = mix(surface, vec3(1.0, 0.72, 0.28) * 1.35, pulseMask * 0.88);
+  surface += vec3(1.0, 0.78, 0.34) * pulseMask * 0.55;
 
   return surface;
 }
@@ -637,6 +643,7 @@ export function renderTierUpgradeReveal(
   fromTier: number,
   toTier: number,
   onDone: () => void,
+  onPulse?: () => void,
 ): { dispose(): void } {
   const reduced =
     typeof window !== 'undefined' &&
@@ -657,7 +664,7 @@ export function renderTierUpgradeReveal(
   const scene = new T.Scene();
   const camera = new T.PerspectiveCamera(22, 1, 10, 2000);
   // Calm gallery framing matching OnboardingRevealOverlay: generous breathing room around the silhouette
-  camera.position.set(0, 4, 935);
+  camera.position.set(0, 4, 710);
   camera.lookAt(0, -4, 0);
 
   const initialTint = readStoneTint(canvas);
@@ -689,12 +696,6 @@ export function renderTierUpgradeReveal(
  varying vec3 normalV;
  varying vec3 vObjPos;
  ${HEATMAP_GLSL_HELPERS}
- vec3 waveColor(float tier) {
-  if (tier >= 3.5) return vec3(1.00, 0.86, 0.44); // Gold
-  if (tier >= 2.5) return vec3(0.88, 0.92, 0.98); // Silber
-  if (tier >= 1.5) return vec3(0.90, 0.68, 0.44); // Bronze
-  return vec3(0.82, 0.87, 0.94);                  // Quarz
- }
  void main(){
   vec3 n = normalize(normalV);
   float stoneMacro = vnoise3(vObjPos * 15.0);
@@ -723,19 +724,13 @@ export function renderTierUpgradeReveal(
   float backRim = pow(max(0.0, dot(grainN, rimDir)), 2.2);
   surface += mix(vec3(0.46, 0.50, 0.56), baseTint * 1.9, 0.48) * (fresnel * 0.22 + backRim * 0.11);
 
-  float waveY = mix(-1.08, 1.08, clamp(prestigeWave, 0.0, 1.0));
-  float activeTier = mix(prevPrestige, prestige, smoothstep(waveY + 0.12, waveY - 0.10, vObjPos.y));
+  float pulse = smoothstep(0.0, 0.20, prestigeWave) * (1.0 - smoothstep(0.28, 0.90, prestigeWave));
+  float activeTier = mix(prevPrestige, prestige, smoothstep(0.12, 0.54, prestigeWave));
   surface = applyPrestigeFinish(
     surface, vObjPos, grainN, keyDir, rimDir,
     stoneFine, keyWrap, facing, fresnel, roughSpec, backRim,
-    activeTier, 1.0, 0.25
+    activeTier, 1.0, 0.25, pulse
   );
-
-  // Subtle metallic ascending wave where the new cracks ignite
-  float dy = (vObjPos.y - waveY) / 0.11;
-  float waveBand = exp(-(dy * dy));
-  float waveEnv = smoothstep(0.0, 0.12, prestigeWave) * (1.0 - smoothstep(0.84, 1.0, prestigeWave));
-  surface += waveColor(prestige) * waveBand * waveEnv * (0.28 + 0.48 * fresnel + 0.24 * keyWrap);
 
   surface = surface / (1.0 + surface * 0.24);
   gl_FragColor = vec4(surface, 1.0);
@@ -749,6 +744,7 @@ export function renderTierUpgradeReveal(
   let finished = false;
   let frame = 0;
   let startTs = 0;
+  let pulseStarted = false;
   let reducedTimer = 0;
 
   const finishOnce = () => {
@@ -788,12 +784,14 @@ export function renderTierUpgradeReveal(
     if (disposed) return;
     if (!startTs) startTs = now;
     const t = Math.min(1, Math.max(0, (now - startTs) / DURATION_MS));
+    if (!pulseStarted && t >= 0.135) {
+      pulseStarted = true;
+      onPulse?.();
+    }
     const smooth = t * t * t * (t * (t * 6 - 15) + 10);
-    // Wave finishes ascending at t=0.58 (~3.1s) so the viewer admires the refined sculpture longer
-    const waveT = Math.min(1, t / 0.58);
-    mat.uniforms.prestigeWave.value = waveT;
-    // Ultra-subtle gallery push-in (950 -> 915) for calm depth without close-up texture softness
-    camera.position.z = 950 - 35 * smooth;
+    mat.uniforms.prestigeWave.value = t;
+    camera.position.set(0, 4 * (1 - smooth), 710 + (748 - 710) * smooth);
+    camera.lookAt(0, -4, 0);
     if (model) {
       model.rotation.y = -0.18 + (0.16 - -0.18) * smooth;
     }
@@ -830,6 +828,7 @@ export function renderTierUpgradeReveal(
           finishOnce();
           return;
         }
+        onPulse?.();
         reducedTimer = window.setTimeout(finishOnce, 3200);
         return;
       }
@@ -971,13 +970,6 @@ export function renderAtlas(
   return outCol / (1.0 + max(outCol - 0.90, 0.0) * 0.4);
  }
 
- vec3 prestigeWaveTint(float tier) {
-  if (tier >= 3.5) return vec3(1.00, 0.86, 0.44); // Gold
-  if (tier >= 2.5) return vec3(0.88, 0.92, 0.98); // Silber
-  if (tier >= 1.5) return vec3(0.90, 0.68, 0.44); // Bronze
-  return vec3(0.80, 0.84, 0.90);                  // Quarz
- }
-
  void main(){
   vec3 n = normalize(normalV);
 
@@ -1030,16 +1022,14 @@ export function renderAtlas(
   surface += mix(vec3(0.46, 0.50, 0.56), baseTint * 1.9, 0.48) * (fresnel * rimGain + backRim * (rimGain * 0.5));
 
   // 5-Stufen-Skulptur: echte brüchige Voronoi-Risse, aus denen Quarz/Silber/Bronze/Gold schimmert
-  float waveY = mix(-1.05, 1.05, clamp(prestigeWave, 0.0, 1.0));
-  float activeTier = prestigeWave >= 0.0
-    ? mix(prevPrestige, prestige, smoothstep(waveY + 0.09, waveY - 0.09, vObjPos.y))
-    : prestige;
+  float pulse = prestigeWave < 0.0 ? 0.0 : smoothstep(0.0, 0.20, prestigeWave) * (1.0 - smoothstep(0.28, 0.90, prestigeWave));
+  float activeTier = prestigeWave < 0.0 ? prestige : mix(prevPrestige, prestige, smoothstep(0.12, 0.54, prestigeWave));
   float heatDamp = 1.0 - smoothstep(0.04, 0.55, mix(vVolCoverage, vRecCoverage, mode)) * 0.80;
 
   surface = applyPrestigeFinish(
     surface, vObjPos, grainN, keyDir, rimDir,
     stoneFine, keyWrap, facing, fresnel, roughSpec, backRim,
-    activeTier, heatDamp, veinIntensity
+    activeTier, heatDamp, veinIntensity, pulse
   );
 
   // Soft contrast curve on the dark basalt base (keeps sculpted stone identical)
@@ -1055,15 +1045,6 @@ export function renderAtlas(
    recoverySurf = applyRecovery(surface, vRecHeat / vRecCoverage, vRecCoverage, keyWrap, facing, fresnel);
   }
   surface = mix(thermalSurf, recoverySurf, mode);
-
-  // Einmalige metallische Aufstiegs-Welle von unten nach oben (d*d statt pow(neg, 2.0) für iOS Metal)
-  if (prestigeWave >= 0.0 && prestigeWave <= 1.0) {
-    float dyWave = (vObjPos.y - waveY) / 0.09;
-    float waveBand = exp(-(dyWave * dyWave));
-    float waveEnv = smoothstep(0.0, 0.12, prestigeWave) * (1.0 - smoothstep(0.84, 1.0, prestigeWave));
-    vec3 wCol = prestigeWaveTint(prestige);
-    surface += wCol * waveBand * waveEnv * (0.34 + 0.52 * fresnel + 0.25 * keyWrap);
-  }
 
   gl_FragColor = vec4(surface, 1.0);
   #include <colorspace_fragment>

@@ -11,7 +11,7 @@ import {
   symmetry,
 } from './dashboardData';
 import { SEED_EXERCISES } from '../../db/seedPlanV2';
-import { recoveryBand, summarize, type Region } from '../../../shared/atlas/data';
+import { chestBreakdown, recoveryBand, summarize, type Region } from '../../../shared/atlas/data';
 import type { WorkoutLog } from '../../types/training';
 const ex = SEED_EXERCISES[0];
 const exercises = new Map([[ex.id, ex]]);
@@ -44,6 +44,26 @@ function session(offset: number, id: string, score = 50): WorkoutLog {
   };
 }
 describe('Produktverlauf', () => {
+  it('ordnet Brustübungen aus dem Katalog anhand ihres Schwerpunkts zu, ohne Sätze doppelt zu zählen', () => {
+    const catalog = new Map(SEED_EXERCISES.map((exercise) => [exercise.id, exercise]));
+    const log = session(0, 'chest');
+    log.entries = ['incline_chest_press', 'flat_db_press', 'assisted_dips', 'low_to_high_cable_fly'].map((id) => {
+      const exercise = catalog.get(id)!;
+      return { ...log.entries[0], exerciseId: id, exerciseName: exercise.name, primaryMuscle: exercise.primaryMuscle };
+    });
+    const summary = dashboardData([log], catalog, now, 7).summary;
+    const chest = summary.rows.find((row) => row.id === 'chest')!;
+    expect(chest.sets).toBe(4);
+    expect(chestBreakdown(chest.direct).map(({ section, sets }) => ({ section, sets }))).toEqual([
+      { section: 'upper', sets: 2 }, { section: 'middle', sets: 1 }, { section: 'lower', sets: 1 },
+    ]);
+  });
+
+  it('zeigt fehlende und nicht eindeutig zuordenbare Brust-Schwerpunkte separat', () => {
+    const chest = summarize([{ day: now, entries: [{ main: 'chest', name: 'Spezialübung', sets: 3 }] }]).rows.find((row) => row.id === 'chest')!;
+    expect(chestBreakdown(chest.direct).map(({ sets }) => sets)).toEqual([0, 0, 0, 3]);
+  });
+
   it.each([7, 28, 90] as const)('filtert %i lokale Tage ohne Vorgriff', (period) => {
     const d = dashboardData(
       [0, period - 1, period, -1].map((n) => session(n, String(n))),

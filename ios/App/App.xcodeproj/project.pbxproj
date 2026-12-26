@@ -7,6 +7,7 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		B85200000000000000000002 /* TextureHapticsPlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = B85200000000000000000001 /* TextureHapticsPlugin.swift */; };
 		A7400000000000000000000B /* WorkoutActivityAttributes.swift in Sources */ = {isa = PBXBuildFile; fileRef = A74000000000000000000001 /* WorkoutActivityAttributes.swift */; };
 		A7400000000000000000000C /* WorkoutActivityAttributes.swift in Sources */ = {isa = PBXBuildFile; fileRef = A74000000000000000000001 /* WorkoutActivityAttributes.swift */; };
 		A7400000000000000000000D /* WorkoutLiveActivityPlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = A74000000000000000000002 /* WorkoutLiveActivityPlugin.swift */; };
@@ -52,6 +53,7 @@
 /* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
+		B85200000000000000000001 /* TextureHapticsPlugin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TextureHapticsPlugin.swift; sourceTree = "<group>"; };
 		A74000000000000000000001 /* WorkoutActivityAttributes.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkoutActivityAttributes.swift; sourceTree = "<group>"; };
 		A74000000000000000000002 /* WorkoutLiveActivityPlugin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkoutLiveActivityPlugin.swift; sourceTree = "<group>"; };
 		A74000000000000000000003 /* WorkoutActivityWidget.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkoutActivityWidget.swift; sourceTree = "<group>"; };
@@ -135,6 +137,7 @@
 			children = (
 				9575E846302683BC004C1ED7 /* CapacitorView.swift */,
 				A74000000000000000000002 /* WorkoutLiveActivityPlugin.swift */,
+				B85200000000000000000001 /* TextureHapticsPlugin.swift */,
 				9575E844302683A6004C1ED7 /* App.swift */,
 				50379B222058CBB4000EE86E /* capacitor.config.json */,
 				504EC3071FED79650016851F /* AppDelegate.swift */,
@@ -273,6 +276,7 @@
 				9575E847302683C1004C1ED7 /* CapacitorView.swift in Sources */,
 				A7400000000000000000000B /* WorkoutActivityAttributes.swift in Sources */,
 				A7400000000000000000000D /* WorkoutLiveActivityPlugin.swift in Sources */,
+				B85200000000000000000002 /* TextureHapticsPlugin.swift in Sources */,
 				9575E849302683D7004C1ED7 /* SceneDelegate.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;

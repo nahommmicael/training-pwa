@@ -55,7 +55,7 @@ export const FloatingRestTimer: React.FC<FloatingRestTimerProps> = ({
       if (remMs === 0 && chimedEndsAtRef.current !== timer.endsAt) {
         chimedEndsAtRef.current = timer.endsAt;
         playTimerChime(soundEnabled, soundVolume);
-        haptics.restTimerDone();
+        if (Date.now() - timer.endsAt <= 1000) haptics.restTimerDone();
       }
       if (remMs > 0) {
         frameId = window.requestAnimationFrame(update);
@@ -210,7 +210,7 @@ export const FloatingRestTimer: React.FC<FloatingRestTimerProps> = ({
                   type="button"
                   onClick={() => {
                     unlockAudio();
-                    haptics.stepperTick();
+                    haptics.detent();
                     onAdjustSeconds(-15);
                   }}
                   className="h-8 px-2.5 rounded-full bg-white/[0.07] border border-white/[0.09] text-[12px] font-medium text-white tabular-nums active:bg-white/[0.16]"
@@ -221,7 +221,7 @@ export const FloatingRestTimer: React.FC<FloatingRestTimerProps> = ({
                   type="button"
                   onClick={() => {
                     unlockAudio();
-                    haptics.stepperTick();
+                    haptics.detent();
                     onAdjustSeconds(15);
                   }}
                   className="h-8 px-2.5 rounded-full bg-white/[0.07] border border-white/[0.09] text-[12px] font-medium text-white tabular-nums active:bg-white/[0.16]"
@@ -232,7 +232,10 @@ export const FloatingRestTimer: React.FC<FloatingRestTimerProps> = ({
             )}
             <button
               type="button"
-              onClick={onDismiss}
+              onClick={() => {
+                if (!isDone) haptics.detent();
+                onDismiss();
+              }}
               aria-label={m.restTimer.closeTimer}
               className="flex h-8 w-8 items-center justify-center rounded-full bg-white/[0.07] border border-white/[0.09] text-ink-secondary active:bg-white/[0.16]"
             >

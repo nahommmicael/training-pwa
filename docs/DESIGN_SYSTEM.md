@@ -53,7 +53,15 @@ Dokumentiert das **bestehende visuelle System** der Haupt-App (`tailwind.config.
 - **Bestehende Animationen:** Bottom-Sheet-Slide (`animate-sheet`), Backdrop-Fade (`animate-backdrop`), Rest-Timer-Eingang & Completion-Glow (`animate-timer-in`, `animate-timer-done`), Satz-Abhak-Pop/Ripple/Stroke-Draw/Light-Sweep (`animate-check-pop`, `animate-check-ripple`, `animate-stroke-draw`, `animate-set-sweep`), mechanischer Zahlen-Bump (`animate-bump-up`/`down`), PR-Sparkle & Shimmer (`animate-sparkle-dot`, `shimmer-badge`), sanfte Karten-Kaskade (`cascade-1..4`).
 - **Barrierefreiheit:** Vollständiger `@media (prefers-reduced-motion: reduce)`-Block vorhanden.
 
+- **Muskelatlas (Paket 5):** Im regulären Atlas bleiben beide Modelle beim Tab-Wechsel statisch. Prestige-Aufstiege nutzen einen Goldpuls entlang der vorhandenen Steinadern; die große Inszenierung übernimmt die Kameraführung und Atmosphäre des Onboardings. Brust bleibt eine zusammenhängende Mesh-Region, die Übungsschwerpunkte sieht man im Detail-Sheet anhand der direkten Sätze.
+
 ## 7. Experimentelle Design-Richtung (Nur im Design-Labor `?lab=v3`)
 - Noch **nicht** Teil der Haupt-App (`src/components/lab/DesignLabV3View.tsx`).
 - Testet einen dunklen, domain-warped Stein-/Marmor-Hintergrund (Platin-Schiefer + dezenter Champagner-Quarz-Ton) unter GPU-basierten SVG-Glasfiltern (`Riffelglas`, `Liquid Lens`, `Antikglas`, `Matt-Kristall`) und kinetischen Übergängen.
 - **Nutzerpräferenz (aus Chat):** Schlichtes Apple-Layout & originaler `ActivityRing` sollen bleiben; kein Glanzstreifen am oberen Kartenrand; keine unruhigen Kreuz-Linien im Marmor; noch nicht final abgenommen.
+
+- **Cardio-Sheet:** Alle 12 Geräte stehen in einer horizontalen Bilderleiste mit ausgewähltem Gerätenamen. Dauer bzw. Intervallparameter und optionale Belastung sind gruppiert. Die Zusammenfassung mit geschätzter Belastung und die Aktionen stehen außerhalb des scrollbaren Inhalts im sicheren unteren Bereich des ModalSheet.
+
+- **Signature-Haptik:** `TextureHapticsPlugin.swift` bündelt Sand-Textur, Stein-Klick, Gold-Puls, Workout-/PR-Doppelimpuls und Pausen-Ende. Nur bestätigte Schlüsselmomente verwenden diese Presets. Der zentrale Haptikschalter, Vordergrundprüfung und bestehende Capacitor-Fallbacks gelten weiterhin. Gold-Puls startet am sichtbaren Anstieg der Level-up-Animation und lässt sich beim Überspringen abbrechen.
+
+- **Haptik-Audit:** Die Signatur-Presets nutzen abgestufte Intensitätskurven und differenzierte Transients. Ein kurzer `detent` markiert Muskel- und Geräteauswahl, Atlas-Einrasten sowie gezielte Satzpausenänderungen. Gold-Puls und laufende Signaturmuster haben Vorrang vor Mikroimpulsen. Gespeicherte Planänderungen erhalten einen Stein-Klick. Die Symmetrie-Karte zeigt den Zeitraum im Header und öffnet die Berechnungserklärung über ein Info-Sheet.
