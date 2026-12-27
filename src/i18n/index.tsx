@@ -1,3 +1,4 @@
+import { formatDisplayWeight, formatLocalizedNumber, toDisplayWeight, type MassUnit } from '../engine/weightUnits';
 import React, { createContext, useContext, useEffect, useMemo } from 'react';
 import type { CircumferenceKey, MuscleGroup } from '../types/training';
 import { de, type Messages } from './de';
@@ -63,19 +64,28 @@ export function formatLocaleDate(
 interface I18nContextValue {
   language: AppLanguage;
   locale: string;
+  massUnit: MassUnit;
+  weightText: (kg: number) => string;
+  numberText: (value: number, maxDigits?: number, minDigits?: number) => string;
+  displayWeight: (kg: number) => number;
   m: Messages;
 }
 
 const I18nContext = createContext<I18nContextValue>({
   language: 'de',
   locale: 'de-DE',
+  massUnit: 'kg',
+  weightText: kg => formatDisplayWeight(kg),
+  numberText: (value, maxDigits, minDigits) => formatLocalizedNumber(value, 'de', maxDigits, minDigits),
+  displayWeight: kg => kg,
   m: de,
 });
 
 export const I18nProvider: React.FC<{
   language?: AppLanguage;
+  weightUnit?: MassUnit;
   children: React.ReactNode;
-}> = ({ language, children }) => {
+}> = ({ language, weightUnit = 'kg', children }) => {
   const resolved = resolveLanguage(language);
 
   useEffect(() => {
@@ -88,9 +98,13 @@ export const I18nProvider: React.FC<{
     () => ({
       language: resolved,
       locale: LOCALE_BY_LANGUAGE[resolved],
+      massUnit: weightUnit,
+      weightText: kg => formatDisplayWeight(kg, weightUnit, resolved),
+      numberText: (value, maxDigits, minDigits) => formatLocalizedNumber(value, resolved, maxDigits, minDigits),
+      displayWeight: kg => toDisplayWeight(kg, weightUnit),
       m: DICTIONARIES[resolved],
     }),
-    [resolved],
+    [resolved, weightUnit],
   );
 
   return <I18nContext.Provider value={value}>{children}</I18nContext.Provider>;

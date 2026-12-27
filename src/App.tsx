@@ -1,6 +1,21 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { PrivacyGate, useConsentLanguage } from './components/Privacy';
+import { isWorking } from './engine/setDetails';
+import { WeightProvider } from './components/WeightProvider';
+import { initializeAppData, observeNativeBackup } from './db/nativeBackup';
+import {
+  createTierHighlightRecord,
+  parseTierHighlight,
+  tierHighlightStorageKey,
+} from './engine/tierHighlight';
+import {
+  persistActiveWorkoutAtomic,
+  persistAppPreference,
+} from './db/sqliteStorage';
+import { syncSupplementNotifications } from './engine/supplements';
+import { profileRows } from './components/progress/dashboardData';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
-import { DEFAULT_SETTINGS, db, ensureSeeded } from './db/database';
+import { DEFAULT_SETTINGS, db } from './db/database';
 import {
   finishActiveWorkout,
   getHistoryForExercise,
@@ -23,7 +38,6 @@ import {
 } from './components/workout/WorkoutSummaryModal';
 import { ProgressView } from './components/progress/ProgressView';
 import { PlanAndDataView } from './components/plan/PlanAndDataView';
-import { DesignLabV3View } from './components/lab/DesignLabV3View';
 import { OnboardingFlow, OnboardingRevealOverlay } from './components/onboarding/OnboardingFlow';
 import { TierUpgradeOverlay } from './components/ui/TierUpgradeOverlay';
 import {
@@ -36,24 +50,32 @@ import {
   type PreviewAtlasMode,
   type PreviewBodyModel,
   type PreviewLoadPreset,
+  type PreviewHealthMode,
 } from './config/previewFlags';
 import { shouldShowInitialOnboarding } from './db/onboardingCommit';
+import { KeyboardUX } from './components/ui/KeyboardUX';
 import { I18nProvider } from './i18n';
 import { AuthProvider, useAuth } from './cloud/AuthContext';
 import { markLocalStateDirty } from './cloud/syncEngine';
 import {
   cancelRestTimerNotification,
   configureNativeStatusBar,
+  hapticNotification,
   haptics,
   isNativeIos,
   registerRestTimerActionListener,
   scheduleRestTimerNotification,
   setHapticsEnabled,
 } from './engine/nativeBridge';
+import {
+  buildWorkoutActivity,
+  syncWorkoutActivity,
+  type CardioActivityState,
+} from './engine/workoutLiveActivity';
 import { localizeExerciseName } from './i18n';
 import { scrollAppToTop } from './engine/scroll';
+import { useTrainingReminders } from './engine/useTrainingReminders';
 import { useWorkoutLiveActivity } from './engine/useWorkoutLiveActivity';
-import type { CardioActivityState } from './engine/workoutLiveActivity';
 import {
   StoneAppBackground,
   StoneThemeSheet,
@@ -79,12 +101,9 @@ function AppInner() {
   const [workoutMinimized, setWorkoutMinimized] = useState(false);
   const [cardioActivity, setCardioActivity] = useState<CardioActivityState | null>(null);
   const [onboardingMode, setOnboardingMode] = useState<'closed' | 'manual' | 'preview'>('closed');
-  const [designLabOpen, setDesignLabOpen] = useState<boolean>(() => {
-    if (typeof window === 'undefined') return false;
-    return new URLSearchParams(window.location.search).get('lab') === 'v3';
-  });
   const [devPrestigeTier, setDevPrestigeTierState] = useState<number | null>(() => {
     try {
+      if (import.meta.env.VITE_ENABLE_SANDBOX !== 'true') return null;
       const raw = sessionStorage.getItem('dev-prestige-tier');
       if (raw === null || raw === '') return null;
       const n = Number(raw);
@@ -97,6 +116,7 @@ function AppInner() {
   const [devDemoMode, setDevDemoMode] = useState<DemoProfileKind>('real');
   const [devVeinIntensity, setDevVeinIntensityState] = useState<number>(() => {
     try {
+      if (import.meta.env.VITE_ENABLE_SANDBOX !== 'true') return 0.25;
       const raw = sessionStorage.getItem('dev-vein-intensity-v3');
       const n = raw != null ? Number(raw) : NaN;
       return Number.isFinite(n) ? Math.max(0, Math.min(1, n)) : 0.25;
@@ -106,6 +126,7 @@ function AppInner() {
   });
   const [devSurfaceRoughness, setDevSurfaceRoughnessState] = useState<number>(() => {
     try {
+      if (import.meta.env.VITE_ENABLE_SANDBOX !== 'true') return 0.5;
       const raw = sessionStorage.getItem('dev-surface-roughness');
       const n = raw != null ? Number(raw) : NaN;
       return Number.isFinite(n) ? Math.max(0, Math.min(1, n)) : 0.5;
@@ -115,6 +136,7 @@ function AppInner() {
   });
   const [devSurfaceContrast, setDevSurfaceContrastState] = useState<number>(() => {
     try {
+      if (import.meta.env.VITE_ENABLE_SANDBOX !== 'true') return 1.0;
       const raw = sessionStorage.getItem('dev-surface-contrast-v2');
       const n = raw != null ? Number(raw) : NaN;
       return Number.isFinite(n) ? Math.max(0, Math.min(1, n)) : 1.0;
@@ -128,10 +150,14 @@ function AppInner() {
     toTier: number;
     fromLabel: string;
     toLabel: string;
+    preview?: boolean;
+    profile?: string;
   } | null>(null);
   const [previewBodyModel, setPreviewBodyModel] = useState<PreviewBodyModel>('auto');
   const [previewAtlasMode, setPreviewAtlasMode] = useState<PreviewAtlasMode>('auto');
   const [previewLoadPreset, setPreviewLoadPreset] = useState<PreviewLoadPreset>('auto');
+  const [healthPreviewMode, setHealthPreviewMode] = useState<PreviewHealthMode>('off');
+  const [chooseLowSleep, setChooseLowSleep] = useState(false);
 
   const hasAnyPreviewOverride =
     PREVIEW_SANDBOX_ENABLED &&
@@ -140,11 +166,13 @@ function AppInner() {
       previewBodyModel !== 'auto' ||
       previewAtlasMode !== 'auto' ||
       previewLoadPreset !== 'auto' ||
+      healthPreviewMode !== 'off' ||
       Math.abs(devVeinIntensity - 0.25) > 0.001 ||
       Math.abs(devSurfaceRoughness - 0.5) > 0.001 ||
       Math.abs(devSurfaceContrast - 1.0) > 0.001);
 
   const handleResetPreview = useCallback(() => {
+    if (import.meta.env.VITE_ENABLE_SANDBOX !== 'true') return;
     setDevDemoMode('real');
     setDevPrestigeTierState(null);
     try {
@@ -155,6 +183,7 @@ function AppInner() {
     setPreviewBodyModel('auto');
     setPreviewAtlasMode('auto');
     setPreviewLoadPreset('auto');
+    setHealthPreviewMode('off');
     setDevVeinIntensityState(0.25);
     setDevSurfaceRoughnessState(0.5);
     setDevSurfaceContrastState(1.0);
@@ -168,6 +197,7 @@ function AppInner() {
   }, []);
 
   const setDevVeinIntensity = useCallback((value: number) => {
+    if (import.meta.env.VITE_ENABLE_SANDBOX !== 'true') return;
     const clamped = Math.max(0, Math.min(1, value));
     setDevVeinIntensityState(clamped);
     try {
@@ -178,6 +208,7 @@ function AppInner() {
   }, []);
 
   const setDevSurfaceRoughness = useCallback((value: number) => {
+    if (import.meta.env.VITE_ENABLE_SANDBOX !== 'true') return;
     const clamped = Math.max(0, Math.min(1, value));
     setDevSurfaceRoughnessState(clamped);
     try {
@@ -188,6 +219,7 @@ function AppInner() {
   }, []);
 
   const setDevSurfaceContrast = useCallback((value: number) => {
+    if (import.meta.env.VITE_ENABLE_SANDBOX !== 'true') return;
     const clamped = Math.max(0, Math.min(1, value));
     setDevSurfaceContrastState(clamped);
     try {
@@ -198,6 +230,7 @@ function AppInner() {
   }, []);
 
   const setDevPrestigeTier = useCallback((tier: number | null) => {
+    if (import.meta.env.VITE_ENABLE_SANDBOX !== 'true') return;
     setDevPrestigeTierState(tier);
     try {
       if (tier === null) sessionStorage.removeItem('dev-prestige-tier');
@@ -213,19 +246,30 @@ function AppInner() {
   }, [stone]);
 
   useEffect(() => {
-    void ensureSeeded().then(() => setSeeded(true));
+    void initializeAppData().then(() => setSeeded(true));
     void configureNativeStatusBar();
   }, []);
 
-  const exercises = useLiveQuery(() => db.exercises.toArray(), [seeded]) ?? [];
-  const templates = useLiveQuery(() => db.templates.toArray(), [seeded]) ?? [];
+  const rawExercises = useLiveQuery(() => db.exercises.toArray(), [seeded]);
+  const rawTemplates = useLiveQuery(() => db.templates.toArray(), [seeded]);
+  const exercises = rawExercises ?? [];
+  const templates = rawTemplates ?? [];
   const activeWorkout = useLiveQuery(async () => (await db.activeWorkout.get('current')) ?? null, [seeded]);
   const rawLogs = useLiveQuery(() => db.workoutLogs.toArray(), [seeded]);
   const rawBodyMetrics = useLiveQuery(() => db.bodyMetrics.toArray(), [seeded]);
   const logs = rawLogs ?? [];
   const bodyMetrics = rawBodyMetrics ?? [];
-  const settings =
-    useLiveQuery(() => db.settings.get('app'), [seeded]) ?? DEFAULT_SETTINGS;
+  const rawSettings = useLiveQuery(() => db.settings.get('app'), [seeded]);
+  const consentLanguage = useConsentLanguage();
+  const settings = useMemo(() => {
+    const saved = rawSettings ?? DEFAULT_SETTINGS;
+    return saved.language ? saved : { ...saved, language: consentLanguage };
+  }, [rawSettings, consentLanguage]);
+  useEffect(() => { if (seeded) return observeNativeBackup(); }, [seeded]);
+  const supplementSchedule = JSON.stringify(settings.supplementRoutine?.items.map(({ takenDate, ...item }) => item) ?? []);
+  useEffect(() => {
+    if (seeded) void syncSupplementNotifications(false, settings.language ?? 'de');
+  }, [seeded, supplementSchedule, settings.language]);
   const activeProfile = useLiveQuery(
     async () => {
       if (!seeded) return undefined;
@@ -248,6 +292,12 @@ function AppInner() {
     for (const ex of exercises) map.set(ex.id, ex);
     return map;
   }, [exercises]);
+
+  const trainingReminders = useTrainingReminders({
+    ready: seeded && rawSettings !== undefined && rawLogs !== undefined &&
+      rawTemplates !== undefined && rawExercises !== undefined && activeWorkout !== undefined,
+    settings, templates, logs, exercisesMap, hasActiveWorkout,
+  });
 
   useWorkoutLiveActivity(seeded, activeWorkout, exercisesMap, settings.language ?? 'de', cardioActivity);
 
@@ -303,14 +353,26 @@ function AppInner() {
       const exName =
         current.restTimer?.exerciseName ??
         (ex ? (await db.exercises.get(ex.exerciseId))?.name ?? '' : '');
-      await db.activeWorkout.put({
+      const updatedActive = {
         ...current,
         restTimer: {
           endsAt: nextEndsAt,
           durationSec: (current.restTimer?.durationSec ?? 0) + 30,
           exerciseName: exName,
         },
-      });
+      };
+      await db.activeWorkout.put(updatedActive);
+      await persistActiveWorkoutAtomic(updatedActive);
+      // Immediately push +30s update to Live Activity / Dynamic Island even if React is suspended in background.
+      const [allEx, appSettings] = await Promise.all([
+        db.exercises.toArray(),
+        db.settings.get('app'),
+      ]);
+      const exMap = new Map(allEx.map((item) => [item.id, item]));
+      await syncWorkoutActivity(
+        buildWorkoutActivity(updatedActive, exMap, appSettings?.language ?? 'de', null),
+        true,
+      );
     }).then((fn) => {
       cleanup = fn;
     });
@@ -438,7 +500,7 @@ function AppInner() {
           };
       await db.profiles.put(updatedProfile);
       if (settings.activeProfileId !== profileId) {
-        await db.settings.put({ ...settings, activeProfileId: profileId });
+        await db.settings.update('app', { activeProfileId: profileId });
       }
       try {
         const key = `progress-options:${profileId}`;
@@ -464,7 +526,7 @@ function AppInner() {
         Date.now(),
         activeWorkout.restTimer.endsAt + deltaSec * 1000,
       );
-      await db.activeWorkout.put({
+      const updatedActive = {
         ...activeWorkout,
         restTimer: {
           ...activeWorkout.restTimer,
@@ -474,29 +536,46 @@ function AppInner() {
             activeWorkout.restTimer.durationSec + deltaSec,
           ),
         },
-      });
+      };
+      await db.activeWorkout.put(updatedActive);
+      await persistActiveWorkoutAtomic(updatedActive);
+      // Immediately push +30s update to Live Activity / Dynamic Island even if React is suspended in background.
+      const [allEx, appSettings] = await Promise.all([
+        db.exercises.toArray(),
+        db.settings.get('app'),
+      ]);
+      const exMap = new Map(allEx.map((item) => [item.id, item]));
+      await syncWorkoutActivity(
+        buildWorkoutActivity(updatedActive, exMap, appSettings?.language ?? 'de', null),
+        true,
+      );
     },
     [activeWorkout],
   );
 
   const handleDismissTimer = useCallback(async () => {
     if (!activeWorkout?.restTimer) return;
-    await db.activeWorkout.put({
+    const updatedActive = {
       ...activeWorkout,
       restTimer: null,
-    });
+    };
+    await db.activeWorkout.put(updatedActive);
+    await persistActiveWorkoutAtomic(updatedActive);
   }, [activeWorkout]);
 
   const handleToggleSound = useCallback(async () => {
-    await db.settings.put({
-      ...settings,
-      soundEnabled: !settings.soundEnabled,
-    });
+    await db.settings.update('app', { soundEnabled: !settings.soundEnabled });
   }, [settings]);
 
   const handleFinishWorkout = useCallback(async () => {
     if (!activeWorkout) return;
-    const beforeLevels = calculateMuscleGroupLevels(logs, exercises, userBodyweightKg, female, bodyForm);
+    const tierProfile = activeWorkout.profileId ?? progressProfile;
+    const includeLegacy = profileIds?.length === 1 && profileIds[0] === tierProfile;
+    const tierLogs = profileRows(logs, tierProfile, includeLegacy);
+    const tierOwner = tierProfile ? await db.profiles.get(tierProfile) : undefined;
+    const tierForm = tierOwner?.bodyForm ?? bodyForm;
+    const tierWeight = getLatestUserBodyweightKg(profileRows(bodyMetrics, tierProfile, includeLegacy), tierForm);
+    const beforeLevels = calculateMuscleGroupLevels(tierLogs, exercises, tierWeight, tierForm === 'female', tierForm);
     const res = await finishActiveWorkout({
       active: activeWorkout,
       exercisesMap,
@@ -505,7 +584,7 @@ function AppInner() {
       settings,
       userBodyweightKg,
     });
-    const hasStrength = res.log.entries.length > 0;
+    const hasStrength = res.log.totalSets > 0;
     const hasCardio = (res.log.cardioEntries?.length ?? 0) > 0;
     if (hasStrength || hasCardio) {
       const comparison = hasStrength
@@ -528,7 +607,7 @@ function AppInner() {
         if (!prevEntry) continue;
         const isAssisted = ex?.weightUnit === 'assisted';
 
-        entry.sets.forEach((s, idx) => {
+        entry.sets.filter(isWorking).forEach((s, idx) => {
           const prevSet = prevEntry.sets[idx];
           if (!prevSet) return;
           const loadBetter = isAssisted
@@ -566,7 +645,7 @@ function AppInner() {
         Math.max(1, Math.min(3, weekTarget)),
       );
       const afterLevels = hasStrength
-        ? calculateMuscleGroupLevels(nextLogs, exercises, userBodyweightKg, female, bodyForm)
+        ? calculateMuscleGroupLevels([...tierLogs, res.log], exercises, tierWeight, tierForm === 'female', tierForm)
         : beforeLevels;
       // Nur bei bereits eingestuften Nutzern einen echten Aufstieg auslösen (Tag-1-Einstufung ohne künstliches "Einsteiger → ...").
       const tierUp =
@@ -589,11 +668,15 @@ function AppInner() {
         weekCompletedCount: weekStats.currentWeekCount,
         weekTarget,
         ghostWinsCount,
+        currentTierIndex: afterLevels.ratedGroupsCount > 0 ? afterLevels.overallTier.index : 0,
+        ratedGroupsCount: afterLevels.ratedGroupsCount,
         tierUp: tierUp
           ? {
               fromLabel: tierUp.fromLabel,
               toLabel: tierUp.toLabel,
               tierIndex: tierUp.tierIndex,
+              fromTierIndex: tierUp.fromTierIndex,
+              profile: tierProfile,
             }
           : undefined,
       });
@@ -604,11 +687,34 @@ function AppInner() {
     }
     markLocalStateDirty();
     void syncNow();
-  }, [activeWorkout, exercises, exercisesMap, logs, templates, settings, userBodyweightKg, female, syncNow]);
+  }, [activeWorkout, exercises, exercisesMap, logs, templates, settings, userBodyweightKg, female, bodyForm, bodyMetrics, progressProfile, profileIds, syncNow]);
 
   const handleDiscardWorkout = useCallback(async () => {
+    hapticNotification('warning');
     await db.activeWorkout.delete('current');
+    await persistActiveWorkoutAtomic(null);
   }, []);
+
+  const scrollContainerRef = useRef<HTMLDivElement>(null);
+  const statusbarShieldRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    const scroller = scrollContainerRef.current;
+    const shield = statusbarShieldRef.current;
+    if (!scroller || !shield) return;
+    const sync = () => {
+      if (scroller.scrollTop > 8) {
+        shield.setAttribute('data-scrolled', 'true');
+      } else {
+        shield.removeAttribute('data-scrolled');
+      }
+    };
+    sync();
+    scroller.addEventListener('scroll', sync, { passive: true });
+    return () => {
+      scroller.removeEventListener('scroll', sync);
+    };
+  }, [seeded, showOnboarding, activeTab, isActiveWorkoutScreen]);
 
   if (!seeded) {
     return (
@@ -618,39 +724,27 @@ function AppInner() {
     );
   }
 
-  if (designLabOpen) {
-    return (
-      <DesignLabV3View
-        templates={templates}
-        exercisesMap={exercisesMap}
-        logs={logs}
-        bodyMetrics={bodyMetrics}
-        settings={settings}
-        onExitLab={() => {
-          if (typeof window !== 'undefined' && window.location.search.includes('lab=v3')) {
-            const url = new URL(window.location.href);
-            url.searchParams.delete('lab');
-            window.history.replaceState({}, '', url.toString());
-          }
-          setDesignLabOpen(false);
-        }}
-      />
-    );
-  }
-
   return (
-    <I18nProvider language={settings.language}>
+    <I18nProvider language={settings.language} weightUnit={settings.weightUnit}>
+      <KeyboardUX />
+      <WeightProvider profile={demoPreview || onboardingMode === 'preview' ? undefined : progressProfile ?? 'local'}>
       <div
         data-stone={stone}
+        data-app-shell
         className={`relative isolate h-[100dvh] overflow-hidden text-white ${
           isActiveWorkoutScreen ? 'workout-mode-background' : 'bg-[#08090c]'
         }`}
       >
       <StoneAppBackground visible={!isActiveWorkoutScreen} stone={stone} />
+      <div ref={statusbarShieldRef} aria-hidden="true" className="app-statusbar-shield" />
 
       <div
+        ref={scrollContainerRef}
         data-app-scroll
-        className={`app-scroll-container relative z-10 ${isActiveWorkoutScreen && !showOnboarding ? 'workout-glass-context' : 'app-glass-context'}`}
+        data-tab-clearance={!showOnboarding && !hasActiveWorkout ? 'true' : undefined}
+        data-progress-tab={!showOnboarding && activeTab === 'progress' ? 'true' : undefined}
+        data-training-home={!showOnboarding && activeTab === 'training' && !hasActiveWorkout ? 'true' : undefined}
+        className={`app-scroll-container no-scrollbar relative z-10 ${isActiveWorkoutScreen && !showOnboarding ? 'workout-glass-context' : 'app-glass-context'}`}
       >
         {showOnboarding ? (
           <OnboardingFlow
@@ -668,6 +762,7 @@ function AppInner() {
               if (!wasPreview) setActiveTab('training');
             }}
             onDismiss={() => setOnboardingMode('closed')}
+            onKeepOpen={() => { if (onboardingMode === 'closed') setOnboardingMode('manual'); }}
           />
         ) : (
           <>
@@ -692,7 +787,8 @@ function AppInner() {
                   templates={templates}
                   exercisesMap={exercisesMap}
                   logs={demoPreview ? demoPreview.logs : logs}
-                  bodyMetrics={demoPreview ? demoPreview.metrics : bodyMetrics}
+                  bodyMetrics={demoPreview ? demoPreview.metrics : profileRows(bodyMetrics, progressProfile, (profileIds?.length ?? 0) <= 1)}
+                  previewReadOnly={!!demoPreview}
                   settings={settings}
                   female={
                     devDemoMode === 'female'
@@ -709,6 +805,8 @@ function AppInner() {
                         : bodyForm
                   }
                   activeWorkout={demoPreview ? null : activeWorkout ?? null}
+                  chooseLowSleep={chooseLowSleep}
+                  onLowSleepConsumed={() => setChooseLowSleep(false)}
                   onResumeWorkout={() => setWorkoutMinimized(false)}
                   onCardioActivityChange={isNativeIos() ? setCardioActivity : undefined}
                 />
@@ -730,7 +828,7 @@ function AppInner() {
                 templates={templates}
                 forcedPrestigeTier={PREVIEW_SANDBOX_ENABLED ? devPrestigeTier : null}
                 prestigeWaveTrigger={PREVIEW_SANDBOX_ENABLED ? devPrestigeWaveKey : 0}
-                veinIntensity={devVeinIntensity}
+                veinIntensity={PREVIEW_SANDBOX_ENABLED ? devVeinIntensity : 0.25}
                 surfaceRoughness={PREVIEW_SANDBOX_ENABLED ? devSurfaceRoughness : 0.5}
                 surfaceContrast={PREVIEW_SANDBOX_ENABLED ? devSurfaceContrast : 1.0}
                 demoMode={PREVIEW_SANDBOX_ENABLED ? devDemoMode : 'real'}
@@ -746,6 +844,8 @@ function AppInner() {
                     : undefined
                 }
                 overrideLogs={presetPreviewLogs}
+                healthPreviewMode={PREVIEW_SANDBOX_ENABLED ? healthPreviewMode : 'off'}
+                onChooseLowSleep={!hasActiveWorkout ? () => { setChooseLowSleep(true); setActiveTab('training'); } : undefined}
               />
             )}
 
@@ -755,13 +855,14 @@ function AppInner() {
                 exercises={exercises}
                 exercisesMap={exercisesMap}
                 settings={settings}
+                trainingReminders={trainingReminders}
                 stone={stone}
                 onSelectStone={PREVIEW_SANDBOX_ENABLED ? setStone : undefined}
                 bodyForm={bodyForm}
                 onChangeBodyForm={handleChangeBodyForm}
                 devPrestigeTier={PREVIEW_SANDBOX_ENABLED ? devPrestigeTier : null}
                 onChangeDevPrestigeTier={PREVIEW_SANDBOX_ENABLED ? setDevPrestigeTier : undefined}
-                devVeinIntensity={devVeinIntensity}
+                devVeinIntensity={PREVIEW_SANDBOX_ENABLED ? devVeinIntensity : 0.25}
                 onChangeDevVeinIntensity={setDevVeinIntensity}
                 devSurfaceRoughness={devSurfaceRoughness}
                 onChangeDevSurfaceRoughness={setDevSurfaceRoughness}
@@ -790,6 +891,7 @@ function AppInner() {
                         const labelsEn = ['Beginner', 'Average', 'Intermediate', 'Athletic', 'Elite'];
                         const labels = settings.language === 'en' ? labelsEn : labelsDe;
                         setTierUpgradeAnim({
+                          preview: true,
                           fromTier: prev,
                           toTier: target,
                           fromLabel: labels[prev],
@@ -805,11 +907,12 @@ function AppInner() {
                 previewAtlasMode={previewAtlasMode}
                 onChangePreviewAtlasMode={PREVIEW_SANDBOX_ENABLED ? setPreviewAtlasMode : undefined}
                 previewLoadPreset={previewLoadPreset}
+                healthPreviewMode={PREVIEW_SANDBOX_ENABLED ? healthPreviewMode : 'off'}
+                onChangeHealthPreviewMode={PREVIEW_SANDBOX_ENABLED ? setHealthPreviewMode : undefined}
                 onChangePreviewLoadPreset={PREVIEW_SANDBOX_ENABLED ? setPreviewLoadPreset : undefined}
                 hasAnyPreviewOverride={hasAnyPreviewOverride}
                 onResetPreview={PREVIEW_SANDBOX_ENABLED ? handleResetPreview : undefined}
                 onOpenLook={() => setLookOpen(true)}
-                onOpenDesignLab={() => setDesignLabOpen(true)}
                 onOpenOnboarding={() => setOnboardingMode('manual')}
               />
             )}
@@ -822,7 +925,7 @@ function AppInner() {
           <FloatingRestTimer
             timer={activeWorkout?.restTimer ?? null}
             soundEnabled={settings.soundEnabled}
-            soundVolume={settings.soundVolume ?? 0.75}
+            soundVolume={settings.soundVolume ?? 0.45}
             compactBottom={isActiveWorkoutScreen}
             onAdjustSeconds={handleAdjustRestTimer}
             onDismiss={handleDismissTimer}
@@ -841,12 +944,16 @@ function AppInner() {
 
       <WorkoutSummaryModal
         summary={summary}
+        female={female}
+        stone={stone}
+        exercises={exercisesMap}
         onClose={() => {
           const pendingTierUp = summary?.tierUp;
           setSummary(null);
           if (pendingTierUp) {
             setTierUpgradeAnim({
-              fromTier: Math.max(0, pendingTierUp.tierIndex - 1),
+              profile: pendingTierUp.profile ?? 'local',
+              fromTier: pendingTierUp.fromTierIndex ?? Math.max(0, pendingTierUp.tierIndex - 1),
               toTier: pendingTierUp.tierIndex,
               fromLabel: pendingTierUp.fromLabel,
               toLabel: pendingTierUp.toLabel,
@@ -865,7 +972,7 @@ function AppInner() {
       {tierUpgradeAnim && (
         <TierUpgradeOverlay
           female={
-            previewBodyModel === 'female'
+            !tierUpgradeAnim.preview ? female : previewBodyModel === 'female'
               ? true
               : previewBodyModel === 'male'
                 ? false
@@ -881,23 +988,38 @@ function AppInner() {
           toLabel={tierUpgradeAnim.toLabel}
           isEn={settings.language === 'en'}
           onDone={() => {
-            const targetProfile = progressProfile ?? settings.activeProfileId ?? 'local';
-            const payload = {
-              tier: Math.min(4, Math.max(1, Math.round(tierUpgradeAnim.toTier))),
-              at: Date.now(),
-            };
+            if (tierUpgradeAnim.preview) {
+              setTierUpgradeAnim(null);
+              return;
+            }
+            const targetProfile = tierUpgradeAnim.profile ?? 'local';
+            const storageKey = tierHighlightStorageKey(targetProfile);
+            let existing = null;
             try {
-              localStorage.setItem(
-                `atlas-prestige-highlight:${targetProfile}`,
-                JSON.stringify(payload),
-              );
-              window.dispatchEvent(
-                new CustomEvent('atlas-tier-highlight', {
-                  detail: { profile: targetProfile, ...payload },
-                }),
-              );
+              const raw = localStorage.getItem(storageKey);
+              if (raw) existing = parseTierHighlight(JSON.parse(raw));
             } catch {
               /* ignore */
+            }
+            const payload = createTierHighlightRecord({
+              fromTier: tierUpgradeAnim.fromTier,
+              toTier: tierUpgradeAnim.toTier,
+              now: Date.now(),
+              existing,
+            });
+            if (payload) {
+              const serialized = JSON.stringify(payload);
+              try {
+                localStorage.setItem(storageKey, serialized);
+                void persistAppPreference(storageKey, serialized);
+                window.dispatchEvent(
+                  new CustomEvent('atlas-tier-highlight', {
+                    detail: { profile: targetProfile, ...payload },
+                  }),
+                );
+              } catch {
+                /* ignore */
+              }
             }
             setTierUpgradeAnim(null);
             setActiveTab('progress');
@@ -905,7 +1027,7 @@ function AppInner() {
         />
       )}
 
-      {devRevealOpen && (
+      {PREVIEW_SANDBOX_ENABLED && devRevealOpen && (
         <OnboardingRevealOverlay
           female={
             previewBodyModel === 'female'
@@ -923,15 +1045,18 @@ function AppInner() {
         />
       )}
       </div>
+    </WeightProvider>
     </I18nProvider>
   );
 }
 
 export function App() {
   return (
-    <AuthProvider>
-      <AppInner />
-    </AuthProvider>
+    <PrivacyGate>
+      <AuthProvider>
+        <AppInner />
+      </AuthProvider>
+    </PrivacyGate>
   );
 }
 

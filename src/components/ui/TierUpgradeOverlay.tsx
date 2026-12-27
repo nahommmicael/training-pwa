@@ -1,5 +1,9 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { getStrengthTierFact } from '../../engine/standards';
+import {
+  getStrengthTierFact,
+  getStrengthTierMaterial,
+  getStrengthTierMeta,
+} from '../../engine/standards';
 import { haptics } from '../../engine/haptics';
 
 export interface TierUpgradeOverlayProps {
@@ -11,9 +15,6 @@ export interface TierUpgradeOverlayProps {
   isEn: boolean;
   onDone: () => void;
 }
-
-const MATERIAL_DE = ['Basalt', 'Quarz', 'Bronze', 'Silber', 'Gold'];
-const MATERIAL_EN = ['Basalt', 'Quartz', 'Bronze', 'Silver', 'Gold'];
 
 export const TierUpgradeOverlay: React.FC<TierUpgradeOverlayProps> = ({
   female,
@@ -30,25 +31,11 @@ export const TierUpgradeOverlay: React.FC<TierUpgradeOverlayProps> = ({
   const hapticRef = useRef<{ cancel(): void } | null>(null);
 
   const clampedTo = Math.max(0, Math.min(4, Math.round(toTier)));
-  const material = (isEn ? MATERIAL_EN : MATERIAL_DE)[clampedTo];
+  const tierMeta = getStrengthTierMeta(clampedTo);
+  const material = getStrengthTierMaterial(clampedTo, isEn ? 'en' : 'de');
   const tierFact = getStrengthTierFact(clampedTo, isEn ? 'en' : 'de');
-  const accentColor =
-    clampedTo >= 4
-      ? '#f5cf6a'
-      : clampedTo >= 3
-        ? '#dce6f4'
-        : clampedTo >= 2
-          ? '#dfb07c'
-          : 'var(--app-action)';
-
-  const auraRgb =
-    clampedTo >= 4
-      ? '242, 206, 128'
-      : clampedTo >= 3
-        ? '212, 224, 244'
-        : clampedTo >= 2
-          ? '214, 168, 122'
-          : '188, 204, 228';
+  const accentColor = tierMeta.color;
+  const auraRgb = tierMeta.auraRgb;
 
   const finishImmediately = () => {
     if (doneRef.current) return;

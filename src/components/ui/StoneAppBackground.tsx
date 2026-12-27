@@ -1,3 +1,5 @@
+import { haptics } from '../../engine/haptics';
+import { persistAppPreference } from '../../db/sqliteStorage';
 import React, { useEffect, useRef, useState } from 'react';
 import { Check, ChevronRight } from 'lucide-react';
 import { ModalSheet } from './ModalSheet';
@@ -39,6 +41,7 @@ export function saveStoneTheme(stone: StoneTheme) {
   } catch {
     /* ignore */
   }
+  void persistAppPreference(STORAGE_KEY, stone);
 }
 
 export const StoneAppBackground: React.FC<{ visible: boolean; stone?: StoneTheme }> = ({
@@ -137,7 +140,7 @@ export const StoneThemeSheet: React.FC<{
                 type="button"
                 data-stone={id}
                 aria-pressed={active}
-                onClick={() => onSelect(id)}
+                onClick={() => { if (!active) { haptics.sandShift(); onSelect(id); } }}
                 className={`app-stone-tile relative flex min-h-[76px] items-end justify-between rounded-[18px] p-3 text-left transition-transform active:scale-[0.98] ${
                   active
                     ? 'ring-2 ring-white/90 shadow-[0_8px_24px_rgba(0,0,0,0.45)]'

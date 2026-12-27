@@ -26,7 +26,7 @@ export function hasNonEmptySetup(setup?: EquipmentSetup): boolean {
       setup.pad?.trim() ||
       setup.cable?.trim() ||
       setup.handle?.trim() ||
-      setup.notes?.trim(),
+      setup.notes?.trim() || setup.plateBase,
   );
 }
 
@@ -335,6 +335,9 @@ export function convertV1SnapshotToV2(
     id: 'app',
     activeProfileId: profileId,
     language: v1Settings?.language,
+    weightUnit: v1Settings?.weightUnit,
+    supplementRoutine: v1Settings?.supplementRoutine,
+    trainingReminders: v1Settings?.trainingReminders,
     trackedMeasures: v1Settings?.trackedMeasures
       ? [...v1Settings.trackedMeasures]
       : undefined,
@@ -344,7 +347,7 @@ export function convertV1SnapshotToV2(
     planStartDateKey: v1Settings?.planStartDateKey,
     planCalibrationVersion: v1Settings?.planCalibrationVersion ?? 2,
     soundEnabled: v1Settings?.soundEnabled ?? true,
-    soundVolume: v1Settings?.soundVolume ?? 0.75,
+    soundVolume: v1Settings?.soundVolume ?? 0.45,
     hapticsEnabled: v1Settings?.hapticsEnabled ?? true,
     workoutsSinceBackup: v1Settings?.workoutsSinceBackup ?? 0,
     lastBackupAt: v1Settings?.lastBackupAt,

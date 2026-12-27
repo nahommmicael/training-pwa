@@ -1,4 +1,21 @@
-import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
+import { useWeightData } from '../WeightProvider';
+import { saveBodyMetric } from '../../db/saveBodyMetric';
+import { calculateE1Rm } from '../../engine/progression';
+import { HealthFusionCard } from './HealthFusionCard';
+import type { PreviewHealthMode } from '../../config/previewFlags';
+import { ShareCardSheet } from '../ui/ShareCardSheet';
+import { loadStoneTheme } from '../ui/StoneAppBackground';
+import {
+  countFollowUpWorkouts,
+  dismissTierHighlightRecord,
+  parseTierHighlight,
+  tierHighlightStorageKey,
+  visibleTierHighlight,
+  TIER_HIGHLIGHT_TTL_MS,
+  type StoredTierHighlight,
+} from '../../engine/tierHighlight';
+import { persistAppPreference } from '../../db/sqliteStorage';
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import {
   Activity,
   Award,
@@ -11,6 +28,7 @@ import {
   Minus,
   Plus,
   SlidersHorizontal,
+  Share2,
   TrendingUp,
   X,
 } from 'lucide-react';
@@ -18,17 +36,25 @@ import { MuscleAtlas, dayText } from '../../../shared/atlas/MuscleAtlas';
 import { AtlasContext, type AtlasOptions } from '../../../shared/atlas/ui';
 import type { Period } from '../../../shared/atlas/data';
 import { db } from '../../db/database';
+import {
+  appendExerciseSlotToTemplate,
+  recommendTemplateForExercise,
+} from '../../db/planSync';
+import { markLocalStateDirty } from '../../cloud/syncEngine';
+import { hapticNotification, hapticSelection } from '../../engine/nativeBridge';
 import { ActivityRing } from '../ui/ActivityRing';
 import { ModalSheet } from '../ui/ModalSheet';
 import { NumberPadSheet } from '../ui/NumberPadSheet';
 import { getCardioMachineName } from '../../engine/cardio';
-import { computeWeeklySchedule, toLocalDateKey } from '../../engine/schedule';
+import { computeWeeklySchedule } from '../../engine/schedule';
 import {
   calculateMuscleGroupLevels,
+  calculateSinceDayOneGains,
   calculateWeeklyStreak,
   getStrengthTierFact,
+  getStrengthTierMaterial,
+  getStrengthTierMeta,
 } from '../../engine/standards';
-import { formatWeight } from '../../engine/progression';
 import { haptics } from '../../engine/haptics';
 import { getLatestUserBodyweightKg } from '../../engine/workoutActions';
 import {
@@ -45,6 +71,7 @@ import {
   dashboardData,
   measurements,
   weeklyInsightsList,
+  formatTonnage,
   localDay,
   dateLabel,
   dayNumber,
@@ -55,6 +82,8 @@ import {
   getMeasureLabel,
   localizeExerciseByName,
   localizeExerciseName,
+  localizeTemplateText,
+  localizeTierLabel,
   useI18n,
 } from '../../i18n';
 import './dashboard.css';
@@ -103,6 +132,8 @@ type Props = {
   showStrength: (id: string) => void;
   showHistory: () => void;
   forcedFemale?: boolean;
+  previewReadOnly?: boolean;
+  recompInsight?: { title: string; detail: string };
   female?: boolean;
   bodyForm?: 'male' | 'female' | 'neutral';
   forcedPrestigeTier?: number | null;
@@ -111,11 +142,13 @@ type Props = {
   veinIntensity?: number;
   surfaceRoughness?: number;
   surfaceContrast?: number;
+  healthPreviewMode?: PreviewHealthMode;
+  healthLogs?: WorkoutLog[];
+  healthMetrics?: BodyMetric[];
+  onChooseLowSleep?: () => void;
 };
 
 const periods = [7, 28, 90, 'all'] as const;
-const fmt = (n: number) =>
-  n.toLocaleString('de-DE', { minimumFractionDigits: 1, maximumFractionDigits: 1 });
 
 type BodyPoint = { day: number; date: string; value: number; trend?: number };
 
@@ -191,7 +224,9 @@ function Sparkline({ points }: { points: { date: string; value: number }[] }) {
   );
 }
 
-function BodyPlot({ points, unit }: { points: BodyPoint[]; unit: 'kg' | 'cm' }) {
+function BodyPlot({ points, unit }: { points: BodyPoint[]; unit: 'kg' | 'lbs' | 'cm' }) {
+  const { numberText, language } = useI18n();
+  const fmt = (n: number) => numberText(n, 1, 1);
   const showRawDots = points[0].trend !== undefined && points.length <= 35;
   const allVals = showRawDots
     ? points.flatMap((p) => [p.value, p.trend!])
@@ -290,20 +325,15 @@ function BodyPlot({ points, unit }: { points: BodyPoint[]; unit: 'kg' | 'cm' }) 
       </text>
       {points.length > 2 && (
         <text x={x(points[midIdx].day)} y="122" textAnchor="middle">
-          {dateLabel(points[midIdx].day)}
+          {dateLabel(points[midIdx].day, language)}
         </text>
       )}
       <text x={rightX} y="122" textAnchor="end">
-        {dateLabel(last.day)}
+        {dateLabel(last.day, language)}
       </text>
     </svg>
   );
 }
-
-const TIER_HIGHLIGHT_TTL_MS = 2 * 60 * 60 * 1000;
-const TIER_MATERIALS_DE = ['Basalt', 'Quarz', 'Bronze', 'Silber', 'Gold'];
-const TIER_MATERIALS_EN = ['Basalt', 'Quartz', 'Bronze', 'Silver', 'Gold'];
-const TIER_ACCENTS = ['#8e95a0', '#b6c2d4', '#cf9f72', '#d6e0ef', '#e8c97a'];
 
 const CIRCUMFERENCE_TIPS_EN: Record<CircumferenceKey, string> = {
   waist: 'Relaxed at navel height',
@@ -314,31 +344,11 @@ const CIRCUMFERENCE_TIPS_EN: Record<CircumferenceKey, string> = {
   shoulder: 'Around widest shoulder point',
 };
 
-type StoredTierHighlight = { tier: number; at: number };
-
-function tierHighlightKey(profile: string | number): string {
-  return `atlas-prestige-highlight:${profile}`;
-}
-
 function readTierHighlight(profile: string | number): StoredTierHighlight | null {
   try {
-    const raw = localStorage.getItem(tierHighlightKey(profile));
+    const raw = localStorage.getItem(tierHighlightStorageKey(profile));
     if (!raw) return null;
-    const parsed = JSON.parse(raw) as Partial<StoredTierHighlight>;
-    if (
-      typeof parsed.tier !== 'number' ||
-      !Number.isFinite(parsed.tier) ||
-      parsed.tier < 1 ||
-      typeof parsed.at !== 'number' ||
-      !Number.isFinite(parsed.at)
-    ) {
-      return null;
-    }
-    if (Date.now() - parsed.at >= TIER_HIGHLIGHT_TTL_MS) {
-      localStorage.removeItem(tierHighlightKey(profile));
-      return null;
-    }
-    return { tier: Math.min(4, Math.max(1, Math.round(parsed.tier))), at: parsed.at };
+    return parseTierHighlight(JSON.parse(raw));
   } catch {
     return null;
   }
@@ -353,6 +363,8 @@ export default function Dashboard({
   showStrength,
   showHistory,
   forcedFemale,
+  previewReadOnly = false,
+  recompInsight,
   female,
   bodyForm,
   forcedPrestigeTier = null,
@@ -361,31 +373,38 @@ export default function Dashboard({
   veinIntensity = 0.25,
   surfaceRoughness = 0.5,
   surfaceContrast = 1.0,
+  healthPreviewMode, healthLogs, healthMetrics, onChooseLowSleep,
 }: Props) {
-  const { m, language, locale } = useI18n();
+  const { m, language, locale, massUnit, weightText: formatWeight, numberText, displayWeight } = useI18n();
   const isEn = language === 'en';
+  const fmt = (n: number) => numberText(n, 1, 1);
   const periodLabel = (n: Period) =>
     n === 'all' ? (isEn ? 'All' : 'Alle') : isEn ? `${n} days` : `${n} Tage`;
   const profile = settings.activeProfileId ?? 'local';
   const key = 'progress-options:' + profile;
   const [options, setOptions] = useState(() => preferences(key));
   const period = options.period ?? 28;
-  function update(patch: Options) {
-    const next = { ...options, ...patch };
-    setOptions(next);
-    try {
-      localStorage.setItem(key, JSON.stringify(next));
-    } catch {
-      /* Session only */
-    }
-  }
+  const update = useCallback(
+    (patch: Options) => {
+      setOptions((prev) => {
+        const next = { ...prev, ...patch };
+        try {
+          localStorage.setItem(key, JSON.stringify(next));
+        } catch {
+          /* Session only */
+        }
+        return next;
+      });
+    },
+    [key],
+  );
   const [sheet, open] = useState<'period' | 'weeks' | 'body' | 'measures' | 'symmetry' | null>(null);
   const [bodyTab, setBodyTab] = useState<'weight' | CircumferenceKey>('weight');
   const [padMeasure, setPadMeasure] = useState<'weight' | CircumferenceKey | null>(null);
   const close = () => open(null);
   const [more, expand] = useState(false);
   const [today, setToday] = useState(() => localDay(Date.now()));
-  const isDemo = forcedFemale !== undefined;
+  const isDemo = previewReadOnly || forcedFemale !== undefined;
   const activeMeasures: CircumferenceKey[] =
     settings.trackedMeasures && settings.trackedMeasures.length > 0
       ? settings.trackedMeasures
@@ -409,15 +428,21 @@ export default function Dashboard({
     if (forcedAtlasMode) setAtlasMode(forcedAtlasMode);
   }, [forcedAtlasMode]);
   const isFemale = forcedFemale ?? female ?? options.female ?? false;
-  const userBw = useMemo(
-    () => getLatestUserBodyweightKg(metrics, isFemale),
-    [metrics, isFemale],
+  const atlasContextValue = useMemo(
+    () => ({
+      flat: options.flat,
+      female: isFemale,
+      updateProgress: update,
+      Sheet,
+    }),
+    [options.flat, isFemale, update],
   );
-  const computedPrestigeTier = useMemo(() => {
-    const levels = calculateMuscleGroupLevels(logs, [...exercises.values()], userBw, isFemale);
-    return levels.ratedGroupsCount === 0 ? 0 : levels.overallTier.index;
-  }, [logs, exercises, userBw, isFemale]);
-  const [autoWaveKey, setAutoWaveKey] = useState(0);
+  const userBw = useMemo(
+    () => getLatestUserBodyweightKg(metrics, bodyForm ?? isFemale),
+    [metrics, isFemale, bodyForm],
+  );
+  const strengthLevels = useMemo(() => calculateMuscleGroupLevels(logs, [...exercises.values()], userBw, isFemale, bodyForm), [logs, exercises, userBw, isFemale, bodyForm]);
+  const computedPrestigeTier = strengthLevels.ratedGroupsCount === 0 ? 0 : strengthLevels.overallTier.index;
   const [tierHighlight, setTierHighlight] = useState<StoredTierHighlight | null>(() =>
     readTierHighlight(profile),
   );
@@ -425,28 +450,23 @@ export default function Dashboard({
   useEffect(() => {
     setTierHighlight(readTierHighlight(profile));
     const onHighlight = (e: Event) => {
-      const detail = (e as CustomEvent<{ profile?: string; tier?: number; at?: number }>).detail;
+      const detail = (e as CustomEvent<{ profile?: string; tier?: number; at?: number; source?: string }>).detail;
       if (!detail || (detail.profile != null && String(detail.profile) !== String(profile))) return;
-      if (typeof detail.tier === 'number' && typeof detail.at === 'number') {
-        setTierHighlight({
-          tier: Math.min(4, Math.max(1, Math.round(detail.tier))),
-          at: detail.at,
-        });
-      } else {
-        setTierHighlight(readTierHighlight(profile));
-      }
+      setTierHighlight(parseTierHighlight(detail) ?? readTierHighlight(profile));
     };
     window.addEventListener('atlas-tier-highlight', onHighlight);
     return () => window.removeEventListener('atlas-tier-highlight', onHighlight);
   }, [profile]);
 
   useEffect(() => {
-    if (!tierHighlight) return;
+    if (!tierHighlight || tierHighlight.dismissedAt !== undefined || isDemo || forcedPrestigeTier != null) return;
     const remaining = TIER_HIGHLIGHT_TTL_MS - (Date.now() - tierHighlight.at);
+    const storageKey = tierHighlightStorageKey(profile);
     if (remaining <= 0) {
       setTierHighlight(null);
       try {
-        localStorage.removeItem(tierHighlightKey(profile));
+        localStorage.removeItem(storageKey);
+        void persistAppPreference(storageKey, null);
       } catch {
         /* ignore */
       }
@@ -455,41 +475,57 @@ export default function Dashboard({
     const timer = window.setTimeout(() => {
       setTierHighlight(null);
       try {
-        localStorage.removeItem(tierHighlightKey(profile));
+        localStorage.removeItem(storageKey);
+        void persistAppPreference(storageKey, null);
       } catch {
         /* ignore */
       }
-    }, remaining);
+    }, Math.min(remaining, 2_147_483_647));
     return () => window.clearTimeout(timer);
-  }, [tierHighlight, profile]);
+  }, [tierHighlight, profile, isDemo, forcedPrestigeTier]);
 
+  const followUpWorkouts = useMemo(
+    () => (tierHighlight ? countFollowUpWorkouts(logs, tierHighlight.at) : 0),
+    [logs, tierHighlight],
+  );
+
+  // Preview data can never publish or display a real achievement.
+  const realTierView = !isDemo && forcedPrestigeTier == null;
   useEffect(() => {
-    if (isDemo || forcedPrestigeTier != null) return;
-    const storageKey = `atlas-prestige-tier:${profile}`;
+    if (!realTierView || !tierHighlight) return;
+    // Keep dismissed records persisted so they never reappear on restart;
+    // only clear mismatched/downgraded records.
+    if (tierHighlight.dismissedAt !== undefined) return;
+    if (
+      visibleTierHighlight(tierHighlight, computedPrestigeTier, false, {
+        now: Date.now(),
+        followUpWorkouts,
+      })
+    ) {
+      return;
+    }
+    const dismissed = dismissTierHighlightRecord(tierHighlight);
+    setTierHighlight(dismissed);
+    const storageKey = tierHighlightStorageKey(profile);
     try {
-      const raw = localStorage.getItem(storageKey);
-      if (raw !== null) {
-        const prev = Number(raw);
-        if (Number.isFinite(prev) && computedPrestigeTier > prev) {
-          setAutoWaveKey((k) => k + 1);
-          const nextHl: StoredTierHighlight = {
-            tier: Math.min(4, Math.max(1, Math.round(computedPrestigeTier))),
-            at: Date.now(),
-          };
-          localStorage.setItem(tierHighlightKey(profile), JSON.stringify(nextHl));
-          setTierHighlight(nextHl);
-        }
-      }
-      localStorage.setItem(storageKey, String(computedPrestigeTier));
+      const serialized = JSON.stringify(dismissed);
+      localStorage.setItem(storageKey, serialized);
+      void persistAppPreference(storageKey, serialized);
     } catch {
       /* ignore */
     }
-  }, [profile, computedPrestigeTier, isDemo, forcedPrestigeTier]);
+  }, [realTierView, tierHighlight, computedPrestigeTier, followUpWorkouts, profile]);
 
   const dismissTierHighlight = () => {
-    setTierHighlight(null);
+    hapticSelection();
+    if (!tierHighlight) return;
+    const dismissed = dismissTierHighlightRecord(tierHighlight);
+    setTierHighlight(dismissed);
+    const storageKey = tierHighlightStorageKey(profile);
     try {
-      localStorage.removeItem(tierHighlightKey(profile));
+      const serialized = JSON.stringify(dismissed);
+      localStorage.setItem(storageKey, serialized);
+      void persistAppPreference(storageKey, serialized);
     } catch {
       /* ignore */
     }
@@ -497,7 +533,7 @@ export default function Dashboard({
 
   const effectivePrestigeTier =
     forcedPrestigeTier != null ? forcedPrestigeTier : computedPrestigeTier;
-  const effectivePrestigeWaveKey = (prestigeWaveTrigger ?? 0) + autoWaveKey;
+  const effectivePrestigeWaveKey = prestigeWaveTrigger ?? 0;
   const {
     record,
     recent,
@@ -510,8 +546,8 @@ export default function Dashboard({
     days,
     trainingDays,
   } = useMemo(
-    () => dashboardData(logs, exercises, today, period, language),
-    [logs, exercises, today, period, language],
+    () => dashboardData(logs, exercises, today, period, language, massUnit),
+    [logs, exercises, today, period, language, massUnit],
   );
   // Symmetrie & Erholung immer auf einem 28-Tage-Fenster berechnen.
   const summary28 = useMemo(
@@ -529,9 +565,10 @@ export default function Dashboard({
       ),
     [logs, exercises, bodyForm, forcedFemale],
   );
+  const weights = useWeightData(metrics, isDemo);
   const { weight, byMeasure } = useMemo(
-    () => measurements(metrics, today, period),
-    [metrics, today, period],
+    () => measurements(metrics, today, period, weights.chart),
+    [metrics, today, period, weights.chart],
   );
   const goal = useMemo(
     () => computeWeeklySchedule({ ...settings, templates, logs }).weekTarget,
@@ -546,6 +583,7 @@ export default function Dashboard({
   const completedThisWeek = weeks[0]?.count ?? 0;
   const weekSets = weeks[0]?.sets ?? 0;
   const goalReached = goal > 0 && completedThisWeek >= goal;
+  const [shareOpen, setShareOpen] = useState(false);
   const [factStep, setFactStep] = useState(0);
   const insights = useMemo(
     () =>
@@ -559,11 +597,17 @@ export default function Dashboard({
         totalSessions,
         today,
         lang: language,
+        massUnit,
       }),
-    [recent, summary, goal, completedThisWeek, weekSets, period, totalSessions, today, language],
+    [recent, summary, goal, completedThisWeek, weekSets, period, totalSessions, today, language, massUnit],
   );
-  const insightOffset = period === 'all' ? 3 : period === 90 ? 2 : period === 28 ? 1 : 0;
-  const insight = insights[(Math.abs(today) + insightOffset + factStep) % insights.length];
+  const insight = insights[factStep % insights.length];
+  const showTierHighlight =
+    tierHighlight &&
+    visibleTierHighlight(tierHighlight, computedPrestigeTier, !realTierView, {
+      now: Date.now(),
+      followUpWorkouts,
+    });
 
   const weightPoints: BodyPoint[] = useMemo(
     () =>
@@ -605,8 +649,10 @@ export default function Dashboard({
         )
       : today - period + 1;
 
-  const activeBodyPoints = bodyTab === 'weight' ? weightPoints : measurePoints[bodyTab];
-  const activeBodyUnit = bodyTab === 'weight' ? 'kg' : 'cm';
+  const activeBodyPoints = bodyTab === 'weight'
+    ? weightPoints.map(p => ({ ...p, value: displayWeight(p.value), trend: p.trend === undefined ? undefined : displayWeight(p.trend) }))
+    : measurePoints[bodyTab];
+  const activeBodyUnit = bodyTab === 'weight' ? massUnit : 'cm';
   const activeBodyLatest = activeBodyPoints.at(-1);
   const activeBodyFirst = activeBodyPoints[0];
   const activeBodyDelta =
@@ -630,31 +676,51 @@ export default function Dashboard({
         ? (current.filter((k) => k !== mKey) as CircumferenceKey[])
         : (current as CircumferenceKey[])
       : ([...current, mKey] as CircumferenceKey[]);
-    await db.settings.put({ ...settings, trackedMeasures: next });
+    await db.settings.update('app', { trackedMeasures: next });
   };
 
   const saveMetricValue = async (mKey: 'weight' | CircumferenceKey, val: number) => {
-    if (isDemo || val <= 0) return;
-    const todayKey = toLocalDateKey(new Date());
-    const existing = metrics.find((m) => m.date === todayKey);
-    const patch: Partial<BodyMetric> =
-      mKey === 'weight'
-        ? { weightKg: val }
-        : mKey === 'waist'
-          ? { waistCm: val }
-          : { extraMeasures: { ...existing?.extraMeasures, [mKey]: val } };
-    const updated: BodyMetric = existing
-      ? { ...existing, ...patch }
-      : {
-          id: `bm_${todayKey}_${Date.now()}`,
-          profileId: settings.activeProfileId,
-          date: todayKey,
-          ...patch,
-          createdAt: Date.now(),
-        };
-    await db.bodyMetrics.put(updated);
+    if (isDemo) return;
+    await saveBodyMetric(settings.activeProfileId, mKey, val, weights.write);
   };
 
+  const catalogExercisesList = useMemo(
+    () => [...exercises.values()].filter((ex) => !ex.isArchived),
+    [exercises],
+  );
+  const handleAtlasRotateSnap = useCallback(() => haptics.atlasSnap(), []);
+  const handleAtlasRegionSelect = useCallback(() => haptics.regionDetent(), []);
+  const handleAtlasFormatExerciseName = useCallback(
+    (name: string) => localizeExerciseByName(name, language),
+    [language],
+  );
+  const handleAtlasFormatExerciseById = useCallback(
+    (id: string, fallbackName: string) => localizeExerciseName(id, fallbackName, language),
+    [language],
+  );
+  const handleAtlasFormatTemplateLabel = useCallback(
+    (label: string) => localizeTemplateText(label, language),
+    [language],
+  );
+  const handleRecommendTemplateId = useCallback(
+    (exercise: Exercise) => recommendTemplateForExercise(templates, exercises, exercise),
+    [templates, exercises],
+  );
+  const handleAddAtlasExerciseToTemplate = useCallback(
+    async (templateId: string, exerciseId: string) => {
+      if (isDemo) return { added: false, reason: 'preview' };
+      const res = await appendExerciseSlotToTemplate(templateId, exerciseId);
+      if (res.added) {
+        markLocalStateDirty();
+        void hapticNotification('success');
+      }
+      return res;
+    },
+    [isDemo],
+  );
+
+  const milestones = useMemo(() => calculateSinceDayOneGains(logs, exercises, userBw), [logs, exercises, userBw]);
+  const totalLiftedKg = logs.reduce((sum, log) => sum + log.totalVolumeKg, 0);
   const visibleLifts = more || liftDetails.length <= 3 ? liftDetails : liftDetails.slice(0, 3);
 
   const renderDelta = (n: number) => {
@@ -669,9 +735,9 @@ export default function Dashboard({
 
   return (
     <div className="progress-modern">
-      <div className="between">
+      <div className="between dashboard-period">
         <small>
-          {dateLabel(start)} – {dateLabel(today)} ·{' '}
+          {dateLabel(start, language)} – {dateLabel(today, language)} ·{' '}
           {isEn
             ? `${trainingDays} ${trainingDays === 1 ? 'training day' : 'training days'}`
             : dayText(trainingDays)}
@@ -689,7 +755,7 @@ export default function Dashboard({
           onClick={() => open('weeks')}
         >
           {goal > 0 ? (
-            <ActivityRing completed={completedThisWeek} target={goal} size={52} />
+            <ActivityRing completed={completedThisWeek} target={goal} size={42} />
           ) : (
             <strong className="kpi-count">{completedThisWeek}</strong>
           )}
@@ -718,21 +784,6 @@ export default function Dashboard({
           </span>
         </button>
 
-        {insights.length > 1 ? (
-          <button
-            type="button"
-            className="week-insight week-insight-btn"
-            onClick={() => {
-              setFactStep((s) => s + 1);
-            }}
-            aria-label={isEn ? 'Show next training stat' : 'Nächsten Trainingsfakt anzeigen'}
-          >
-            {insight}
-          </button>
-        ) : (
-          <p className="week-insight">{insight}</p>
-        )}
-
         {/* 12-week consistency strip (minimal dots/bars) */}
         {totalSessions > 0 && (
           <div className="consistency-strip" aria-label={isEn ? 'Last 12 weeks' : 'Letzte 12 Wochen'}>
@@ -744,46 +795,15 @@ export default function Dashboard({
                   return <span key={w.start} className="week-dot" data-state={state} title={`${w.count} ${isEn ? 'sess.' : 'Einh.'}`} />;
                 })}
             </div>
-            <div className="consistency-axis">
-              <span>{dateLabel(weeks[weeks.length - 1].start)}</span>
-              <span>{dateLabel(weeks[0].start)}</span>
-            </div>
+
           </div>
         )}
-
-        {tierHighlight && (() => {
-          const matName = (isEn ? TIER_MATERIALS_EN : TIER_MATERIALS_DE)[tierHighlight.tier];
-          const accent = TIER_ACCENTS[tierHighlight.tier];
-          const fact = getStrengthTierFact(tierHighlight.tier, isEn ? 'en' : 'de');
-          return (
-            <div className="tier-highlight-row" role="status">
-              <div className="tier-highlight-copy">
-                <span className="tier-highlight-title" style={{ color: accent }}>
-                  <i
-                    aria-hidden="true"
-                    style={{ background: accent, boxShadow: `0 0 8px ${accent}99` }}
-                  />
-                  {isEn ? `New strength tier · ${matName}` : `Neues Kraftlevel · ${matName}`}
-                </span>
-                <small>{fact.headline}</small>
-              </div>
-              <button
-                type="button"
-                className="tier-highlight-close"
-                aria-label={isEn ? 'Dismiss notice' : 'Hinweis ausblenden'}
-                onClick={dismissTierHighlight}
-              >
-                <X size={14} />
-              </button>
-            </div>
-          );
-        })()}
 
         {record && (
           <button
             type="button"
             className="progress-highlight"
-            aria-label={`${isEn ? 'Record' : 'Rekord'}: ${localizeExerciseName(record.exerciseId, record.exerciseName, language)}, ${formatWeight(record.sets[0].weightKg)} kg × ${record.sets[0].reps}`}
+            aria-label={`${isEn ? 'Record' : 'Rekord'}: ${localizeExerciseName(record.exerciseId, record.exerciseName, language)}, ${formatWeight(record.sets[0].weightKg)} ${massUnit} × ${record.sets[0].reps}`}
             onClick={() => showStrength(record.exerciseId)}
           >
             <Award size={16} className="best" aria-hidden="true" />
@@ -795,12 +815,89 @@ export default function Dashboard({
               ).replace(/ am Gerät$/, '')}
             />
             <span className="record-value best">
-              {formatWeight(record.sets[0].weightKg)} kg × {record.sets[0].reps}
+              {formatWeight(record.sets[0].weightKg)} {massUnit} × {record.sets[0].reps}
             </span>
             <ChevronRight size={16} />
           </button>
         )}
+
+        {insights.length > 1 ? (
+          <button
+            type="button"
+            className="week-insight week-insight-btn"
+            onClick={() => {
+              setFactStep((s) => s + 1);
+            }}
+            aria-label={`${insight}. ${isEn ? 'Show next training stat' : 'Nächsten Trainingsfakt anzeigen'}`}
+          >
+            {insight}
+          </button>
+        ) : (
+          <p className="week-insight">{insight}</p>
+        )}
       </section>
+
+      {/* Temporärer Fitness-Level-Meilenstein direkt nach echtem Aufstieg */}
+      {showTierHighlight && (() => {
+        const tierMeta = getStrengthTierMeta(showTierHighlight.tier);
+        const matName = getStrengthTierMaterial(showTierHighlight.tier, isEn ? 'en' : 'de');
+        const rankLabel = localizeTierLabel(tierMeta.label, language);
+        const fact = getStrengthTierFact(showTierHighlight.tier, isEn ? 'en' : 'de');
+        return (
+          <section
+            className="panel apple-surface tier-milestone-card"
+            role="status"
+            style={{
+              backgroundImage: `linear-gradient(115deg, rgba(${tierMeta.auraRgb}, 0.12), transparent 68%)`,
+              borderColor: `rgba(${tierMeta.auraRgb}, 0.28)`,
+            }}
+          >
+            <div className="tier-highlight-row">
+              <div className="tier-highlight-copy">
+                <span className="tier-highlight-title" style={{ color: tierMeta.color }}>
+                  <i
+                    aria-hidden="true"
+                    style={{
+                      background: tierMeta.color,
+                      boxShadow: `0 0 8px rgba(${tierMeta.auraRgb}, 0.72)`,
+                    }}
+                  />
+                  {isEn ? `New strength tier · ${matName}` : `Neues Kraftlevel · ${matName}`}
+                </span>
+                <strong className="tier-highlight-rank">
+                  {rankLabel}
+                  <span aria-hidden="true"> · </span>
+                  <span style={{ color: tierMeta.color }}>{fact.badge}</span>
+                </strong>
+                <small>{fact.headline}</small>
+                <div className="tier-highlight-actions">
+                  <button
+                    type="button"
+                    className="tier-highlight-share"
+                    style={{ color: tierMeta.color }}
+                    onClick={() => {
+                      hapticSelection();
+                      setShareOpen(true);
+                    }}
+                  >
+                    <Share2 size={13} aria-hidden="true" />
+                    <span>{isEn ? 'Share milestone' : 'Meilenstein teilen'}</span>
+                    <ChevronRight size={13} aria-hidden="true" />
+                  </button>
+                </div>
+              </div>
+              <button
+                type="button"
+                className="tier-highlight-close"
+                aria-label={isEn ? 'Dismiss milestone notice' : 'Meilenstein-Hinweis ausblenden'}
+                onClick={dismissTierHighlight}
+              >
+                <X size={15} aria-hidden="true" />
+              </button>
+            </div>
+          </section>
+        );
+      })()}
 
       {/* Atlas-Modus-Umschalter (ruhiger 2er-Pill) */}
       <div className="atlas-mode-switch" role="group" aria-label={isEn ? 'Atlas mode' : 'Atlas-Modus'}>
@@ -823,14 +920,7 @@ export default function Dashboard({
       </div>
 
       {/* 3D Muscle Atlas (shared CC0 male/female + Thermal Heatmap + Balance Capsule) */}
-      <AtlasContext.Provider
-        value={{
-          flat: options.flat,
-          female: isFemale,
-          updateProgress: update,
-          Sheet,
-        }}
-      >
+      <AtlasContext.Provider value={atlasContextValue}>
         <MuscleAtlas
           profile={profile}
           summary={summary}
@@ -845,11 +935,22 @@ export default function Dashboard({
           veinIntensity={veinIntensity}
           surfaceRoughness={surfaceRoughness}
           surfaceContrast={surfaceContrast}
-          onRotateSnap={() => haptics.atlasSnap()}
-          onRegionSelect={() => haptics.detent()}
-          formatExerciseName={(name) => localizeExerciseByName(name, language)}
+          onRotateSnap={handleAtlasRotateSnap}
+          onRegionSelect={handleAtlasRegionSelect}
+          formatExerciseName={handleAtlasFormatExerciseName}
+          formatExerciseById={handleAtlasFormatExerciseById}
+          formatTemplateLabel={handleAtlasFormatTemplateLabel}
+          catalogExercises={catalogExercisesList}
+          templates={templates}
+          previewReadOnly={isDemo}
+          getRecommendedTemplateId={handleRecommendTemplateId}
+          onAddExerciseToTemplate={handleAddAtlasExerciseToTemplate}
         />
       </AtlasContext.Provider>
+
+      <HealthFusionCard key={profile} profile={profile} logs={healthLogs ?? logs} metrics={healthMetrics ?? metrics}
+        exercises={exercises} creatineStartDate={settings.creatineStartDate} hidden={options.hidden === true}
+        previewMode={healthPreviewMode} onChooseLowSleep={onChooseLowSleep} />
 
       {/* Symmetry check card (28-tage fractional balance) */}
       <section className="panel apple-surface symmetry-card">
@@ -1010,9 +1111,9 @@ export default function Dashboard({
                 )}
                 <small>
                   {item.prev
-                    ? `${formatWeight(item.prev.weightKg)} kg × ${item.prev.reps} → `
+                    ? `${formatWeight(item.prev.weightKg)} ${massUnit} × ${item.prev.reps} → `
                     : ''}
-                  {formatWeight(lastSet.weightKg)} kg × {lastSet.reps}
+                  {formatWeight(lastSet.weightKg)} {massUnit} × {lastSet.reps}
                   {unitHint}
                 </small>
               </span>
@@ -1102,12 +1203,13 @@ export default function Dashboard({
             <small>
               {hasAnyMetrics
                 ? isEn
-                  ? `Updated ${Number.isFinite(latestMetricDay) ? dateLabel(latestMetricDay) : dateLabel(today)} · Tap for chart`
-                  : `Stand ${Number.isFinite(latestMetricDay) ? dateLabel(latestMetricDay) : dateLabel(today)} · Tippe für Verlauf`
+                  ? `Updated ${Number.isFinite(latestMetricDay) ? dateLabel(latestMetricDay, language) : dateLabel(today, language)} · Tap for chart`
+                  : `Stand ${Number.isFinite(latestMetricDay) ? dateLabel(latestMetricDay, language) : dateLabel(today, language)} · Tippe für Verlauf`
                 : isEn
                   ? 'Tap a metric to log your first entry.'
                   : 'Tippe auf ein Maß, um den ersten Wert einzutragen.'}
             </small>
+            {weights.label && <small className="block tabular-nums">{weights.label}</small>}
             <div className="checkins">
               <button
                 type="button"
@@ -1129,7 +1231,7 @@ export default function Dashboard({
                   <ChevronRight size={14} />
                 </span>
                 <strong>
-                  {weightPoints.length ? `${fmt(weightPoints.at(-1)!.trend!)} kg` : '–'}
+                  {weightPoints.length ? `${fmt(displayWeight(weightPoints.at(-1)!.trend!))} ${massUnit}` : '–'}
                 </strong>
                 <Sparkline
                   points={weightPoints.map((p) => ({ date: p.date, value: p.trend ?? p.value }))}
@@ -1137,7 +1239,7 @@ export default function Dashboard({
                 <small>
                   {weightDelta !== null ? (
                     <>
-                      {renderDelta(weightDelta)} kg {isEn ? 'vs. prev week' : 'zur Vorwoche'}
+                      {renderDelta(displayWeight(weightDelta))} {massUnit} {isEn ? 'vs. prev week' : 'zur Vorwoche'}
                     </>
                   ) : weightPoints.length ? (
                     isEn ? 'No weekly comparison yet' : 'Noch kein Wochenvergleich'
@@ -1172,10 +1274,10 @@ export default function Dashboard({
                     <small>
                       {delta !== null ? (
                         <>
-                          {renderDelta(delta)} cm {isEn ? 'since' : 'seit'} {dateLabel(pts[0].day)}
+                          {renderDelta(delta)} cm {isEn ? 'since' : 'seit'} {dateLabel(pts[0].day, language)}
                         </>
                       ) : pts.length ? (
-                        `${isEn ? 'As of' : 'Stand'} ${dateLabel(pts.at(-1)!.day)}`
+                        `${isEn ? 'As of' : 'Stand'} ${dateLabel(pts.at(-1)!.day, language)}`
                       ) : (
                         isEn ? 'Every 2–4 wks' : 'Alle 2–4 Wo.'
                       )}
@@ -1193,6 +1295,49 @@ export default function Dashboard({
       <button type="button" className="text history-link" onClick={showHistory}>
         {isEn ? 'Full workout history' : 'Zur gesamten Historie'} <ChevronRight size={16} />
       </button>
+
+      <section className="panel apple-surface milestone-card">
+        <div className="between">
+          <h2>{isEn ? 'Since day one' : 'Seit Tag 1'}</h2>
+          <button type="button" className="text" aria-label={isEn ? 'Share progress' : 'Fortschritt teilen'} onClick={() => setShareOpen(true)}><Share2 size={16}/> {isEn ? 'Share' : 'Teilen'}</button>
+        </div>
+        <div className="milestone-metrics">
+          <div><small>{isEn ? 'Workouts' : 'Einheiten gesamt'}</small><strong>{milestones.totalWorkouts}</strong></div>
+          <div><small>{isEn ? 'Total lifted' : 'Bewegtes Gewicht'}</small><strong>{Math.round(displayWeight(totalLiftedKg)).toLocaleString(locale)} {massUnit}</strong></div>
+        </div>
+        {milestones.topGains.length > 0 ? <div className="milestone-gains">{milestones.topGains.map(g => (
+          <div key={g.exerciseId} className="row"><span>{localizeExerciseName(g.exerciseId, g.exerciseName, language)}</span><strong>{g.isAssisted ? '−' : '+'}{formatWeight(g.deltaWeightKg)} {massUnit} · +{numberText(g.gainPct, 0)} %</strong></div>
+        ))}</div> : <small>{isEn ? 'Your biggest improvements will appear here as you train.' : 'Hier erscheinen deine stärksten Kraftsprünge mit weiteren Einheiten.'}</small>}
+        {recompInsight && <div className="milestone-note"><small>{isEn ? 'Body trend' : 'Körperentwicklung'}</small><p className="text-[13px] text-white">{recompInsight.title}</p><small>{recompInsight.detail}</small></div>}
+      </section>
+
+      {shareOpen && (() => {
+        const shareSets = recent.reduce((sum, item) => sum + item.log.totalSets, 0);
+        const totalKg = recent.reduce((sum, item) => sum + Math.max(0, item.log.totalVolumeKg || 0), 0);
+        const shareVolume = Math.round(displayWeight(totalKg));
+        const exercise = record && exercises.get(record.exerciseId);
+        const prSet = record?.sets.find(set => calculateE1Rm(set.weightKg, set.reps, exercise) === record.bestE1Rm);
+        const average = totalKg > 0 && recent.length
+          ? `Ø ${formatTonnage(totalKg / recent.length, language, massUnit)} / ${isEn ? 'workout' : 'Einheit'}`
+          : undefined;
+        return (
+          <ShareCardSheet open onClose={() => setShareOpen(false)} data={{
+            title: period === 'all' ? (isEn ? 'Since day one' : 'Seit Tag 1') : (isEn ? 'Progress' : 'Fortschritt'),
+            subtitle: period === 'all' ? (isEn ? 'All time · Muscle volume' : 'Gesamt · Muskelvolumen') : (isEn ? `Last ${period} days · Muscle volume` : `Letzte ${period} Tage · Muskelvolumen`),
+            stats: [
+              { label: recent.length === 1 ? (isEn ? 'Workout' : 'Einheit') : (isEn ? 'Workouts' : 'Einheiten'), value: String(recent.length) },
+              { label: shareSets === 1 ? (isEn ? 'Working set' : 'Arbeitssatz') : (isEn ? 'Working sets' : 'Arbeitssätze'), value: String(shareSets) },
+              { label: isEn ? 'Lifted' : 'Volumen', value: `${shareVolume.toLocaleString(locale)} ${massUnit}` },
+            ],
+            performance: record
+              ? `PR: ${localizeExerciseName(record.exerciseId, record.exerciseName, language)}${prSet?.weightKg ? ` ${formatWeight(prSet.weightKg)} ${massUnit}` : ''}`
+              : average,
+            streakWeeks: streak,
+            atlas: summary, period, days, language, ratedGroups: (isDemo || forcedPrestigeTier != null) ? (effectivePrestigeTier >= 2 ? Math.max(3, strengthLevels.ratedGroupsCount) : 0) : strengthLevels.ratedGroupsCount,
+            female: isFemale, tier: effectivePrestigeTier, stone: loadStoneTheme(),
+          }} />
+        );
+      })()}
 
       {sheet === 'symmetry' && (
         <Sheet title={isEn ? 'Symmetry check' : 'Symmetrie-Check'} onClose={close}>
@@ -1259,7 +1404,7 @@ export default function Dashboard({
               <div className="row" key={w.start}>
                 <span>
                   {i
-                    ? `${dateLabel(w.start)} – ${dateLabel(w.start + 6)}`
+                    ? `${dateLabel(w.start, language)} – ${dateLabel(w.start + 6, language)}`
                     : isEn
                       ? 'This week'
                       : 'Diese Woche'}
@@ -1376,7 +1521,7 @@ export default function Dashboard({
               {activeBodyDelta !== null && activeBodyPoints.length > 1 && (
                 <small>
                   {activeBodyDelta > 0 ? `+${fmt(activeBodyDelta)}` : fmt(activeBodyDelta)}{' '}
-                  {activeBodyUnit} {isEn ? 'since' : 'seit'} {dateLabel(activeBodyFirst.day)}
+                  {activeBodyUnit} {isEn ? 'since' : 'seit'} {dateLabel(activeBodyFirst.day, language)}
                   {bodyTab === 'weight' ? ` (${m.home.sevenDayAvg})` : ''}
                 </small>
               )}

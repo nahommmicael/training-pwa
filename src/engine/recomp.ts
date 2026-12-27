@@ -1,3 +1,5 @@
+import { workingEntry } from './setDetails';
+import { formatDisplayWeight, type MassUnit } from './weightUnits';
 import type { BodyMetric, Exercise, MuscleGroup, WorkoutLog } from '../types/training';
 
 export interface RollingWeightPoint {
@@ -57,7 +59,7 @@ const FOCUS_BUCKETS: Array<{
   },
 ];
 
-export function calculateRolling7DayWeight(metrics: BodyMetric[]): {
+export function calculateRolling7DayWeight(metrics: Pick<BodyMetric, 'date' | 'weightKg'>[]): {
   points: RollingWeightPoint[];
   latestRawKg: number | null;
   current7dAvg: number | null;
@@ -79,16 +81,17 @@ export function calculateRolling7DayWeight(metrics: BodyMetric[]): {
   }
 
   // Deduplicate by date keeping latest entry per day
-  const byDate = new Map<string, BodyMetric>();
+  const byDate = new Map<string, typeof metrics[number]>();
   for (const m of withWeight) {
     byDate.set(m.date, m);
   }
   const daily = [...byDate.values()].sort((a, b) => a.date.localeCompare(b.date));
 
-  const points: RollingWeightPoint[] = daily.map((entry) => {
+  const points: RollingWeightPoint[] = daily.map((entry, index) => {
     const endTs = new Date(entry.date + 'T12:00:00Z').getTime();
     const startTs = endTs - 6 * 24 * 60 * 60 * 1000;
-    const windowEntries = daily.filter((d) => {
+    // Sorted, unique calendar days: only six earlier rows can be in this window.
+    const windowEntries = daily.slice(Math.max(0, index - 6), index + 1).filter((d) => {
       const ts = new Date(d.date + 'T12:00:00Z').getTime();
       return ts >= startTs && ts <= endTs;
     });
@@ -162,8 +165,9 @@ export function evaluateRecompStatus(params: {
   waistDeltaCm: number | null;
   strengthTrendPct: number | null;
   lang?: 'de' | 'en';
+  displayUnit?: MassUnit;
 }): { title: string; detail: string } {
-  const { weightDeltaKg, waistDeltaCm, strengthTrendPct, lang = 'de' } = params;
+  const { weightDeltaKg, waistDeltaCm, strengthTrendPct, lang = 'de', displayUnit = 'kg' } = params;
   const isEn = lang === 'en';
 
   if (waistDeltaCm !== null && waistDeltaCm <= -0.5 && (strengthTrendPct ?? 0) > 0) {
@@ -199,12 +203,12 @@ export function evaluateRecompStatus(params: {
       ? {
           title: 'Weight trend slightly up',
           detail:
-            'During the first 2–4 weeks on creatine, +1 to 2 kg of water is normal. Check your waist every two weeks for context.',
+            `During the first 2–4 weeks on creatine, +${formatDisplayWeight(1, displayUnit, lang)} to ${formatDisplayWeight(2, displayUnit, lang)} ${displayUnit} of water is normal. Check your waist every two weeks for context.`,
         }
       : {
           title: 'Gewichtsschnitt leicht steigend',
           detail:
-            'In den ersten 2–4 Wochen mit Kreatin sind +1 bis 2 kg Wasser völlig normal. Prüfe alle zwei Wochen den Bauchumfang.',
+            `In den ersten 2–4 Wochen mit Kreatin sind +${formatDisplayWeight(1, displayUnit, lang)} bis ${formatDisplayWeight(2, displayUnit, lang)} ${displayUnit} Wasser völlig normal. Prüfe alle zwei Wochen den Bauchumfang.`,
         };
   }
 
@@ -245,7 +249,7 @@ export function calculateWeeklyMuscleVolume(
 
   const counts = new Map<MuscleGroup, number>();
   for (const log of recentLogs) {
-    for (const entry of log.entries) {
+    for (const entry of log.entries.map(workingEntry)) {
       const ex = exercisesMap.get(entry.exerciseId);
       const muscle = ex?.primaryMuscle ?? entry.primaryMuscle;
       const setsCount = entry.sets.length;

@@ -1,3 +1,4 @@
+import { haptics } from '../../engine/haptics';
 import { Check } from 'lucide-react';
 import { MotionDetails } from './MotionDetails';
 import { ChevronDown } from 'lucide-react';
@@ -38,7 +39,7 @@ export function PreferredFreeDaysPicker({
               key={label + idx}
               type="button"
               aria-pressed={active}
-              onClick={() => onChange(toggleFreeWeekday(current, js))}
+              onClick={() => { haptics.detent(); onChange(toggleFreeWeekday(current, js)); }}
               className="h-10 w-full rounded-full text-[12.5px] font-semibold transition active:scale-90"
               style={{
                 backgroundColor: active ? 'var(--app-action)' : 'rgba(255, 255, 255, 0.06)',
@@ -53,7 +54,7 @@ export function PreferredFreeDaysPicker({
       <button
         type="button"
         aria-pressed={weekendOn}
-        onClick={() => onChange(weekendOn ? [] : [...WEEKEND_WEEKDAYS])}
+        onClick={() => { haptics.detent(); onChange(weekendOn ? [] : [...WEEKEND_WEEKDAYS]); }}
         className="inline-flex items-center gap-1.5 rounded-full border border-white/[0.1] bg-white/[0.05] px-3 py-1.5 text-[12.5px] font-medium text-white/90 active:scale-95 transition"
       >
         {weekendOn && <Check className="h-3.5 w-3.5" style={{ color: 'var(--app-action)' }} />}

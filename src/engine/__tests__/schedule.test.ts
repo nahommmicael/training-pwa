@@ -598,3 +598,18 @@ describe('muskelbasierte Kollision & echtes Ausbalancieren', () => {
     expect(blocked.changed).toBe(false);
   });
 });
+
+it('keeps the late Sunday workout inside the 169-hour autumn DST week', () => {
+  const previous = process.env.TZ;
+  process.env.TZ = 'Europe/Berlin';
+  try {
+    const monday = new Date(2026, 9, 19, 0);
+    const nextMonday = new Date(2026, 9, 26, 0);
+    expect((nextMonday.getTime() - monday.getTime()) / 3600000).toBe(169);
+    const sunday = makeLog('dst', 'torso_a', '2026-10-25');
+    sunday.finishedAt = new Date(2026, 9, 25, 23, 45).getTime();
+    const result = computeWeeklySchedule({ now: new Date(2026, 9, 25, 23, 50), logs: [sunday], templates: SEED_TEMPLATES, nextTemplateId: 'limbs_a' });
+    expect(result.completedThisWeek).toBe(1);
+    expect(result.days[6].status).toBe('completed');
+  } finally { if (previous === undefined) delete process.env.TZ; else process.env.TZ = previous; }
+});

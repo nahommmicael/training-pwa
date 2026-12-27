@@ -19,12 +19,12 @@
 ├── AGENTS.md                  # Arbeitsregeln für KI-Agenten
 ├── docs/                      # Kompakte Projektdokumentation + docs/experts/ (Fachanalysen & Review-Queue)
 ├── ux-lab/                    # Isolierte Vite-App für UX-/Onboarding-/Design-Prototypen (keine DB-Kopplung)
-├── public/                    # favicon.svg, apple-touch-icon.png, pwa-192/512.png
+├── public/                    # favicon.png, apple-touch-icon.png, pwa-192/512.png
 ├── index.html                 # iOS-PWA-Meta-Tags (black-translucent, viewport-fit=cover)
 ├── tailwind.config.js         # Farb- & Font-Tokens
 ├── vite.config.ts             # Vite + Workbox PWA-Konfiguration
 └── src/
-    ├── App.tsx                # Root, Tab-Routing, Scroll-Reset, Top-Safe-Area-Shield, MarbleAppBackground, ?lab=v3
+    ├── App.tsx                # Root, Tab-Routing, Scroll-Reset, Safe-Area-Masken, StoneAppBackground
     ├── main.tsx               # React Entry
     ├── index.css              # Safe-Area-Klassen, Surfaces, Apple-Animationen
     ├── types/training.ts      # Alle Domain-Typen & MUSCLE_LABELS
@@ -46,8 +46,7 @@
         ├── layout/            # BottomTabBar, FloatingRestTimer
         ├── workout/           # HomeView, ActiveWorkoutView, WorkoutSummaryModal
         ├── progress/          # ProgressView (Überblick, Kraft, Historie)
-        ├── plan/              # PlanAndDataView (Plan-Editor, Übungen, Audio, Backup, Lab-Link)
-        ├── lab/               # DesignLabV3View (isoliert über ?lab=v3 oder Plan-Button)
+        ├── plan/              # PlanAndDataView (Plan-Editor, Übungen, Audio, Backup)
         └── ui/                # MarbleAppBackground, marbleTexture, ModalSheet, NumberPadSheet,
                                # ActivityRing, StrengthTierBar, VolumeZoneBar, MuscleHeatmap,
                                # RollingNumber, TactileNumber, SparkleBadge
@@ -73,8 +72,7 @@ Datenbankname: `training-partner-db`, aktuell **Dexie `version(2)`** (Profil- & 
 - `engine/schedule.ts` steuert `HomeView.tsx` und `workoutActions.ts` (`advanceQueueAfterCompletion`).
 - `ModalSheet` & `NumberPadSheet` nutzen `createPortal(..., document.body)` zur Vermeidung von Stacking-Context-Konflikten mit `FloatingRestTimer` (`z-40`).
 - **Design- & UX-Labore:**
-  - `MarbleAppBackground.tsx` bleibt in `App.tsx` dauerhaft gemountet und wird während `ActiveWorkoutView` nur über `visibility` ausgeblendet, damit die Canvas-Marmortexturen beim Screen-Wechsel nicht neu gerendert werden.
-  - `DesignLabV3View.tsx` (`?lab=v3`) liest Live-Daten read-only aus `App.tsx` und mutiert nichts in der DB.
+  - `StoneAppBackground.tsx` liegt vollflächig hinter dem App-Scroll-Container. Das integrierte Design-Labor wurde entfernt.
   - `ux-lab/` ist eine komplett separate Vite-Anwendung (`ux-lab/vite.config.ts`, Ausgabe `dist-ux/`) mit eigenem lokalem Simulations-State ohne Verbindung zu `training-partner-db`.
 
 ## 5. Externe Schnittstellen / APIs
@@ -84,8 +82,50 @@ Datenbankname: `training-partner-db`, aktuell **Dexie `version(2)`** (Profil- & 
 ## 6. Technische Besonderheiten & bekannte Einschränkungen
 - **iOS WebKit Audio:** Nach Sperren/App-Wechsel kann `AudioContext.state` auf `'interrupted'` stehen → `hardware.ts` bindet Resume-Listener und nutzt `await ctx.resume()`. Hintergrund-Ton bei Instagram/Sperrbildschirm ist in einer iOS-PWA **prinzipiell nicht möglich**.
 - **iOS Stummmodus:** Web-Audio-Töne werden bei aktiviertem Stummmodus (Glocke) systemseitig unterdrückt.
-- **SVG `backdrop-filter: url(#...)`:** Funktioniert nativ primär in Chromium-Engines; iOS Safari fällt sauber auf `-webkit-backdrop-filter: blur(...)` zurück (relevant für `DesignLabV3View`).
-- **Canvas-Marmor-Textur:** Einmalig pro Mount auf `2x`-Retina gerendert (`generateCrispMarbleUrl` in `marbleTexture.ts`) — sowohl in der Haupt-App (`MarbleAppBackground.tsx`) als auch mit 5 testbaren Metall-Ader-Stufen in `DesignLabV3View.tsx`, kein Runtime-Scroll-Sync.
 - **Zeitzonen-Sicherheit:** Alle Datumsvergleiche in der App nutzen `toLocalDateKey` (lokale Zeit).
 - **Wochenziel / Historie:** `ProgressView` nutzt `calculateWeeklyMuscleVolume` (`recomp.ts`) mit hart kodierten `targetSets` je Muskel-Bucket (`chest: 11`, `back: 12`, `shoulders: 13`, `arms: 12`, `legs_glutes: 20`, `calves_abs: 12`). Wenn `reverse_pec_deck` für den Hauptnutzer ersetzt oder ausgeblendet wird, muss `shoulders.targetSets` geprüft werden.
 - **Ein-Personen-Annahmen im Code (relevant für späteres Multi-User):** Es gibt genau ein Settings-Objekt (`id: 'app'`), einen fest geseedeten Plan (`seedPlanV2.ts`) mit Studio-/Geräteannahmen (Top Sports Leinfelden, Technogym), eine auf 80 kg Körpergewicht kalibrierte Kraftskala (`standards.ts`, mit Gewichtsskalierung) und keine Konten oder Synchronisation. Das ist Ist-Stand, kein beschlossener Umbau.
+
+### Supplement-Routine und Level-up-Hinweise
+
+Die tägliche Supplement-Routine wird gerätebezogen lokal gespeichert. Jeder Eintrag besitzt eine stabile Notification-ID im Bereich 21000–29999, eine lokale Uhrzeit und den letzten lokalen Einnahmetag. Änderungen planen ausschließlich Notifications aus diesem Bereich neu. Das tägliche Abhaken wird am lokalen Tageswechsel zurückgesetzt; der Satzpausen-Notification-ID bleibt reserviert.
+
+Level-up-Hinweise entstehen ausschließlich nach einem echten Workout mit einem Anstieg des berechneten Kraftlevels. Der gespeicherte Hinweis enthält die Herkunft `workout`, den Zielstatus und einen Zeitstempel. Das Dashboard validiert den Hinweis zusätzlich gegen den aktuellen Status, die Entwickler-Vorschau schreibt keinerlei Achievement-Hinweise.
+
+### Trainings-Erinnerungen
+
+Gerätebezogene, opt-in lokale Erinnerung mit Standardzeit 10:00. Der App-weite Hook verwendet denselben Wochenplaner wie der Trainingsbereich mit echten Logs und Einstellungen, unabhängig von der Vorschau. Konkrete geplante Tage der aktuellen und folgenden Kalenderwoche werden als einmalige Notifications mit datumsstabilen IDs im separaten Bereich 3000000–3999999 geplant. Der Einheitenname wird je Datum zusätzlich mit dem bis dahin bekannten Trainingsstand berechnet, um bei verpassten Einheiten und geschlossen gehaltener App die geplante Queue abzubilden. Änderungen der Einheiten, des Wochenplans, der Logs, ein laufendes Workout, Tageswechsel und App-Resume stoßen die serielle Differenz-Reconciliation an. Überholte Notifications werden entfernt, unveränderte bleiben bestehen. Ein lokales Ledger verhindert nach Ablauf der geplanten Erinnerung erneute Erinnerungen desselben Tages, auch bei späterer Änderung der Uhrzeit. Es gibt keine periodischen Benachrichtigungen an Wochentagen und keine Änderung bestehender Notification-Entitlements.
+
+### Gewichtseinheiten, Share-Cards und Onboarding-Import
+
+`weightUnit` ist eine Anzeige- und Eingabepräferenz in `AppSettings` mit Standard `kg`. `weightUnits.ts` trennt lokale Zahlenformatierung und lbs-Umrechnung von der kanonischen Speicherung in kg. Keypad-Eingaben und praktische lbs-Schrittweiten werden vor dem Speichern zurückgerechnet; ein unverändertes Eingabefeld gibt den ursprünglichen kg-Wert zurück.
+
+`shareCards.ts` rendert einen temporären Muskelatlas mit den tatsächlichen Trainings- oder Fortschrittsdaten in ein explizites WebGL-Render-Target. Die RGBA-Pixel werden zeilenweise in eine 2D-Canvas übernommen, auf sichtbare Geometrie geprüft und als PNG in 1080 × 1920 oder 1080 × 1350 exportiert. Web Share, das native iOS-Plugin `ShareCardPlugin` und der Web-Download bilden die Exportpfade.
+
+Der Onboarding-CSV-Import nutzt `parseWorkoutCsv` und `buildImportPayload` gemeinsam mit der bestehenden Plan-Importlogik. Erst bei Bestätigung der Vorschau werden die Daten und Übungszuordnungen atomar in Dexie geschrieben.
+
+### Production-Hardening und lokale iOS-Sicherungen
+
+`initializeAppData` prüft vor dem Seeding und Onboarding einen nativen Snapshot, sofern noch keine Trainings, Körperwerte, aktiven Workouts oder abgeschlossenen Profile vorliegen. `LocalBackupPlugin` schreibt `training-auto-backup.json` seriell und atomar ins geschützte Documents-Verzeichnis; dieses ist für das reguläre iOS-Gerätebackup vorgesehen. Dexie-LiveQuery beobachtet konsistente Transaktionen und sichert Änderungen an Workouts, Plan, Körperwerten und Einstellungen. Ein fehlerhaft gelesener Snapshot wird in dieser Sitzung nicht überschrieben.
+
+Supplement-Routine und Trainings-Erinnerungen liegen in `AppSettings`; die Presence der Felder markiert die einmalige Migration aus localStorage. Der alte Schlüssel wird erst nach Commit entfernt. Beide Felder sind Bestandteil des v2-Backups; ältere Backups ohne diese Felder erhalten vorhandene Konfigurationen. Das zustellungsbezogene Training-Reminder-Ledger bleibt gerätebezogen lokal.
+
+`CLOUD_ACCOUNT_UI_ENABLED = false` deaktiviert Kontooberfläche und Supabase-Client für v1.0. `npm run ios:sync` baut mit der Sandbox, `npm run ios:release` ohne Sandbox. Die Privacy-Manifeste der Haupt-App und Widget-Extension sind Xcode-Bundle-Ressourcen. `AVAudioSession` nutzt `.ambient` und `.mixWithOthers`. Kalenderwochen werden über lokale Datumsgrenzen berechnet; die Atlas-Schleife pausiert bei unsichtbarem Dokument und der Live-Activity-Hook liest beim Wiederkehren den aktuellen Workoutstatus aus Dexie.
+
+### Tastatur und lokale Health-Fusion
+
+`KeyboardUX` nutzt auf iOS Capacitor Keyboard mit deaktiviertem WebView-Resize und gesperrtem äußerem Scrollen. Der aktive Scrollbereich erhält den Inset `--kb-height`. Der numerische Abschlussbutton gehört nur zur Systemtastatur. Eigene NumberPads bleiben eigenständig.
+
+`HealthWeightPlugin` setzt ein HealthKit-fähiges Provisioning voraus. Nach expliziter Verbindung liest `WeightProvider` beim Start und bei Rückkehr Körpergewicht in den separaten, vom Backup ausgeschlossenen SQLite-Cache. Manuelle Werte bleiben in `bodyMetrics`, ältere Einträge ohne Quelle gelten als manuell. Bei Schreibfreigabe verwendet HealthKit eine Sync-ID pro Profil und Tag mit fortlaufender Zeitversion. Eigene Samples werden beim Lesen ignoriert. Ernährung und Schlaf bleiben Vorschaufunktionen.
+
+`HealthFusionCard` verarbeitet höchstens 28 lokale Kalendertage. Die Ernährungsdurchschnitte basieren auf abgeschlossenen Tagen, Schlaf auf aufgezeichneten Nächten und Gewichtsänderungen auf zwei vergangenen Sieben-Tage-Fenstern. Fehlende Werte werden ausgelassen. Gesundheitsdaten und lokale Körperwerte werden nach Datum zusammengeführt, manuelles Gewicht hat am selben Tag Vorrang. Ansonsten gilt die jüngste Messung. Die Gewichtsinterpretation benötigt jeweils zwei erfasste Tage pro Woche.
+
+Die Coaching-Regeln sind priorisierte Heuristiken. Ernährung und Schlaf benötigen für wiederholte Trends mindestens drei Tageswerte; Krafttrends vergleichen die Medianänderung der besten e1RM-Werte derselben Übungen zwischen zwei Wochen. Die 2-%-Toleranz grenzt kleine Schwankungen ab, hohe Anstrengung entspricht mindestens fünf Arbeitssätzen und 35 % `limit`. Ein Energiebudget-Hinweis benötigt fallende Kraft, schnellen Gewichtsverlust und ≥45 Sätze oder ≥35 Sätze mit ≥90 Cardio-Minuten. Der Kreatin-Hinweis benötigt getrennte Umfangsmessungen und eine Gewichtsbasis vor dem Beginn. Die Vorlagen-Szenarien liegen separat in `healthPreview.ts`, sind vollständig flüchtig und werden nur mit aktivierter Sandbox dynamisch geladen.
+
+### Satztypen, Übungstausch und Geräteeinstellungen
+
+Aktive und protokollierte Sätze nutzen `setType` (Standard `normal`), numerisches `rir` von 0 bis 4 oder `null` und separates `feedback`. `setDetails.ts` liest auch qualitative Altwerte in `rir` und das alte `isWarmup`. Die automatisch vorgeschlagenen Aufwärmsätze werden beim Abhaken als Momentaufnahme in `checkedWarmups` gespeichert. Der Verlauf und der OMUS-CSV-Export enthalten alle Sätze. Für Auswertungen filtern `isWorking` und `workingEntry` die Aufwärmsätze heraus. Drop und Failure zählen als Arbeitssätze.
+
+Beim Tausch bewahrt `swapRemaining` abgeschlossene Sätze unter einer eigenen Slot-ID. Die Ersatzübung behält die ursprüngliche Plan-Slot-ID. `saveExerciseSetup` schreibt Notizen, Geräteeinstellungen und das je Einheit gewählte Leergewicht atomar in Übung und Profilpräferenz. Der v2-Export berücksichtigt auch ältere Änderungen direkt an Übungen. Beim Import vor dem ersten Seeding wendet `seedDatabase` die wiederhergestellten Präferenzen auf den Katalog an.
+
+`plates.ts` rechnet mit symmetrischen Standardscheibenpaaren in kg oder lbs ohne Inventarlimit. Bei gleichem Abstand wird die niedrigere Last vorgeschlagen.

@@ -1023,7 +1023,10 @@ export function computeWeeklySchedule(params: {
   // Map logs in current week by local dateKey (newest first on same day)
   const logsByDate = new Map<string, WorkoutLog[]>();
   const weekStartMs = monday.getTime();
-  const weekEndMs = weekStartMs + 7 * 24 * 60 * 60 * 1000;
+  const nextMonday = new Date(monday);
+  nextMonday.setDate(nextMonday.getDate() + 7);
+  nextMonday.setHours(0, 0, 0, 0);
+  const weekEndMs = nextMonday.getTime();
 
   // Only non-cardio-only logs fulfill planned strength slots in the weekly schedule.
   for (const log of logs) {

@@ -66,13 +66,13 @@ export const BottomTabBar: React.FC<BottomTabBarProps> = ({
               onClick={() => {
                 onChange(tab.id);
               }}
-              className={`relative z-10 flex min-h-[44px] items-center justify-center gap-1.5 rounded-full px-2.5 transition-colors active:scale-[0.96] ${
+              className={`relative z-10 flex min-h-[44px] items-center justify-center gap-1.5 rounded-full px-2.5 max-[360px]:px-1 max-[360px]:gap-1 transition-colors active:scale-[0.96] ${
                 isActive ? 'text-white' : 'text-ink-secondary hover:text-white/85'
               }`}
             >
               <div className="relative flex items-center">
                 <Icon
-                  className="h-[17px] w-[17px] transition-colors"
+                  className="h-[17px] w-[17px] max-[360px]:h-[15px] max-[360px]:w-[15px] transition-colors"
                   style={isActive ? { color: 'var(--app-action, #0A84FF)' } : undefined}
                   strokeWidth={isActive ? 2.15 : 1.75}
                 />
@@ -81,7 +81,7 @@ export const BottomTabBar: React.FC<BottomTabBarProps> = ({
                 )}
               </div>
               <span
-                className={`text-[12.5px] tracking-tight truncate ${
+                className={`text-[12.5px] max-[360px]:text-[11.5px] tracking-tight truncate ${
                   isActive ? 'font-semibold text-white' : 'font-medium'
                 }`}
               >

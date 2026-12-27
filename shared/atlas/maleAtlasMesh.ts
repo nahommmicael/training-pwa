@@ -474,6 +474,21 @@ export function decodeAtlasMesh(buffer: ArrayBuffer, female = false): T.BufferGe
       normals.setXYZ(i, normal.x, normal.y, normal.z);
     }
   }
+  // Signed normal variation along each edge approximates local cavity shading.
+  // Bake before upload so the effect is independent of viewport and rotation.
+  const cavity = new Float32Array(vertCount);
+  const delta = new T.Vector3(), dn = new T.Vector3(), temp = new T.Vector3();
+  for (let i = 0; i < idxCount; i++) {
+    const a = qIdx[i], b = qIdx[i % 3 === 2 ? i - 2 : i + 1];
+    delta.fromArray(positions, a * 3).sub(temp.fromArray(positions, b * 3));
+    dn.fromBufferAttribute(normals, a).sub(temp.fromBufferAttribute(normals, b));
+    cavity[a] -= dn.dot(delta) / Math.max(0.00004, delta.lengthSq());
+  }
+  for (let i = 0; i < vertCount; i++) {
+    cavity[i] = 1 - 0.63 * smoothstep(0, 24, cavity[i] / Math.max(1, degree[i]));
+  }
+  geo.setAttribute('occlusion', new T.BufferAttribute(cavity, 1));
+
   const muscleIdx = new Float32Array(vertCount * 3);
   const muscleWt = new Float32Array(vertCount * 3);
   const scratch = new Float32Array(regionKeys.length);

@@ -467,6 +467,10 @@
 }
 
 /* Record highlight & strength rows */
+.progress-modern .week-progress > .progress-highlight,
+.progress-modern .lift-line {
+  border-top: var(--hair);
+}
 .progress-modern .progress-highlight,
 .progress-modern .lift-line {
   display: grid;
@@ -475,7 +479,6 @@
   gap: 10px;
   width: 100%;
   text-align: left;
-  border-top: var(--hair);
   padding: 13px 0;
   font-size: 0.94rem;
   font-weight: 530;
@@ -488,26 +491,28 @@
   min-height: 44px;
   font-size: 0.9rem;
 }
+.progress-modern .tier-milestone-card {
+  padding: 13px 10px 10px 16px;
+}
 .progress-modern .tier-highlight-row {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
-  align-items: center;
-  gap: 10px;
-  border-top: var(--hair);
-  padding: 11px 0;
+  align-items: start;
+  gap: 6px;
 }
 .progress-modern .tier-highlight-copy {
   display: grid;
-  gap: 2px;
+  gap: 3px;
   min-width: 0;
 }
 .progress-modern .tier-highlight-title {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  font-size: 0.78rem;
+  font-size: 0.75rem;
   font-weight: 640;
-  letter-spacing: 0.01em;
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
 }
 .progress-modern .tier-highlight-title i {
   width: 6px;
@@ -515,21 +520,45 @@
   border-radius: 50%;
   flex-shrink: 0;
 }
+.progress-modern .tier-highlight-rank {
+  font-size: 1.02rem;
+  font-weight: 660;
+  letter-spacing: -0.02em;
+  color: var(--ink);
+  line-height: 1.25;
+}
 .progress-modern .tier-highlight-copy small {
-  color: rgba(255, 255, 255, 0.78);
+  color: rgba(255, 255, 255, 0.76);
   font-size: 0.82rem;
-  line-height: 1.35;
+  line-height: 1.38;
+}
+.progress-modern .tier-highlight-actions {
+  margin-top: 2px;
+}
+.progress-modern .tier-highlight-share {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 36px;
+  padding: 2px 0;
+  font-size: 0.8rem;
+  font-weight: 600;
 }
 .progress-modern .tier-highlight-close {
-  width: 28px;
-  height: 28px;
-  min-width: 28px;
-  min-height: 28px;
+  width: 44px;
+  height: 44px;
+  min-width: 44px;
+  min-height: 44px;
+  margin-top: -6px;
   border-radius: 999px;
   display: grid;
   place-items: center;
   color: var(--secondary);
-  background: rgba(255, 255, 255, 0.05);
+  background: transparent;
+}
+.progress-modern .tier-highlight-close:active {
+  background: rgba(255, 255, 255, 0.08);
+  color: var(--ink);
 }
 .progress-modern .record-value {
   font-size: 0.84rem;
@@ -818,6 +847,351 @@
 }
 .progress-modern .atlas-switch {
   padding: 0 3px;
+}
+
+/* Atlas Detail Sheet — Quiet Luxury Schwerpunkte & Exercise Suggestions */
+.progress-modern .atlas-detail-seg {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 4px;
+  padding: 3px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.05);
+  border: var(--hair);
+}
+.progress-modern .atlas-detail-seg button {
+  min-height: 40px;
+  border-radius: 999px;
+  font-size: 0.85rem;
+  font-weight: 600;
+  color: var(--secondary);
+  transition:
+    background-color 180ms ease,
+    color 180ms ease;
+}
+.progress-modern .atlas-detail-seg button[data-active='true'] {
+  background: rgba(255, 255, 255, 0.13);
+  color: var(--ink);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.12);
+}
+
+.progress-modern .atlas-focus-section {
+  display: grid;
+  gap: 8px;
+}
+.progress-modern .atlas-focus-head {
+  display: grid;
+  gap: 2px;
+}
+.progress-modern .atlas-focus-row {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 7px;
+}
+.progress-modern .atlas-focus-gap-btn {
+  width: 100%;
+  min-height: 48px;
+  cursor: pointer;
+}
+.progress-modern .atlas-focus-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  width: 100%;
+}
+.progress-modern .atlas-focus-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-weight: 600;
+  font-size: 0.92rem;
+  color: var(--ink);
+  min-width: 0;
+}
+.progress-modern .atlas-focus-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--action);
+  box-shadow: 0 0 8px rgba(var(--app-action-rgb, 126, 178, 232), 0.7);
+  flex-shrink: 0;
+}
+.progress-modern .atlas-focus-sets {
+  font-size: 0.83rem;
+  font-weight: 550;
+  color: rgba(255, 255, 255, 0.82);
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.progress-modern .atlas-gap-cta {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: var(--action);
+  background: rgba(var(--app-action-rgb, 126, 178, 232), 0.12);
+  border: 1px solid rgba(var(--app-action-rgb, 126, 178, 232), 0.24);
+  white-space: nowrap;
+}
+.progress-modern .atlas-focus-bar {
+  height: 3.5px;
+  width: 100%;
+  border-radius: 99px;
+  background: rgba(255, 255, 255, 0.08);
+  overflow: hidden;
+}
+.progress-modern .atlas-focus-fill {
+  height: 100%;
+  border-radius: 99px;
+  background: var(--action);
+  transition: width 320ms var(--apple-spring);
+}
+.progress-modern .atlas-focus-single-ex {
+  color: var(--secondary);
+  font-size: 0.82rem;
+}
+.progress-modern .atlas-focus-exercises {
+  display: grid;
+  gap: 3px;
+}
+.progress-modern .atlas-focus-ex-line {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+}
+.progress-modern .atlas-focus-ex-line small:last-child {
+  white-space: nowrap;
+  color: rgba(255, 255, 255, 0.68);
+}
+.progress-modern .atlas-focus-more {
+  justify-self: start;
+  min-height: 32px;
+  padding: 2px 0;
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: var(--action);
+}
+.progress-modern .atlas-empty-cta {
+  display: grid;
+  gap: 10px;
+}
+.progress-modern .atlas-browse-btn {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  min-height: 46px;
+  padding: 10px 14px;
+  border-radius: 16px;
+  background: rgba(255, 255, 255, 0.055);
+  border: var(--hair);
+  color: var(--ink);
+  font-size: 0.88rem;
+  font-weight: 600;
+}
+.progress-modern .atlas-browse-btn svg {
+  color: var(--secondary);
+}
+
+.progress-modern .atlas-suggestions-view {
+  display: grid;
+  gap: 10px;
+}
+.progress-modern .atlas-pill-scroll {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  overflow-x: auto;
+  scrollbar-width: none;
+  padding-right: 18px;
+  -webkit-mask-image: linear-gradient(to right, #000 0%, #000 88%, transparent 100%);
+  mask-image: linear-gradient(to right, #000 0%, #000 88%, transparent 100%);
+}
+.progress-modern .atlas-pill-scroll::-webkit-scrollbar {
+  display: none;
+}
+.progress-modern .atlas-filter-pill {
+  flex: none;
+  min-height: 38px;
+  padding: 6px 13px;
+  border-radius: 999px;
+  font-size: 0.82rem;
+  font-weight: 600;
+  color: var(--secondary);
+  background: rgba(255, 255, 255, 0.05);
+  border: var(--hair);
+  white-space: nowrap;
+}
+.progress-modern .atlas-filter-pill[aria-pressed='true'] {
+  background: #ffffff;
+  color: #000000;
+  border-color: transparent;
+}
+.progress-modern .atlas-filter-pill--sub {
+  min-height: 34px;
+  padding: 5px 11px;
+  font-size: 0.78rem;
+  font-weight: 560;
+}
+.progress-modern .atlas-filter-pill--sub[aria-pressed='true'] {
+  background: rgba(var(--app-action-rgb, 126, 178, 232), 0.18);
+  color: var(--action);
+  border-color: rgba(var(--app-action-rgb, 126, 178, 232), 0.45);
+}
+.progress-modern .atlas-readonly-note {
+  padding: 8px 12px;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.04);
+  border: var(--hair);
+}
+.progress-modern .atlas-suggestion-row {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 8px;
+}
+.progress-modern .atlas-suggestion-main {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.progress-modern .atlas-suggestion-copy {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+  flex: 1;
+}
+.progress-modern .atlas-suggestion-name {
+  font-size: 0.92rem;
+  font-weight: 600;
+  color: var(--ink);
+  line-height: 1.3;
+}
+.progress-modern .atlas-suggestion-meta {
+  font-size: 0.78rem;
+  color: var(--secondary);
+}
+.progress-modern .atlas-in-plan-tag,
+.progress-modern .atlas-added-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-top: 2px;
+  font-size: 0.75rem;
+  font-weight: 600;
+  width: fit-content;
+}
+.progress-modern .atlas-in-plan-tag {
+  color: rgba(255, 255, 255, 0.68);
+}
+.progress-modern .atlas-added-pill {
+  color: var(--positive);
+}
+.progress-modern .atlas-add-btn {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0 12px;
+  border-radius: 999px;
+  font-size: 0.8rem;
+  font-weight: 600;
+  color: var(--ink);
+  background: rgba(255, 255, 255, 0.09);
+  border: var(--hair);
+}
+.progress-modern .atlas-add-btn[data-open='true'] {
+  background: rgba(var(--app-action-rgb, 126, 178, 232), 0.18);
+  color: var(--action);
+  border-color: rgba(var(--app-action-rgb, 126, 178, 232), 0.45);
+}
+.progress-modern .atlas-add-btn:disabled {
+  opacity: 0.35;
+}
+.progress-modern .atlas-done-badge {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+  border-radius: 999px;
+  color: var(--positive);
+  background: rgba(48, 209, 88, 0.12);
+}
+.progress-modern .atlas-unit-picker {
+  display: grid;
+  gap: 6px;
+  padding: 10px;
+  border-radius: 14px;
+  background: rgba(0, 0, 0, 0.38);
+  border: var(--hair);
+}
+.progress-modern .atlas-unit-picker-label {
+  font-size: 0.76rem;
+  font-weight: 600;
+  color: var(--secondary);
+}
+.progress-modern .atlas-unit-list {
+  display: grid;
+  gap: 5px;
+}
+.progress-modern .atlas-unit-option {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  width: 100%;
+  min-height: 44px;
+  padding: 8px 11px;
+  border-radius: 12px;
+  text-align: left;
+  background: rgba(255, 255, 255, 0.045);
+  border: 1px solid rgba(255, 255, 255, 0.06);
+  color: var(--ink);
+}
+.progress-modern .atlas-unit-option[data-recommended='true'] {
+  background: rgba(var(--app-action-rgb, 126, 178, 232), 0.11);
+  border-color: rgba(var(--app-action-rgb, 126, 178, 232), 0.34);
+}
+.progress-modern .atlas-unit-option:disabled {
+  opacity: 0.55;
+}
+.progress-modern .atlas-unit-option-title {
+  display: grid;
+  min-width: 0;
+}
+.progress-modern .atlas-unit-option-title strong {
+  font-size: 0.85rem;
+  font-weight: 600;
+}
+.progress-modern .atlas-unit-option-title small {
+  font-size: 0.74rem;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.progress-modern .atlas-unit-rec {
+  flex-shrink: 0;
+  font-size: 0.72rem;
+  font-weight: 620;
+  color: var(--action);
+}
+.progress-modern .atlas-unit-state {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 0.74rem;
+  color: var(--positive);
 }
 
 /* Ruhiger 2er-Pill-Umschalter über dem Atlas */
@@ -1173,7 +1547,7 @@
   border-radius: 50%;
   pointer-events: none;
 }
-/* Präzisions-Sockelring unter der Skulptur (Stufe 1..4: Quarz, Bronze, Silber, Champagner-Gold) */
+/* Präzisions-Sockelring unter der Skulptur (Stufe 1..4: Jade, Bronze, Silber, Champagner-Gold) */
 .progress-modern .atlas-stage[data-live='true'][data-tier='1']::after,
 .progress-modern .atlas-stage[data-live='true'][data-tier='2']::after,
 .progress-modern .atlas-stage[data-live='true'][data-tier='3']::after,
@@ -1196,8 +1570,8 @@
     box-shadow 320ms ease;
 }
 .progress-modern .atlas-stage[data-live='true'][data-tier='1']::after {
-  --pedestal-ring: rgba(196, 210, 232, 0.24);
-  --pedestal-glow: rgba(196, 210, 232, 0.08);
+  --pedestal-ring: rgba(94, 168, 148, 0.38);
+  --pedestal-glow: rgba(94, 168, 148, 0.14);
 }
 .progress-modern .atlas-stage[data-live='true'][data-tier='2']::after {
   --pedestal-ring: rgba(214, 170, 126, 0.38);
@@ -1494,3 +1868,42 @@
     font-size: 0.77rem;
   }
 }
+
+.progress-modern .dashboard-period .range { min-height: 44px; margin-block: 0; font-size: 13px; padding: 4px 12px; }
+.progress-modern .week-progress { padding: 10px 16px 0; }
+.progress-modern .week-progress .week-open { min-height: 46px; padding-block: 0; }
+.progress-modern .week-progress .consistency-strip { margin-top: 0; padding-block: 5px 8px; border-top: 0; }
+.progress-modern .week-progress .consistency-bars { gap: 5px; height: 12px; }
+.progress-modern .week-progress .week-dot { height: 6px; }
+.progress-modern .dashboard-insight { padding: 10px 16px; }
+.progress-modern .week-progress .week-insight { display: block; margin: 0; padding: 8px 0; min-height: 44px; border-top: var(--hair); font-size: 13px; text-wrap: pretty; }
+.progress-modern .milestone-metrics { display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); gap: 10px; padding-block: 12px; }
+.progress-modern .milestone-metrics strong { display: block; font-size: 21px; font-weight: 650; color: var(--ink); font-variant-numeric: tabular-nums; }
+.progress-modern .milestone-gains .row { padding: 10px 0; border-top: 1px solid var(--line); font-size: 13px; }
+.progress-modern .milestone-gains .row strong { text-align: right; color: var(--action); font-size: 12px; flex-shrink: 0; }
+.progress-modern .milestone-note { border-top: 1px solid var(--line); padding-top: 12px; margin-top: 12px; }
+
+.progress-modern .milestone-card .text { min-height: 44px; }
+
+/* Compact, quiet health context beneath the atlas. */
+.progress-modern .health-fusion-card { padding: 14px 16px; }
+.progress-modern .health-card-heading { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; }
+.progress-modern .health-card-heading h2 { font-size: 17px; line-height: 1.24; margin: 0 0 3px; }
+.progress-modern .health-card-heading > div > small { font-size: 12px; color: var(--secondary); }
+.progress-modern .health-icon-button { display: inline-flex; align-items: center; justify-content: center; min-width: 44px; min-height: 44px; flex-shrink: 0; color: var(--action); padding: 0; }
+.progress-modern .health-micro-grid { display: grid; gap: 0; margin-top: 13px; }
+.progress-modern .health-micro { min-width: 0; display: flex; flex-direction: column; gap: 4px; padding: 0 8px; }
+.progress-modern .health-micro:first-child { padding-left: 0; }
+.progress-modern .health-micro:last-child { padding-right: 0; }
+.progress-modern .health-micro + .health-micro { border-left: 1px solid var(--line); }
+.progress-modern .health-micro > small { color: var(--secondary); font-size: 11px; line-height: 1.25; overflow-wrap: anywhere; }
+.progress-modern .health-micro > strong { color: var(--ink); font-size: clamp(13px, 3.8vw, 16px); line-height: 1.25; font-weight: 650; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.progress-modern .health-insight { margin-top: 13px; border-top: 1px solid var(--line); padding-top: 10px; }
+.progress-modern .health-insight > p { font-size: 13px; line-height: 1.45; color: var(--ink); margin: 0; }
+.progress-modern .health-insight > small { display: block; color: var(--secondary); margin-top: 6px; font-size: 12px; line-height: 1.4; }
+.progress-modern .health-mode-action { display: inline-flex; align-items: center; gap: 4px; min-height: 44px; color: var(--action); font-size: 13px; padding: 0; }
+.progress-modern .health-opt-in { display: flex; align-items: center; gap: 3px; padding-block: 9px; }
+.progress-modern .health-opt-in-main { display: flex; align-items: center; flex: 1; min-width: 0; gap: 10px; min-height: 48px; }
+.health-accent { color: var(--app-action); }
+.progress-modern .health-opt-in-main strong { display: block; font-size: 14px; font-weight: 600; color: var(--ink); }
+.progress-modern .health-opt-in-main small { display: block; font-size: 11.5px; line-height: 1.35; color: var(--secondary); margin-top: 3px; }

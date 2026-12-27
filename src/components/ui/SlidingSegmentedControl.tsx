@@ -9,6 +9,7 @@ import {
   beginHapticSelection,
   endHapticSelection,
   hapticSelection,
+  haptics,
 } from '../../engine/nativeBridge';
 import { clamp, createSpring, projectedSegment, reducedMotion, rubberBand } from './motionPhysics';
 
@@ -174,7 +175,7 @@ export function SlidingSegmentedControl({
           !gesture.current?.dragging &&
           e.detail !== 0
         )
-          hapticSelection();
+          haptics.detent();
       }}
       onKeyDown={(e) => {
         if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(e.key)) return;
@@ -188,7 +189,7 @@ export function SlidingSegmentedControl({
         if (next !== index) {
           buttons()[next]?.focus();
           buttons()[next]?.click();
-          hapticSelection();
+          haptics.detent();
         }
       }}
     >

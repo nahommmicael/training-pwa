@@ -57,7 +57,7 @@
   inset: 0;
   pointer-events: none;
   z-index: 0;
-  background: linear-gradient(180deg, var(--shade), var(--app-base) 93%);
+  background: linear-gradient(180deg, var(--shade), color-mix(in srgb, var(--shade) 28%, var(--app-base)) 100%);
   opacity: 0.72;
   transition: opacity 420ms cubic-bezier(0.22, 1, 0.36, 1);
 }
@@ -97,9 +97,13 @@
   content: '';
   position: absolute;
   inset: 0 0 auto;
-  height: clamp(290px, 49dvh, 740px);
-  -webkit-mask-image: linear-gradient(transparent, #000 36%, transparent);
-  mask-image: linear-gradient(transparent, #000 36%, transparent);
+  height: 100%;
+  background: linear-gradient(0deg, rgba(6,7,10,.38), transparent 75%),
+    url(./assets/grain.svg) repeat, url(./assets/stone.webp) center / cover,
+    url(./assets/strata.svg) center / 100% 100% no-repeat,
+    linear-gradient(130deg, var(--shade), var(--rock) 72%, var(--shade));
+  -webkit-mask-image: linear-gradient(#000 0%, #000 30%, rgba(0,0,0,.75) 60%, rgba(0,0,0,.65) 100%);
+  mask-image: linear-gradient(#000 0%, #000 30%, rgba(0,0,0,.75) 60%, rgba(0,0,0,.65) 100%);
   opacity: 0.62;
 }
 
@@ -285,6 +289,33 @@ button {
 
 .animate-timer-done {
   animation: breathingGreenGlow 1.3s ease-in-out 2;
+}
+
+/* Calm OMUS focus impulse when jumping from a Dashboard PR into a Kraft exercise card */
+@keyframes omusFocusPulse {
+  0% {
+    background-color: rgba(var(--app-action-rgb, 126, 178, 232), 0);
+    box-shadow: inset 0 0 0 1px rgba(var(--app-action-rgb, 126, 178, 232), 0);
+  }
+  26% {
+    background-color: rgba(var(--app-action-rgb, 126, 178, 232), 0.11);
+    box-shadow: inset 0 0 0 1px rgba(var(--app-action-rgb, 126, 178, 232), 0.42);
+  }
+  100% {
+    background-color: rgba(var(--app-action-rgb, 126, 178, 232), 0);
+    box-shadow: inset 0 0 0 1px rgba(var(--app-action-rgb, 126, 178, 232), 0);
+  }
+}
+
+.omus-focus-pulse {
+  animation: omusFocusPulse 1200ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .omus-focus-pulse {
+    animation: none;
+    box-shadow: inset 0 0 0 1px rgba(var(--app-action-rgb, 126, 178, 232), 0.35);
+  }
 }
 
 /* Tactile Set-Check + Concentric Ripple + Pill Bounce */
@@ -626,6 +657,7 @@ button {
 
 .motion-disclosure {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   grid-template-rows: 0fr;
   opacity: 0;
   visibility: hidden;
@@ -680,3 +712,113 @@ button {
 
 .motion-details[data-open=true] .motion-details-closed { display: none; }
 .motion-details[data-open=true] .motion-details-open { display: inline; }
+
+/* Native iOS statusbar glass shield — invisible at scrollTop 0 so stone runs cleanly to y = 0, fades in softly with feathered bottom mask only while scrolling */
+.app-statusbar-shield {
+  position: fixed;
+  inset: 0 0 auto 0;
+  height: calc(var(--safe-top) + 14px);
+  z-index: 24;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 180ms cubic-bezier(0.22, 1, 0.36, 1);
+  background: rgba(8, 9, 12, 0.24);
+  -webkit-backdrop-filter: blur(14px) saturate(140%);
+  backdrop-filter: blur(14px) saturate(140%);
+  -webkit-mask-image: linear-gradient(to bottom, #000 45%, transparent 100%);
+  mask-image: linear-gradient(to bottom, #000 45%, transparent 100%);
+}
+.app-statusbar-shield[data-scrolled="true"] {
+  opacity: 1;
+}
+@media (prefers-reduced-transparency: reduce) {
+  .app-statusbar-shield {
+    background: rgba(8, 9, 12, 0.90);
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .app-statusbar-shield {
+    transition: none;
+  }
+}
+
+/* Full-screen scrolling: cards scroll fully visible behind the floating glass BottomTabBar (no mask clipping). */
+.app-scroll-container[data-tab-clearance="true"] {
+  height: 100dvh;
+}
+.app-scroll-container[data-tab-clearance="true"] .home-training-screen,
+.app-scroll-container[data-tab-clearance="true"] .app-tab-page {
+  padding-bottom: calc(max(12px, var(--safe-bottom)) + 96px);
+}
+.app-scroll-container[data-tab-clearance="true"][data-workout-action-docked="true"] .home-training-screen {
+  padding-bottom: calc(max(12px, var(--safe-bottom)) + 156px);
+}
+.home-training-screen {
+  padding-bottom: calc(max(12px, var(--safe-bottom)) + 76px);
+}
+.home-start-action {
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.26);
+}
+.home-start-dock {
+  position: fixed;
+  z-index: 29;
+  bottom: calc(max(12px, var(--safe-bottom)) + 66px);
+  left: 50%;
+  width: min(calc(100% - 74px), 374px);
+  transform: translateX(-50%);
+  pointer-events: none;
+  visibility: hidden;
+}
+.home-start-dock[data-visible="true"] {
+  pointer-events: auto;
+  visibility: visible;
+}
+.home-start-dock .home-start-action {
+  box-shadow: 0 8px 28px rgba(0, 0, 0, .74), 0 0 0 1px rgba(255,255,255,.16);
+}
+
+
+/* Native time inputs have an intrinsic WebKit shadow-DOM width. */
+.native-time-field {
+  display: block;
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  min-inline-size: 0;
+  box-sizing: border-box;
+  appearance: none;
+  -webkit-appearance: none;
+  color-scheme: dark;
+}
+.native-time-field::-webkit-date-and-time-value {
+  min-width: 0;
+  max-width: 100%;
+  width: 100%;
+  text-align: left;
+}
+.native-time-field::-webkit-datetime-edit {
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+  padding: 0;
+}
+
+:root { --kb-height: 0px; }
+.isKeyboardOpen [data-sheet-scroll][data-kb-scroll] {
+  height: var(--kb-body-height);
+}
+.isKeyboardOpen [data-kb-scroll] {
+  padding-bottom: calc(var(--kb-height) + 16px);
+  scroll-padding-bottom: calc(var(--kb-height) + 16px);
+}
+.isKeyboardOpen.kb-numeric [data-kb-scroll] {
+  padding-bottom: calc(var(--kb-height) + 60px);
+  scroll-padding-bottom: calc(var(--kb-height) + 60px);
+}
+@media (pointer: coarse) {
+  :where(input, textarea):is([class*="text-[13px]"], [class*="text-[14px]"], [class*="text-[15px]"], .text-sm) {
+    font-size: 16px;
+  }
+}

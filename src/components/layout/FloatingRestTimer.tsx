@@ -64,10 +64,13 @@ export const FloatingRestTimer: React.FC<FloatingRestTimerProps> = ({
 
     update();
     const onVisibility = () => {
-      if (document.visibilityState === 'visible') {
+      if (document.hidden) {
         window.cancelAnimationFrame(frameId);
-        update();
+        frameId = 0;
+        return;
       }
+      window.cancelAnimationFrame(frameId);
+      update();
     };
     document.addEventListener('visibilitychange', onVisibility);
 

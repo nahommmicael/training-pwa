@@ -1,3 +1,4 @@
+import { normalizeRoutine, normalizeTrainingReminders } from '../engine/reminderPreferences';
 import type {
   ActiveWorkout,
   AppSettings,
@@ -9,7 +10,7 @@ import type {
   TrainingPlan,
   WorkoutLog,
 } from '../types/training';
-import { db, DEFAULT_SETTINGS } from './database';
+import { db, DEFAULT_SETTINGS, CURRENT_PLAN_CALIBRATION_VERSION } from './database';
 import { convertV1SnapshotToV2, type V1Snapshot } from './migrationV2';
 
 function hasUniqueIds<T extends { id: string }>(items: T[]): boolean {
@@ -51,7 +52,7 @@ export async function buildBackupV2Payload(): Promise<BackupV2Payload> {
 
       const [
         rawPlans,
-        exercisePrefs,
+        savedPrefs,
         allExercises,
         allLogs,
         allMetrics,
@@ -106,6 +107,17 @@ export async function buildBackupV2Payload(): Promise<BackupV2Payload> {
         };
       });
 
+      // Also recover setups edited by older versions which wrote only to exercises.
+      const byId = new Map(savedPrefs.map(p => [p.exerciseId, p]));
+      for (const ex of allExercises) {
+        if (ex.profileId && ex.profileId !== profile.id) continue;
+        const old = byId.get(ex.id);
+        // Explicit empty setups matter too: restoring a backup taken before the first
+        // note must remove a note added later on the same device.
+        byId.set(ex.id, { ...old, profileId: profile.id, exerciseId: ex.id,
+          setup: ex.setup ?? old?.setup ?? {}, updatedAt: old?.updatedAt ?? profile.createdAt });
+      }
+      const exercisePrefs = [...byId.values()];
       const customExercises = allExercises.filter(
         (ex) => ex.isCustom && (!ex.profileId || ex.profileId === profile.id),
       );
@@ -138,6 +150,9 @@ export async function buildBackupV2Payload(): Promise<BackupV2Payload> {
           installHintDismissed: settings.installHintDismissed,
           language: settings.language,
           hapticsEnabled: settings.hapticsEnabled ?? DEFAULT_SETTINGS.hapticsEnabled,
+          weightUnit: settings.weightUnit ?? 'kg',
+          supplementRoutine: settings.supplementRoutine,
+          trainingReminders: settings.trainingReminders,
           trackedMeasures: settings.trackedMeasures
             ? [...settings.trackedMeasures]
             : undefined,
@@ -186,8 +201,7 @@ export async function exportFullBackup(): Promise<void> {
 
   const settings = await db.settings.get('app');
   if (settings) {
-    await db.settings.put({
-      ...settings,
+    await db.settings.update('app', {
       workoutsSinceBackup: 0,
       lastBackupAt: Date.now(),
     });
@@ -196,7 +210,7 @@ export async function exportFullBackup(): Promise<void> {
 
 export async function importFullBackup(
   fileText: string,
-  options?: { allowOverwriteActiveWorkout?: boolean },
+  options?: { allowOverwriteActiveWorkout?: boolean; restoreOnlyIfEmpty?: boolean },
 ): Promise<void> {
   let raw: unknown;
   try {
@@ -216,6 +230,8 @@ export async function importFullBackup(
     throw new Error('Nicht unterstützte Backup-Version.');
   }
 
+  if (options?.restoreOnlyIfEmpty && version !== 2) throw new Error('Unsupported automatic backup');
+
   let profileToWrite: LocalProfile;
   let plansToWrite: TrainingPlan[];
   let prefsToWrite: ExercisePreference[];
@@ -230,6 +246,9 @@ export async function importFullBackup(
     | 'installHintDismissed'
     | 'language'
     | 'hapticsEnabled'
+    | 'weightUnit'
+    | 'supplementRoutine'
+    | 'trainingReminders'
     | 'trackedMeasures'
     | 'preferredFreeWeekdays'
   >;
@@ -276,6 +295,9 @@ export async function importFullBackup(
       language: converted.settings.language,
       hapticsEnabled:
         converted.settings.hapticsEnabled ?? DEFAULT_SETTINGS.hapticsEnabled,
+      weightUnit: converted.settings.weightUnit === 'lbs' ? 'lbs' : 'kg',
+      supplementRoutine: converted.settings.supplementRoutine,
+      trainingReminders: converted.settings.trainingReminders,
       trackedMeasures: converted.settings.trackedMeasures,
       preferredFreeWeekdays: converted.settings.preferredFreeWeekdays,
     };
@@ -330,12 +352,15 @@ export async function importFullBackup(
       : null;
     restoredSettings = {
       soundEnabled: v2.settings?.soundEnabled ?? true,
-      soundVolume: v2.settings?.soundVolume ?? 0.75,
+      soundVolume: v2.settings?.soundVolume ?? 0.45,
       installHintDismissed: v2.settings?.installHintDismissed ?? false,
       language:
         v2.settings?.language === 'de' || v2.settings?.language === 'en'
           ? v2.settings.language
           : undefined,
+      weightUnit: v2.settings?.weightUnit === 'lbs' ? 'lbs' : 'kg',
+      supplementRoutine: v2.settings?.supplementRoutine === undefined ? undefined : normalizeRoutine(v2.settings.supplementRoutine),
+      trainingReminders: v2.settings?.trainingReminders === undefined ? undefined : normalizeTrainingReminders(v2.settings.trainingReminders),
       hapticsEnabled:
         typeof v2.settings?.hapticsEnabled === 'boolean'
           ? v2.settings.hapticsEnabled
@@ -370,6 +395,14 @@ export async function importFullBackup(
         );
       }
 
+      if (options?.restoreOnlyIfEmpty) {
+        const [logs, metrics, profiles] = await Promise.all([db.workoutLogs.count(), db.bodyMetrics.count(), db.profiles.toArray()]);
+        if (logs || metrics || currentActive || profiles.some(profile => profile.onboardingCompletedAt)) return;
+        // Avoid retaining the anonymous seed profile alongside the recovered profile.
+        await db.profiles.clear();
+        await db.plans.clear();
+        await db.exercisePrefs.clear();
+      }
       const targetProfileId = profileToWrite.id;
 
       await db.plans.where('profileId').equals(targetProfileId).delete();
@@ -398,6 +431,14 @@ export async function importFullBackup(
       if (prefsToWrite.length > 0) await db.exercisePrefs.bulkPut(prefsToWrite);
       if (customExercisesToWrite.length > 0) {
         await db.exercises.bulkPut(customExercisesToWrite);
+      }
+      // Before first seed the catalog may be absent. seedDatabase also reads these prefs.
+      const restored = new Map(prefsToWrite.map(pref => [pref.exerciseId, pref.setup]));
+      for (const exercise of await db.exercises.toArray()) {
+        const setup = restored.get(exercise.id);
+        if (setup && JSON.stringify(exercise.setup) !== JSON.stringify(setup)) {
+          await db.exercises.update(exercise.id, { setup });
+        }
       }
       if (logsToWrite.length > 0) await db.workoutLogs.bulkPut(logsToWrite);
       if (metricsToWrite.length > 0) await db.bodyMetrics.bulkPut(metricsToWrite);
@@ -437,6 +478,7 @@ export async function importFullBackup(
         await db.templates.bulkPut(activePlan.units);
       }
 
+      const previousSettings = await db.settings.get('app');
       await db.settings.put({
         ...DEFAULT_SETTINGS,
         activeProfileId: targetProfileId,
@@ -456,6 +498,10 @@ export async function importFullBackup(
         soundEnabled: restoredSettings.soundEnabled,
         soundVolume: restoredSettings.soundVolume,
         hapticsEnabled: restoredSettings.hapticsEnabled,
+        weightUnit: restoredSettings.weightUnit,
+        supplementRoutine: restoredSettings.supplementRoutine ?? previousSettings?.supplementRoutine,
+        trainingReminders: restoredSettings.trainingReminders ?? previousSettings?.trainingReminders,
+        planCalibrationVersion: options?.restoreOnlyIfEmpty ? CURRENT_PLAN_CALIBRATION_VERSION : previousSettings?.planCalibrationVersion,
         installHintDismissed: restoredSettings.installHintDismissed,
         workoutsSinceBackup: 0,
         creatineStartDate: profileToWrite.creatineStartDate,

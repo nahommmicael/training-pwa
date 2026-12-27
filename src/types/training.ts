@@ -1,3 +1,4 @@
+import type { SupplementRoutine, TrainingReminderPreferences } from '../engine/reminderPreferences';
 import type {
   ActiveCardioEntry,
   CardioEffort,
@@ -91,6 +92,8 @@ export function matchesExerciseSearch(
 }
 
 export interface EquipmentSetup {
+  plateLoaded?: boolean;
+  plateBase?: Partial<Record<'kg' | 'lbs', number>>;
   seat?: string;
   pad?: string;
   cable?: string;
@@ -118,6 +121,8 @@ export interface Exercise {
   cues: string[];
   setup: EquipmentSetup;
   isCustom?: boolean;
+  /** Soft-archived custom exercise (hidden from pickers, preserved for historical logs/PRs) */
+  isArchived?: boolean;
   profileId?: string;
 }
 
@@ -150,14 +155,21 @@ export interface WorkoutTemplate {
 export type RirFeedback = 'too_easy' | 'optimal' | 'limit';
 export type SessionMode = 'normal' | 'low_sleep' | 'express';
 
-export interface ActiveSet {
+export type SetType = 'normal' | 'warmup' | 'drop' | 'failure';
+export interface SetDetails {
+  setType?: SetType;
+  /** Legacy records used rir for qualitative feedback. New records keep it separate. */
+  rir?: number | null | RirFeedback;
+  feedback?: RirFeedback;
+  isWarmup?: boolean;
+}
+
+export interface ActiveSet extends SetDetails {
   id: string;
   weightKg: number;
   reps: number;
   completed: boolean;
   completedAt?: number;
-  rir: RirFeedback;
-  isWarmup?: boolean;
 }
 
 export interface ActiveExerciseState {
@@ -169,6 +181,8 @@ export interface ActiveExerciseState {
   restSeconds: number;
   warmupEnabled?: boolean;
   warmupDismissed?: boolean;
+  swapEstimateKg?: number;
+  checkedWarmups?: Record<string, LoggedSet>;
   supersetWithNext?: boolean;
   transitionHint?: string;
   sets: ActiveSet[];
@@ -198,10 +212,9 @@ export interface ActiveWorkout {
   restTimer: RestTimerState | null;
 }
 
-export interface LoggedSet {
+export interface LoggedSet extends SetDetails {
   weightKg: number;
   reps: number;
-  rir: RirFeedback;
 }
 
 export interface LoggedExerciseEntry {
@@ -285,6 +298,9 @@ export const CIRCUMFERENCE_META: Record<
 };
 
 export interface BodyMetric {
+  /** Missing on legacy manual weights. HealthKit samples never belong in this table. */
+  source?: 'manual';
+  weightMeasuredAt?: number;
   id: string;
   profileId?: string;
   date: string; // YYYY-MM-DD
@@ -313,6 +329,10 @@ export interface AppSettings {
   activeProfileId?: string;
   /** UI language code (auto-detected from navigator.language if unset) */
   language?: 'de' | 'en';
+  /** Preferred display mass unit; all persisted loads remain in kg. */
+  weightUnit?: 'kg' | 'lbs';
+  supplementRoutine?: SupplementRoutine;
+  trainingReminders?: TrainingReminderPreferences;
   nextTemplateId: string;
   /** Active profile-level circumference measures shown in Körperwerte (default: ['waist']) */
   trackedMeasures?: CircumferenceKey[];
@@ -432,6 +452,9 @@ export interface BackupV2Payload {
     | 'installHintDismissed'
     | 'language'
     | 'hapticsEnabled'
+    | 'weightUnit'
+    | 'supplementRoutine'
+    | 'trainingReminders'
     | 'trackedMeasures'
     | 'preferredFreeWeekdays'
   >;

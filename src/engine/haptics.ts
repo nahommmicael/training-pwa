@@ -170,7 +170,7 @@ function runSequence(steps: SequenceStep[]): HapticHandle {
 }
 
 /** Native texture with one cancellable owner and a silent legacy fallback. */
-function signature(preset: TexturePreset, fallback: () => HapticHandle): HapticHandle {
+function signature(preset: TexturePreset, fallback: () => HapticHandle, directSelection = false): HapticHandle {
   if (!canFire()) return NOOP_HANDLE;
   if (activeDriver === capacitorDriver && !supportsTextureHaptics()) return fallback();
   const driver = activeDriver;
@@ -178,7 +178,7 @@ function signature(preset: TexturePreset, fallback: () => HapticHandle): HapticH
   const now = Date.now();
   if (preset !== 'goldPulse' && now < goldBusyUntil) return NOOP_HANDLE;
   if (preset === 'detent' && now < textureBusyUntil) return NOOP_HANDLE;
-  if (preset !== 'goldPulse' && shouldThrottle('texture', 90)) return NOOP_HANDLE;
+  if (preset !== 'goldPulse' && shouldThrottle(directSelection ? 'region-texture' : 'texture', 90)) return NOOP_HANDLE;
 
   activeSequenceCancel?.();
   activeTextureCancel?.();
@@ -241,7 +241,7 @@ export function endHapticSelection(): void {
 }
 
 export function hapticSelection(): void {
-  if (!canFire()) return;
+  if (!canFire() || Date.now() < textureBusyUntil) return;
   if (shouldThrottle('selection', 32)) return;
   const standalone = selectionDepth === 0;
   if (standalone) beginHapticSelection();
@@ -257,7 +257,7 @@ export const haptics = {
   /** Subtle debounced stepper tick for +/- weight & rep adjustments. */
   stepperTick(): void {
     if (!canFire() || shouldThrottle('stepper', 35)) return;
-    activeDriver.impact('light');
+    haptics.detent();
   },
 
   /** Tactile 90° cardinal detent while rotating/stepping the 3D Muscle Atlas. */
@@ -282,6 +282,10 @@ export const haptics = {
   /** A very light tactile stop for precise, committed selections. */
   detent(): HapticHandle {
     return signature('detent', () => impactFallback('light'));
+  },
+
+  regionDetent(): HapticHandle {
+    return signature('detent', () => impactFallback('light'), true);
   },
 
   /** Texture for an actual stone/theme change. */
@@ -394,6 +398,6 @@ export const haptics = {
 
   /** Selection tick for segmented controls, pickers, sliders (throttled). */
   selection(): void {
-    hapticSelection();
+    haptics.detent();
   },
 };

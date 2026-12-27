@@ -110,6 +110,12 @@ export class GymDatabase extends Dexie {
         }
         await tx.table<AppSettings, string>('settings').put(converted.settings);
       });
+    // Enforce the cache boundary for untyped backup imports and sync writes too.
+    const checkSource = (source: unknown) => {
+      if (source === 'apple_health') throw new Error('Health samples belong in the local health cache');
+    };
+    this.bodyMetrics.hook('creating', (_, row) => checkSource(row.source));
+    this.bodyMetrics.hook('updating', changes => { if ('source' in changes) checkSource(changes.source); });
   }
 }
 
@@ -122,8 +128,9 @@ export const DEFAULT_SETTINGS: AppSettings = {
   planStartDateKey: getLocalTodayKey(),
   planCalibrationVersion: CURRENT_PLAN_CALIBRATION_VERSION,
   soundEnabled: true,
-  soundVolume: 0.75,
+  soundVolume: 0.45,
   hapticsEnabled: true,
+  weightUnit: 'kg',
   workoutsSinceBackup: 0,
   installHintDismissed: false,
   postponedDates: [],
@@ -147,6 +154,7 @@ export async function seedDatabase(db: GymDatabase): Promise<void> {
     'rw',
     [
       db.exercises,
+      db.exercisePrefs,
       db.templates,
       db.settings,
       db.activeWorkout,
@@ -163,17 +171,17 @@ export async function seedDatabase(db: GymDatabase): Promise<void> {
       const existingExercises = await db.exercises.toArray();
       const existingMap = new Map(existingExercises.map((e) => [e.id, e]));
 
+      const owner = (await db.settings.get('app'))?.activeProfileId;
+      const prefs = owner ? await db.exercisePrefs.where('profileId').equals(owner).toArray() : [];
+      const setups = new Map(prefs.map(p => [p.exerciseId, p.setup]));
       const mergedSeed = SEED_EXERCISES.flatMap((seedEx) => {
         const prev = existingMap.get(seedEx.id);
-        if (!prev) return [seedEx];
+        if (!prev) return [{ ...seedEx, setup: setups.get(seedEx.id) ?? seedEx.setup }];
         if (prev.isCustom) return [];
         return [
           {
             ...seedEx,
-            setup: {
-              ...seedEx.setup,
-              ...prev.setup,
-            },
+            setup: prev.setup ?? setups.get(seedEx.id) ?? seedEx.setup,
           },
         ];
       });
@@ -300,4 +308,19 @@ export function getNextTemplateIdInQueue(
   const idx = sorted.findIndex((t) => t.id === currentTemplateId);
   if (idx === -1) return sorted[0].id;
   return sorted[(idx + 1) % sorted.length].id;
+}
+
+// Keep the exercise used by the workout UI and the profile backup record in one commit.
+export async function saveExerciseSetup(exerciseId: string, patch: Partial<Exercise['setup']>) {
+  await db.transaction('rw', [db.settings, db.profiles, db.exercises, db.exercisePrefs], async () => {
+    const exercise = await db.exercises.get(exerciseId);
+    if (!exercise) throw new Error('Missing exercise');
+    const profileId = (await db.settings.get('app'))?.activeProfileId ?? (await db.profiles.toCollection().first())?.id;
+    const setup = { ...exercise.setup, ...patch };
+    await db.exercises.update(exerciseId, { setup });
+    if (profileId) {
+      const prev = await db.exercisePrefs.get([profileId, exerciseId]);
+      await db.exercisePrefs.put({ ...prev, profileId, exerciseId, setup, updatedAt: Date.now() });
+    }
+  });
 }

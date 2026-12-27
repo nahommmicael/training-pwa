@@ -36,6 +36,22 @@ const extraSecondary: Partial<Record<string, Region[]>> = {
   incline_db_curl: ['forearms'],
   bayesian_cable_curl: ['forearms'],
   cable_rope_hammer_curl: ['forearms'],
+  smith_rdl: ['lower_back', 'forearms'],
+  single_arm_lat_pulldown: ['forearms'],
+  single_arm_cable_row: ['obliques', 'traps', 'forearms'],
+  cable_bicep_curl: ['forearms'],
+  cable_pull_through: ['lower_back'],
+  cable_woodchopper: ['obliques'],
+  cable_pallof_press: ['obliques'],
+  side_plank: ['obliques'],
+  barbell_sumo_deadlift: ['lower_back', 'traps', 'forearms'],
+  db_reverse_lunges: ['obliques'],
+  barbell_good_morning: ['lower_back'],
+  kettlebell_swing: ['lower_back', 'forearms'],
+  barbell_shrugs: ['traps', 'forearms'],
+  back_extension_lower_back: ['lower_back'],
+  ez_reverse_curl: ['forearms'],
+  wrist_curl_db: ['forearms'],
 };
 
 export type Reading = { kg: number; reps: number; station: string };

@@ -109,13 +109,13 @@ export const ModalSheet: React.FC<ModalSheetProps> = ({
           <button
             type="button"
             onClick={onClose}
-            aria-label="Schließen"
+            aria-label={document.documentElement.lang === 'en' ? 'Close' : 'Schließen'}
             className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-white/[0.08] text-ink-secondary active:scale-95 transition-transform"
           >
             <X className="h-4 w-4" strokeWidth={2} />
           </button>
         </div>
-        <div className="min-h-0 min-w-0 overflow-y-auto overflow-x-hidden overscroll-contain no-scrollbar pt-1 pb-2">{children}</div>
+        <div data-sheet-scroll className="min-h-0 min-w-0 overflow-y-auto overflow-x-hidden overscroll-contain no-scrollbar pt-1 pb-2">{children}</div>
         {footer && <div className="shrink-0 pt-3">{footer}</div>}
       </div>
     </div>,

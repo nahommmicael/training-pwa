@@ -174,3 +174,63 @@ describe('Hevy / Strong / App CSV Transfer (Etappe B1)', () => {
     expect(newLogs[0].totalVolumeKg).toBe(550);
   });
 });
+
+describe('CSV review in onboarding and settings', () => {
+  const german = [
+    'Datum;Trainingsname;Dauer;Übungsname;Satzreihenfolge;Gewicht;Wdh.;RPE',
+    '14.03.2026, 18:00;Push;00:40:00;Bankdrücken;W;20;10;5',
+    '14.03.2026, 18:00;Push;00:40:00;Bankdrücken;D;47,5;9;8,5',
+    '14.03.2026, 18:00;Push;00:40:00;Unbekannt;F;50;6;10',
+  ].join('\n');
+
+  it('requires an explicit choice for Strong without unit and preserves warmup/drop/failure', () => {
+    const preview = parseWorkoutCsv(german, SEED_EXERCISES, [], { includeWarmups: true });
+    expect(preview.requiresUnit).toBe(true);
+    expect(() => buildImportPayload({ preview, catalog: SEED_EXERCISES, existingLogs: [], mappingOverrides: {} })).toThrow('CSV_UNIT_REQUIRED');
+    const confirmed = parseWorkoutCsv(german, SEED_EXERCISES, [], { includeWarmups: true, unit: 'kg' });
+    expect(confirmed.totalWorkingSets).toBe(2);
+    const { newLogs, newExercises } = buildImportPayload({ preview: confirmed, catalog: SEED_EXERCISES,
+      existingLogs: [], mappingOverrides: { Bankdrücken: 'barbell_bench_press', Unbekannt: 'db_lateral_raise' } });
+    expect(newExercises).toHaveLength(0);
+    expect(newLogs[0].durationSec).toBe(2400);
+    expect(newLogs[0].totalSets).toBe(2);
+    expect(newLogs[0].entries[0].sets.map(s => s.setType)).toEqual(['warmup', 'drop']);
+    expect(newLogs[0].entries[0].sets[1].weightKg).toBe(47.5);
+    expect(newLogs[0].entries[1]).toMatchObject({ exerciseId: 'db_lateral_raise', sets: [{ setType: 'failure', feedback: 'limit' }] });
+    const lbs = parseWorkoutCsv(german, [], [], { unit: 'lbs' });
+    expect(lbs.workouts[0].entries[0].sets[0].weightKg).toBe(21.5);
+  });
+
+  it('handles localized Hevy dates and headers, preserves explicit lb, and lets users undo an auto-match', () => {
+    const csv = [
+      'Titel;Startzeit;Endzeit;Übungstitel;Satzindex;Satztyp;Gewicht (lb);Wiederholungen',
+      'Zug;2. März 2026, 09:00;2. März 2026, 10:00;Bench Press (Barbell);0;Aufwärmsatz;95;10',
+      'Zug;2. März 2026, 09:00;2. März 2026, 10:00;Bench Press (Barbell);1;Muskelversagen;225;5',
+    ].join('\n');
+    const preview = parseWorkoutCsv(csv, SEED_EXERCISES, [], { includeWarmups: true, unit: 'kg' });
+    expect(preview.format).toBe('hevy');
+    expect(preview.units).toEqual(['lbs']);
+    expect(preview.mappings[0].matchedExerciseId).toBe('barbell_bench_press');
+    const { newExercises, newLogs } = buildImportPayload({ preview, catalog: SEED_EXERCISES, existingLogs: [],
+      mappingOverrides: { 'Bench Press (Barbell)': null } });
+    expect(newExercises).toHaveLength(1);
+    expect(newLogs[0].entries[0].exerciseId).toBe(newExercises[0].id);
+    expect(newLogs[0].totalVolumeKg).toBe(510);
+    expect(newLogs[0].entries[0].sets[1].setType).toBe('failure');
+  });
+
+  it('reads mixed row units, rejects conflicting values, and keeps timed holds', () => {
+    const csv = [
+      'Date,Workout Name,Exercise Name,Set Order,Weight,Weight Unit,Reps,Seconds',
+      '2026-03-19,A,Press,1,100 lb,lbs,8,',
+      '2026-03-19,A,Press,D,"20,5",kg,10,',
+      '2026-03-19,A,Press,F,50 lbs,kg,8,',
+      '2026-03-19,A,Plank,1,0,,,45',
+    ].join('\n');
+    const preview = parseWorkoutCsv(csv, SEED_EXERCISES, []);
+    expect(preview.skippedRows).toBe(1);
+    expect(preview.requiresUnit).toBe(false);
+    expect(preview.workouts[0].entries[0].sets.map(s => s.weightKg)).toEqual([45.5, 20.5]);
+    expect(preview.workouts[0].entries[1].sets[0].reps).toBe(45);
+  });
+});

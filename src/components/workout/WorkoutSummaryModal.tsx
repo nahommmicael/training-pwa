@@ -1,9 +1,15 @@
+import { ShareCardSheet } from '../ui/ShareCardSheet';
+import { workoutShareAtlas } from '../../engine/shareCards';
+import type { StoneTheme } from '../ui/StoneAppBackground';
 import React, { useEffect, useState } from 'react';
-import { Activity, Award, CheckCircle2, Flame, TrendingUp } from 'lucide-react';
+import { Activity, Award, CheckCircle2, Flame, TrendingUp, Share2 } from 'lucide-react';
 import { formatCardioBrief, formatCardioMetricsInline } from '../../engine/cardio';
-import { formatWeight } from '../../engine/progression';
-import { getStrengthTierFact } from '../../engine/standards';
-import type { WorkoutLog } from '../../types/training';
+import {
+  getStrengthTierFact,
+  getStrengthTierMaterial,
+  getStrengthTierMeta,
+} from '../../engine/standards';
+import type { Exercise, WorkoutLog } from '../../types/training';
 import { localizeExerciseByName, localizeTemplateText, localizeTierLabel, useI18n } from '../../i18n';
 import { ActivityRing } from '../ui/ActivityRing';
 import { ModalSheet } from '../ui/ModalSheet';
@@ -21,27 +27,35 @@ export interface WorkoutSummaryData {
   weekCompletedCount: number;
   weekTarget?: number;
   ghostWinsCount: number;
+  currentTierIndex?: number;
+  ratedGroupsCount?: number;
   tierUp?: {
     fromLabel: string;
     toLabel: string;
     tierIndex: number;
+    fromTierIndex?: number;
+    profile?: string;
   };
 }
 
 interface WorkoutSummaryModalProps {
   summary: WorkoutSummaryData | null;
   onClose: () => void;
+  female: boolean;
+  stone: StoneTheme;
+  exercises: Map<string, Exercise>;
 }
 
 export const WorkoutSummaryModal: React.FC<WorkoutSummaryModalProps> = ({
   summary,
-  onClose,
+  onClose, female, stone, exercises,
 }) => {
-  const { m, language, locale } = useI18n();
+  const { m, language, locale, massUnit, weightText: formatWeight, displayWeight } = useI18n();
+  const [shareOpen, setShareOpen] = useState(false);
   const [ringCount, setRingCount] = useState(0);
 
   useEffect(() => {
-    if (!summary) return;
+    if (!summary) { setShareOpen(false); return; }
     setRingCount(Math.max(0, summary.weekCompletedCount - 1));
     const timer = window.setTimeout(() => {
       setRingCount(summary.weekCompletedCount);
@@ -57,23 +71,23 @@ export const WorkoutSummaryModal: React.FC<WorkoutSummaryModalProps> = ({
   const cardioMinutes = cardioEntries.reduce((sum, c) => sum + c.durationMinutes, 0);
   const cardioLoad = cardioEntries.reduce((sum, c) => sum + c.estimatedLoad, 0);
   const isCardioOnly = log.totalSets === 0 && cardioEntries.length > 0;
+  const tierMeta = tierUp ? getStrengthTierMeta(tierUp.tierIndex) : null;
   const tierMaterial =
-    tierUp &&
-    (language === 'en'
-      ? ['Basalt', 'Quartz', 'Bronze', 'Silver', 'Gold'][Math.min(4, Math.max(0, tierUp.tierIndex))]
-      : ['Basalt', 'Quarz', 'Bronze', 'Silber', 'Gold'][Math.min(4, Math.max(0, tierUp.tierIndex))]);
-  const tierAccent =
-    tierUp && tierUp.tierIndex >= 4
-      ? { bg: 'rgba(242, 196, 92, 0.13)', border: 'rgba(242, 196, 92, 0.34)', text: '#f2cb72' }
-      : tierUp && tierUp.tierIndex === 3
-        ? { bg: 'rgba(214, 224, 239, 0.13)', border: 'rgba(214, 224, 239, 0.32)', text: '#dce6f4' }
-        : tierUp && tierUp.tierIndex === 2
-          ? { bg: 'rgba(214, 162, 115, 0.13)', border: 'rgba(214, 162, 115, 0.32)', text: '#dfb388' }
-          : { bg: 'rgba(196, 210, 228, 0.11)', border: 'rgba(196, 210, 228, 0.28)', text: '#dce6f2' };
+    tierUp && getStrengthTierMaterial(tierUp.tierIndex, language === 'en' ? 'en' : 'de');
+  const tierAccent = tierMeta
+    ? {
+        bg: `rgba(${tierMeta.auraRgb}, 0.13)`,
+        border: `rgba(${tierMeta.auraRgb}, 0.34)`,
+        text: tierMeta.color,
+      }
+    : null;
 
-  return (
+  const topPr = [...prs].sort((a, b) => b.e1Rm - a.e1Rm)[0];
+  const tier = summary.currentTierIndex ?? tierUp?.tierIndex ?? 0;
+  const atlas = workoutShareAtlas(log, exercises);
+  return (<>
     <ModalSheet
-      open={Boolean(summary)}
+      open={Boolean(summary) && !shareOpen}
       onClose={onClose}
       title={m.summary.title}
       subtitle={localizeTemplateText(log.templateTitle, language)}
@@ -173,7 +187,7 @@ export const WorkoutSummaryModal: React.FC<WorkoutSummaryModalProps> = ({
             <div className="rounded-2xl bg-white/[0.06] p-3 text-center">
               <p className="text-[11px] text-ink-secondary">{m.summary.volume}</p>
               <p className="mt-0.5 text-[18px] font-semibold text-white">
-                <RollingNumber value={log.totalVolumeKg} suffix=" kg" />
+                <RollingNumber value={displayWeight(log.totalVolumeKg)} suffix={` ${massUnit}`} />
               </p>
             </div>
           </div>
@@ -247,7 +261,7 @@ export const WorkoutSummaryModal: React.FC<WorkoutSummaryModalProps> = ({
               }`}
             >
               {comparison.volumeDeltaKg >= 0 ? '+' : ''}
-              {comparison.volumeDeltaKg.toLocaleString(locale)} kg (
+              {Math.round(displayWeight(comparison.volumeDeltaKg)).toLocaleString(locale)} {massUnit} (
               {comparison.volumeDeltaPct >= 0 ? '+' : ''}
               {comparison.volumeDeltaPct} %)
             </span>
@@ -291,7 +305,7 @@ export const WorkoutSummaryModal: React.FC<WorkoutSummaryModalProps> = ({
                 </span>
                 <SparkleBadge>
                   <span className="shimmer-badge shrink-0 rounded-full bg-accent-green/15 px-2.5 py-0.5 text-[12px] font-semibold text-accent-green tabular-nums">
-                    {formatWeight(pr.weightKg)} kg × {pr.reps}
+                    {formatWeight(pr.weightKg)} {massUnit} × {pr.reps}
                   </span>
                 </SparkleBadge>
               </div>
@@ -299,6 +313,9 @@ export const WorkoutSummaryModal: React.FC<WorkoutSummaryModalProps> = ({
           </div>
         )}
 
+        <button type="button" onClick={() => setShareOpen(true)} className="w-full min-h-12 rounded-full bg-white/[0.065] border border-white/[0.09] text-white text-[15px] font-semibold flex items-center justify-center gap-2">
+          <Share2 size={17} />{language === 'en' ? 'Share workout' : 'Training teilen'}
+        </button>
         <button
           type="button"
           onClick={onClose}
@@ -308,5 +325,17 @@ export const WorkoutSummaryModal: React.FC<WorkoutSummaryModalProps> = ({
         </button>
       </div>
     </ModalSheet>
+    {shareOpen && <ShareCardSheet open onClose={() => setShareOpen(false)} data={{
+      title: localizeTemplateText(log.templateTitle, language),
+      subtitle: new Date(log.finishedAt).toLocaleDateString(locale, { dateStyle: 'long' }),
+      stats: [{ label: language === 'en' ? 'Duration' : 'Dauer', value: `${minutes} min` },
+        { label: log.totalSets === 1 ? (language === 'en' ? 'Working set' : 'Arbeitssatz') : (language === 'en' ? 'Working sets' : 'Arbeitssätze'), value: String(log.totalSets) },
+        { label: language === 'en' ? 'Lifted' : 'Volumen', value: `${Math.round(displayWeight(log.totalVolumeKg)).toLocaleString(locale)} ${massUnit}` }],
+      performance: topPr
+        ? `PR: ${localizeExerciseByName(topPr.name, language)} ${formatWeight(topPr.weightKg)} ${massUnit} × ${topPr.reps}`
+        : undefined,
+      atlas, female, tier, stone, language, period: 'workout', ratedGroups: summary.ratedGroupsCount ?? 0,
+    }} />}
+    </>
   );
 };

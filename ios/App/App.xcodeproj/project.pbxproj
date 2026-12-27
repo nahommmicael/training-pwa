@@ -7,6 +7,13 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		F72900000000000000000002 /* RestChimePlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = F72900000000000000000001 /* RestChimePlugin.swift */; };
+		F62800000000000000000002 /* NativeSQLitePlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = F62800000000000000000001 /* NativeSQLitePlugin.swift */; };
+		F62900000000000000000002 /* HealthWeightPlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = F62900000000000000000001 /* HealthWeightPlugin.swift */; };
+		E51700000000000000000002 /* LocalBackupPlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = E51700000000000000000001 /* LocalBackupPlugin.swift */; };
+		E51700000000000000000004 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = E51700000000000000000003 /* PrivacyInfo.xcprivacy */; };
+		E51700000000000000000006 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = E51700000000000000000005 /* PrivacyInfo.xcprivacy */; };
+		D96300000000000000000002 /* ShareCardPlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = D96300000000000000000001 /* ShareCardPlugin.swift */; };
 		B85200000000000000000002 /* TextureHapticsPlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = B85200000000000000000001 /* TextureHapticsPlugin.swift */; };
 		A7400000000000000000000B /* WorkoutActivityAttributes.swift in Sources */ = {isa = PBXBuildFile; fileRef = A74000000000000000000001 /* WorkoutActivityAttributes.swift */; };
 		A7400000000000000000000C /* WorkoutActivityAttributes.swift in Sources */ = {isa = PBXBuildFile; fileRef = A74000000000000000000001 /* WorkoutActivityAttributes.swift */; };
@@ -53,6 +60,13 @@
 /* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
+		F72900000000000000000001 /* RestChimePlugin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RestChimePlugin.swift; sourceTree = "<group>"; };
+		F62800000000000000000001 /* NativeSQLitePlugin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativeSQLitePlugin.swift; sourceTree = "<group>"; };
+		F62900000000000000000001 /* HealthWeightPlugin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HealthWeightPlugin.swift; sourceTree = "<group>"; };
+		E51700000000000000000001 /* LocalBackupPlugin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LocalBackupPlugin.swift; sourceTree = "<group>"; };
+		E51700000000000000000003 /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; lastKnownFileType = text.xml; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
+		E51700000000000000000005 /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; lastKnownFileType = text.xml; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
+		D96300000000000000000001 /* ShareCardPlugin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ShareCardPlugin.swift; sourceTree = "<group>"; };
 		B85200000000000000000001 /* TextureHapticsPlugin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TextureHapticsPlugin.swift; sourceTree = "<group>"; };
 		A74000000000000000000001 /* WorkoutActivityAttributes.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkoutActivityAttributes.swift; sourceTree = "<group>"; };
 		A74000000000000000000002 /* WorkoutLiveActivityPlugin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkoutLiveActivityPlugin.swift; sourceTree = "<group>"; };
@@ -109,6 +123,7 @@
 				A74000000000000000000005 /* WorkoutActivityTimer.swift */,
 				A74000000000000000000006 /* WorkoutLockScreenView.swift */,
 				A74000000000000000000007 /* Info.plist */,
+				E51700000000000000000005 /* PrivacyInfo.xcprivacy */,
 			);
 			path = WorkoutActivityWidget;
 			sourceTree = "<group>";
@@ -138,6 +153,12 @@
 				9575E846302683BC004C1ED7 /* CapacitorView.swift */,
 				A74000000000000000000002 /* WorkoutLiveActivityPlugin.swift */,
 				B85200000000000000000001 /* TextureHapticsPlugin.swift */,
+				D96300000000000000000001 /* ShareCardPlugin.swift */,
+				F72900000000000000000001 /* RestChimePlugin.swift */,
+				F62800000000000000000001 /* NativeSQLitePlugin.swift */,
+				F62900000000000000000001 /* HealthWeightPlugin.swift */,
+				E51700000000000000000001 /* LocalBackupPlugin.swift */,
+				E51700000000000000000003 /* PrivacyInfo.xcprivacy */,
 				9575E844302683A6004C1ED7 /* App.swift */,
 				50379B222058CBB4000EE86E /* capacitor.config.json */,
 				504EC3071FED79650016851F /* AppDelegate.swift */,
@@ -237,7 +258,7 @@
 		A74000000000000000000015 /* Resources */ = {
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
-			files = ();
+			files = (E51700000000000000000006 /* PrivacyInfo.xcprivacy in Resources */,);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 		504EC3021FED79650016851F /* Resources */ = {
@@ -245,6 +266,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				504EC3121FED79650016851F /* LaunchScreen.storyboard in Resources */,
+				E51700000000000000000004 /* PrivacyInfo.xcprivacy in Resources */,
 				50B271D11FEDC1A000F3C39B /* public in Resources */,
 				504EC30F1FED79650016851F /* Assets.xcassets in Resources */,
 				50379B232058CBB4000EE86E /* capacitor.config.json in Resources */,
@@ -277,6 +299,11 @@
 				A7400000000000000000000B /* WorkoutActivityAttributes.swift in Sources */,
 				A7400000000000000000000D /* WorkoutLiveActivityPlugin.swift in Sources */,
 				B85200000000000000000002 /* TextureHapticsPlugin.swift in Sources */,
+				D96300000000000000000002 /* ShareCardPlugin.swift in Sources */,
+				F72900000000000000000002 /* RestChimePlugin.swift in Sources */,
+				F62800000000000000000002 /* NativeSQLitePlugin.swift in Sources */,
+				F62900000000000000000002 /* HealthWeightPlugin.swift in Sources */,
+				E51700000000000000000002 /* LocalBackupPlugin.swift in Sources */,
 				9575E849302683D7004C1ED7 /* SceneDelegate.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
@@ -308,7 +335,7 @@
 			buildSettings = {
 				APPLICATION_EXTENSION_API_ONLY = YES;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 1;
+				CURRENT_PROJECT_VERSION = 2;
 				DEVELOPMENT_TEAM = D8QQ62GZH4;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = WorkoutActivityWidget/Info.plist;
@@ -328,7 +355,7 @@
 			buildSettings = {
 				APPLICATION_EXTENSION_API_ONLY = YES;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 1;
+				CURRENT_PROJECT_VERSION = 2;
 				DEVELOPMENT_TEAM = D8QQ62GZH4;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = WorkoutActivityWidget/Info.plist;
@@ -457,7 +484,7 @@
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_ENTITLEMENTS = App/App.entitlements;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 1;
+				CURRENT_PROJECT_VERSION = 2;
 				DEVELOPMENT_TEAM = D8QQ62GZH4;
 				INFOPLIST_FILE = App/Info.plist;
 				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
@@ -481,7 +508,7 @@
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_ENTITLEMENTS = App/App.entitlements;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 1;
+				CURRENT_PROJECT_VERSION = 2;
 				DEVELOPMENT_TEAM = D8QQ62GZH4;
 				INFOPLIST_FILE = App/Info.plist;
 				IPHONEOS_DEPLOYMENT_TARGET = 16.0;

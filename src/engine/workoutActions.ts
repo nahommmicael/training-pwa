@@ -1,5 +1,7 @@
+import { workingEntry, isWorking, asLoggedSet } from './setDetails';
 import { markLocalStateDirty } from '../cloud/syncEngine';
 import { db } from '../db/database';
+import { persistActiveWorkoutAtomic } from '../db/sqliteStorage';
 import {
   computeIntervalTotalMinutes,
   estimateCardioLoad,
@@ -168,8 +170,10 @@ export function getHistoryForExercise(
   const sortedLogs = [...logs].sort((a, b) => b.finishedAt - a.finishedAt);
   const results: LoggedExerciseEntry[] = [];
   for (const log of sortedLogs) {
-    for (const entry of log.entries) {
-      if (entry.exerciseId === exerciseId && entry.sets.length > 0) {
+    for (const raw of log.entries) {
+      if (raw.exerciseId !== exerciseId) continue;
+      const entry = workingEntry(raw);
+      if (entry.sets.length > 0) {
         results.push({ ...entry, finishedAt: entry.finishedAt ?? log.finishedAt });
       }
     }
@@ -240,7 +244,7 @@ export function buildActiveSetsForExercise(params: {
       weightKg: startWeight,
       reps: prog.suggestedReps,
       completed: false,
-      rir: 'optimal',
+      feedback: 'optimal', rir: null, setType: 'normal',
     });
   }
   return sets;
@@ -301,7 +305,7 @@ export async function startWorkoutFromTemplate(params: {
           weightKg: 0,
           reps: slot.minReps,
           completed: false,
-          rir: 'optimal',
+          feedback: 'optimal', rir: null, setType: 'normal',
         }));
 
     return {
@@ -362,11 +366,12 @@ export async function startWorkoutFromTemplate(params: {
   };
 
   await db.activeWorkout.put(active);
+  await persistActiveWorkoutAtomic(active);
   return active;
 }
 
 export function isLoggableSet(s: ActiveSet): boolean {
-  return s.completed && s.reps > 0 && !s.isWarmup;
+  return s.completed && s.reps > 0 && isWorking(s);
 }
 
 export function computeSetVolumeKg(params: {
@@ -422,7 +427,11 @@ export async function finishActiveWorkout(params: {
 
   for (const item of active.exercises) {
     const completedSets = item.sets.filter(isLoggableSet);
-    if (completedSets.length === 0) continue;
+    const loggedSets = [
+      ...Object.values(item.checkedWarmups ?? {}),
+      ...item.sets.filter(s => s.completed && s.reps > 0),
+    ].map(asLoggedSet);
+    if (!loggedSets.length) continue;
 
     const ex = exercisesMap.get(item.exerciseId);
     const exerciseName = ex?.name ?? item.exerciseId;
@@ -452,7 +461,7 @@ export async function finishActiveWorkout(params: {
     let bestSetWeight = 0;
     let bestSetReps = 0;
 
-    const loggedSets = completedSets.map((s) => {
+    for (const s of completedSets) {
       const e1 = calculateE1Rm(s.weightKg, s.reps, {
         weightUnit: ex?.weightUnit,
         userBodyweightKg,
@@ -471,12 +480,7 @@ export async function finishActiveWorkout(params: {
         userBodyweightKg,
       });
       totalSets += 1;
-      return {
-        weightKg: s.weightKg,
-        reps: s.reps,
-        rir: s.rir,
-      };
-    });
+    }
 
     const isPr = prevHistory.length > 0 && bestSetE1Rm > prevBestE1Rm;
     if (isPr) {
@@ -502,7 +506,7 @@ export async function finishActiveWorkout(params: {
     });
   }
 
-  const plannedSets = active.exercises.reduce((sum, ex) => sum + ex.sets.length, 0);
+  const plannedSets = active.exercises.reduce((sum, ex) => sum + ex.sets.filter(isWorking).length, 0);
   const isPartial = totalSets > 0 && plannedSets > 0 && totalSets < plannedSets;
 
   const lang = settings.language === 'en' ? 'en' : 'de';
@@ -591,12 +595,11 @@ export async function finishActiveWorkout(params: {
           }
         : undefined;
 
-      await db.settings.put({
-        ...settings,
-        nextTemplateId: entries.length > 0 ? nextTemplateId : settings.nextTemplateId,
-        templateQueue: entries.length > 0 ? nextQueue : settings.templateQueue,
-        hasCustomQueue: entries.length > 0 ? true : settings.hasCustomQueue,
-        weeklyOverride: entries.length > 0 ? updatedOverride : settings.weeklyOverride,
+      await db.settings.update('app', {
+        nextTemplateId: totalSets > 0 ? nextTemplateId : settings.nextTemplateId,
+        templateQueue: totalSets > 0 ? nextQueue : settings.templateQueue,
+        hasCustomQueue: totalSets > 0 ? true : settings.hasCustomQueue,
+        weeklyOverride: totalSets > 0 ? updatedOverride : settings.weeklyOverride,
         workoutsSinceBackup:
           shouldSaveLog
             ? settings.workoutsSinceBackup + 1
@@ -604,6 +607,7 @@ export async function finishActiveWorkout(params: {
       });
     },
   );
+  await persistActiveWorkoutAtomic(null);
   if (shouldSaveLog) markLocalStateDirty(finishedAt);
 
   return { log, prs };
@@ -663,3 +667,23 @@ export {
   exportFullBackup,
   importFullBackup,
 } from '../db/backup';
+// Preserve the template slot on the replacement. The finished portion gets its own
+// identity so future permanent swaps only affect the planned exercise.
+export function swapRemaining(active: ActiveWorkout, index: number, exerciseId: string, sets: ActiveSet[], swapEstimateKg?: number): ActiveWorkout {
+  const item = active.exercises[index];
+  const done = item.sets.filter(s => s.completed);
+  const remaining = item.sets.length - done.length;
+  if (!remaining || sets.length < remaining || item.exerciseId === exerciseId) return active;
+  const keep = done.length > 0 || Object.keys(item.checkedWarmups ?? {}).length > 0;
+  const replacement: ActiveExerciseState = {
+    ...item, exerciseId, sets: sets.slice(0, remaining), targetSets: remaining,
+    checkedWarmups: undefined, warmupDismissed: false, swapEstimateKg,
+  };
+  const exercises = [...active.exercises];
+  const previous = keep ? [{
+    ...item, slotId: item.slotId + ':done:' + (done[0]?.id ?? sets[0].id),
+    sets: done, targetSets: done.length, supersetWithNext: false,
+  }] : [];
+  exercises.splice(index, 1, ...previous, replacement);
+  return { ...active, exercises, currentExerciseIndex: index + previous.length };
+}

@@ -6,11 +6,9 @@ import {
 } from '../../engine/standards';
 import { localizeTierLabel, useI18n } from '../../i18n';
 
-export const MATERIAL_TIER_GRADIENT =
-  'linear-gradient(90deg, #8e95a0 0%, #b6c2d4 28%, #cf9f72 52%, #d6e0ef 76%, #e8c97a 100%)';
+export const MATERIAL_TIER_GRADIENT = `linear-gradient(90deg, ${STRENGTH_TIERS[0].color} 0%, ${STRENGTH_TIERS[1].color} 28%, ${STRENGTH_TIERS[2].color} 52%, ${STRENGTH_TIERS[3].color} 76%, ${STRENGTH_TIERS[4].color} 100%)`;
 
-export const MATERIAL_TIER_TRACK_GRADIENT =
-  'linear-gradient(90deg, #6e747e 0%, #b6c2d4 28%, #cf9f72 52%, #d6e0ef 76%, #e8c97a 100%)';
+export const MATERIAL_TIER_TRACK_GRADIENT = `linear-gradient(90deg, #6e747e 0%, ${STRENGTH_TIERS[1].color} 28%, ${STRENGTH_TIERS[2].color} 52%, ${STRENGTH_TIERS[3].color} 76%, ${STRENGTH_TIERS[4].color} 100%)`;
 
 export const StrengthTierPill: React.FC<{
   tier: StrengthTierMeta;
@@ -77,7 +75,7 @@ export const StrengthTierBar: React.FC<StrengthTierBarProps> = ({
           tier={level.tier}
           highlightShimmer={highlightShimmer}
         />
-        <span className="min-w-0 text-right text-[11px] font-medium text-ink-secondary truncate tabular-nums">
+        <span className="min-w-0 text-right text-[11px] font-medium text-ink-secondary [overflow-wrap:anywhere] tabular-nums">
           {level.distanceText}
         </span>
       </div>

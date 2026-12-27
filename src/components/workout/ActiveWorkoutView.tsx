@@ -1,6 +1,11 @@
+import { PlateSheet, SetOptions } from './SetTools';
+import { plateBase } from '../../engine/plates';
+import { feedbackOf, isWorking, typeOfSet } from '../../engine/setDetails';
+import { displayStepKg } from '../../engine/weightUnits';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Activity,
+  Disc3,
   AlertCircle,
   ArrowLeftRight,
   ArrowRight,
@@ -23,23 +28,29 @@ import {
 } from '../../engine/cardio';
 import type { CardioActivityState } from '../../engine/workoutLiveActivity';
 import { CardioLiveRunner, CardioPickerSheet, type CardioSavePayload } from './CardioSheet';
-import { db } from '../../db/database';
+import { db, saveExerciseSetup } from '../../db/database';
+import { persistActiveWorkoutAtomic } from '../../db/sqliteStorage';
+import {
+  deleteCustomExercise,
+  inspectCustomExerciseUsage,
+  type CustomExerciseUsage,
+} from '../../db/planSync';
+import { markLocalStateDirty } from '../../cloud/syncEngine';
 import { unlockAudio, useScreenWakeLock } from '../../engine/hardware';
 import { scrollAppToTop } from '../../engine/scroll';
-import { haptics, hapticSelection } from '../../engine/nativeBridge';
+import { hapticNotification, haptics, hapticSelection } from '../../engine/nativeBridge';
 import {
   applyFollowSetAdjustment,
-  calibrateStartWeight,
   calculateE1Rm,
   calculateWarmupSets,
   computeProgressionTarget,
   estimateSwapWeightKg,
-  formatWeight,
 } from '../../engine/progression';
 import { evaluateStrengthLevel } from '../../engine/standards';
 import {
   buildActiveSetsForExercise,
   getHistoryForExercise,
+  swapRemaining,
 } from '../../engine/workoutActions';
 import {
   inferExerciseEquipment,
@@ -107,7 +118,7 @@ export const ActiveWorkoutView: React.FC<ActiveWorkoutViewProps> = ({
   onDiscardWorkout,
   onCardioActivityChange,
 }) => {
-  const { m, language } = useI18n();
+  const { m, language, massUnit, weightText: formatWeight } = useI18n();
   useScreenWakeLock(true);
 
   const [elapsedSec, setElapsedSec] = useState(
@@ -116,6 +127,11 @@ export const ActiveWorkoutView: React.FC<ActiveWorkoutViewProps> = ({
   const [showCues, setShowCues] = useState(false);
   const [swapOpen, setSwapOpen] = useState(false);
   const [addExOpen, setAddExOpen] = useState(false);
+  const [pendingDeleteCustom, setPendingDeleteCustom] = useState<{
+    ex: Exercise;
+    usage: CustomExerciseUsage;
+  } | null>(null);
+  const [deletingCustomId, setDeletingCustomId] = useState<string | null>(null);
   const [addExQuery, setAddExQuery] = useState('');
   const [equipFilter, setEquipFilter] = useState<'all' | EquipmentCategory>('all');
   const [quickCreateOpen, setQuickCreateOpen] = useState(false);
@@ -129,7 +145,7 @@ export const ActiveWorkoutView: React.FC<ActiveWorkoutViewProps> = ({
   const [runningCardio, setRunningCardio] = useState<ActiveCardioEntry | null>(null);
   const [setupOpen, setSetupOpen] = useState(false);
   const [finishConfirmOpen, setFinishConfirmOpen] = useState(false);
-  const [warmupsChecked, setWarmupsChecked] = useState<Record<string, boolean>>({});
+  const [tool, setTool] = useState<{ id: string; kind: 'type' | 'plates' }>();
   const [justCompletedSetId, setJustCompletedSetId] = useState<string | null>(null);
   const [celebratingSlotId, setCelebratingSlotId] = useState<string | null>(null);
   const [padState, setPadState] = useState<{
@@ -155,7 +171,7 @@ export const ActiveWorkoutView: React.FC<ActiveWorkoutViewProps> = ({
   useEffect(() => {
     for (const exState of active.exercises) {
       const allDone =
-        exState.sets.length > 0 && exState.sets.every((s) => s.completed);
+        (exState.sets.length > 0 || !!exState.checkedWarmups) && exState.sets.every((s) => s.completed);
       const wasDone = Boolean(prevAllDoneRef.current[exState.slotId]);
       if (allDone && !wasDone) {
         setCelebratingSlotId(exState.slotId);
@@ -172,6 +188,7 @@ export const ActiveWorkoutView: React.FC<ActiveWorkoutViewProps> = ({
     Math.max(0, active.exercises.length - 1),
   );
   const currentItem = active.exercises[currentIdx];
+  const toolSet = currentItem?.sets.find(s => s.id === tool?.id);
   const currentExercise = exercisesMap.get(currentItem?.exerciseId ?? '');
 
   const currentTemplate = templates.find((t) => t.id === active.templateId);
@@ -200,12 +217,13 @@ export const ActiveWorkoutView: React.FC<ActiveWorkoutViewProps> = ({
       primaryMuscle: currentExercise.primaryMuscle,
       isTimeBased: currentExercise.isTimeBased,
       lang: language,
+      displayUnit: massUnit,
     });
-  }, [currentItem, currentExercise, historyNewestFirst, userBodyweightKg, female, bodyForm, language]);
+  }, [currentItem, currentExercise, historyNewestFirst, userBodyweightKg, female, bodyForm, language, massUnit]);
 
   const workingWeightForWarmup = useMemo(() => {
     if (!currentItem) return 0;
-    const firstSetW = currentItem.sets[0]?.weightKg ?? 0;
+    const firstSetW = currentItem.sets.find(isWorking)?.weightKg ?? 0;
     if (firstSetW > 0) return firstSetW;
     return progression?.suggestedWeightKg ?? 0;
   }, [currentItem, progression]);
@@ -214,7 +232,7 @@ export const ActiveWorkoutView: React.FC<ActiveWorkoutViewProps> = ({
     if (!currentItem?.warmupEnabled || !currentExercise || currentExercise.isTimeBased) {
       return [];
     }
-    return calculateWarmupSets(workingWeightForWarmup, currentExercise.stepKg, {
+    const suggested = calculateWarmupSets(workingWeightForWarmup, currentExercise.stepKg, {
       weightUnit: currentExercise.weightUnit,
       minWarmupKg: currentExercise.minWarmupKg,
       userBodyweightKg,
@@ -222,7 +240,12 @@ export const ActiveWorkoutView: React.FC<ActiveWorkoutViewProps> = ({
       bodyForm,
       primaryMuscle: currentExercise.primaryMuscle,
     });
-  }, [currentItem?.warmupEnabled, currentExercise, workingWeightForWarmup, userBodyweightKg, female, bodyForm]);
+    const checked = currentItem.checkedWarmups ?? {};
+    const indexes = new Set([...suggested.keys(), ...Object.keys(checked).map(Number)]);
+    return [...indexes].sort((a,b) => a-b).map(index => ({
+      index, label: suggested[index]?.label ?? `Satz ${index + 1}`, ...(checked[index] ?? suggested[index]),
+    }));
+  }, [currentItem, currentExercise, workingWeightForWarmup, userBodyweightKg, female, bodyForm]);
 
   const { prevBestE1Rm, prevBestTierIdx } = useMemo(() => {
     if (!currentExercise || currentExercise.isTimeBased || historyNewestFirst.length === 0) {
@@ -267,11 +290,17 @@ export const ActiveWorkoutView: React.FC<ActiveWorkoutViewProps> = ({
   if (!currentItem || !currentExercise) return null;
 
   const updateActive = async (updater: (prev: ActiveWorkout) => ActiveWorkout) => {
+    let committed: ActiveWorkout | null = null;
     await db.transaction('rw', db.activeWorkout, async () => {
       const current = await db.activeWorkout.get(active.id);
       if (current?.startedAt !== active.startedAt) return;
-      await db.activeWorkout.put(updater(current));
+      const next = updater(current);
+      await db.activeWorkout.put(next);
+      committed = next;
     });
+    if (committed) {
+      await persistActiveWorkoutAtomic(committed);
+    }
   };
 
   const selectExercise = async (index: number) => {
@@ -289,26 +318,33 @@ export const ActiveWorkoutView: React.FC<ActiveWorkoutViewProps> = ({
     scrollAppToTop('auto');
   };
 
+  const clampSetValue = (field: 'weightKg' | 'reps', value: number) => {
+    const safe = Number.isFinite(value) ? Math.max(0, value) : 0;
+    return field === 'reps' ? Math.min(999, Math.round(safe)) : Math.min(1500, Math.round(safe * 10000) / 10000);
+  };
   const updateSet = async (
     setId: string,
     patch: Partial<ActiveSet>,
     options?: { startTimer?: boolean; autoPropagateWeight?: number },
   ) => {
     unlockAudio();
+    const safePatch = { ...patch };
+    if (patch.weightKg !== undefined) safePatch.weightKg = clampSetValue('weightKg', patch.weightKg);
+    if (patch.reps !== undefined) safePatch.reps = clampSetValue('reps', patch.reps);
     await updateActive((prev) => {
       const nextExercises = prev.exercises.map((exState, idx) => {
         if (idx !== currentIdx) return exState;
         const nextSets = exState.sets.map((s, sIdx) => {
           if (s.id === setId) {
-            return { ...s, ...patch };
+            return { ...s, ...safePatch };
           }
           if (
             options?.autoPropagateWeight !== undefined &&
-            sIdx > 0 &&
+            sIdx > 0 && isWorking(s) &&
             !s.completed &&
             s.weightKg === 0
           ) {
-            return { ...s, weightKg: options.autoPropagateWeight };
+            return { ...s, weightKg: clampSetValue('weightKg', options.autoPropagateWeight) };
           }
           return s;
         });
@@ -340,7 +376,7 @@ export const ActiveWorkoutView: React.FC<ActiveWorkoutViewProps> = ({
         ...exercise,
         sets: exercise.sets.map(set => set.id !== setId ? set : {
           ...set,
-          [field]: Math.max(0, Math.round((set[field] + delta) * 100) / 100),
+          [field]: clampSetValue(field, set[field] + delta),
         }),
       }),
     }));
@@ -353,14 +389,14 @@ export const ActiveWorkoutView: React.FC<ActiveWorkoutViewProps> = ({
       const otherSetsAllDone = currentItem.sets.every(
         (s) => s.id === set.id || s.completed,
       );
-      const setE1 = calculateE1Rm(set.weightKg, set.reps, {
+      const setE1 = !isWorking(set) ? 0 : calculateE1Rm(set.weightKg, set.reps, {
         weightUnit: currentExercise.weightUnit,
         userBodyweightKg,
         bodyweightFactor: currentExercise.bodyweightFactor,
         isTimeBased: currentExercise.isTimeBased,
       });
       const isPr = !currentExercise.isTimeBased && prevBestE1Rm > 0 && setE1 > prevBestE1Rm;
-      const setTier = currentExercise.isTimeBased
+      const setTier = !isWorking(set) || currentExercise.isTimeBased
         ? null
         : evaluateStrengthLevel({
             exercise: currentExercise,
@@ -393,7 +429,7 @@ export const ActiveWorkoutView: React.FC<ActiveWorkoutViewProps> = ({
       {
         startTimer: nextCompleted,
         autoPropagateWeight:
-          nextCompleted && setIndex === 0 && set.weightKg > 0
+          nextCompleted && isWorking(set) && setIndex === 0 && set.weightKg > 0
             ? set.weightKg
             : undefined,
       },
@@ -464,7 +500,7 @@ export const ActiveWorkoutView: React.FC<ActiveWorkoutViewProps> = ({
               rir: 'limit',
             })
           : exState.sets.map((s) =>
-              s.id === completedSetId ? { ...s, rir: 'limit' as const } : s,
+              s.id === completedSetId ? { ...s, feedback: 'limit' as const } : s,
             );
         return { ...exState, sets: nextSets };
       });
@@ -519,7 +555,7 @@ export const ActiveWorkoutView: React.FC<ActiveWorkoutViewProps> = ({
       weightKg: last?.weightKg ?? 0,
       reps: last?.reps ?? currentItem.minReps,
       completed: false,
-      rir: 'optimal',
+      feedback: 'optimal', rir: null, setType: 'normal',
     };
     await updateActive((prev) => ({
       ...prev,
@@ -548,21 +584,21 @@ export const ActiveWorkoutView: React.FC<ActiveWorkoutViewProps> = ({
 
   const swapExercise = async (newExerciseId: string, makePermanent: boolean) => {
     const newEx = exercisesMap.get(newExerciseId);
-    if (!newEx) return;
+    if (!newEx || !currentItem.sets.some(s => !s.completed)) return;
     const newHistory = getHistoryForExercise(newExerciseId, logs);
     const startWeightOverrideKg =
       newHistory.length === 0
         ? estimateSwapWeightKg({
             fromExercise: currentExercise,
-            toExercise: newEx,
+            toExercise: newEx, female, bodyForm,
             currentWeightKg:
-              currentItem.sets[0]?.weightKg ?? progression?.suggestedWeightKg ?? 0,
+              currentItem.sets.find(isWorking)?.weightKg ?? progression?.suggestedWeightKg ?? 0,
             userBodyweightKg,
           })
         : undefined;
     const newSets = buildActiveSetsForExercise({
       exercise: newEx,
-      targetSets: currentItem.targetSets,
+      targetSets: currentItem.sets.length,
       minReps: currentItem.minReps,
       maxReps: currentItem.maxReps,
       historyNewestFirst: newHistory,
@@ -573,21 +609,21 @@ export const ActiveWorkoutView: React.FC<ActiveWorkoutViewProps> = ({
       startWeightOverrideKg,
     });
 
-    await updateActive((prev) => ({
-      ...prev,
-      exercises: prev.exercises.map((exState, idx) =>
-        idx === currentIdx
-          ? { ...exState, exerciseId: newExerciseId, sets: newSets }
-          : exState,
-      ),
-    }));
+    let swapped = false;
+    await updateActive(prev => {
+      const current = prev.exercises[currentIdx];
+      if (current?.slotId !== currentItem.slotId || current.exerciseId !== currentItem.exerciseId) return prev;
+      const next = swapRemaining(prev, currentIdx, newExerciseId, newSets, startWeightOverrideKg);
+      swapped = next !== prev;
+      return next;
+    });
+    if (!swapped) return;
+    haptics.stoneClick();
+    scrollAppToTop('auto');
 
     if (makePermanent && currentTemplate && currentSlot) {
-      const oldPrimary = currentSlot.primaryExerciseId;
-      const updatedAlts = [
-        oldPrimary,
-        ...currentSlot.alternativeExerciseIds.filter((id) => id !== newExerciseId),
-      ];
+      const updatedAlts = [...new Set([currentSlot.primaryExerciseId, ...currentSlot.alternativeExerciseIds])]
+        .filter(id => id !== newExerciseId);
       const updatedSlots = currentTemplate.slots.map((s) =>
         s.slotId === currentSlot.slotId
           ? {
@@ -641,25 +677,26 @@ export const ActiveWorkoutView: React.FC<ActiveWorkoutViewProps> = ({
   };
 
   const saveSetup = async () => {
-    await db.exercises.put({
-      ...currentExercise,
-      setup: {
-        seat: setupDraft.seat?.trim() || undefined,
-        pad: setupDraft.pad?.trim() || undefined,
-        cable: setupDraft.cable?.trim() || undefined,
-        handle: setupDraft.handle?.trim() || undefined,
-        notes: setupDraft.notes?.trim() || undefined,
-      },
+    await saveExerciseSetup(currentExercise.id, {
+      plateLoaded: setupDraft.plateLoaded,
+      seat: setupDraft.seat?.trim().slice(0, 40) || undefined,
+      pad: setupDraft.pad?.trim().slice(0, 40) || undefined,
+      cable: setupDraft.cable?.trim().slice(0, 40) || undefined,
+      handle: setupDraft.handle?.trim().slice(0, 40) || undefined,
+      notes: setupDraft.notes?.trim().slice(0, 80) || undefined,
     });
+    haptics.stoneClick();
     setSetupOpen(false);
   };
 
   const totalCompletedSetsInWorkout = active.exercises.reduce(
-    (sum, ex) => sum + ex.sets.filter((s) => s.completed && s.reps > 0).length,
+    (sum, ex) => sum + ex.sets.filter((s) => s.completed && isWorking(s) && s.reps > 0).length,
     0,
   );
+  const hasWarmups = active.exercises.some(item => Object.keys(item.checkedWarmups ?? {}).length > 0 ||
+    item.sets.some(set => !isWorking(set) && set.completed && set.reps > 0));
   const totalPlannedSetsInWorkout = active.exercises.reduce(
-    (sum, ex) => sum + ex.sets.length,
+    (sum, ex) => sum + ex.sets.filter(isWorking).length,
     0,
   );
   const workoutProgressRatio =
@@ -669,7 +706,7 @@ export const ActiveWorkoutView: React.FC<ActiveWorkoutViewProps> = ({
   const allWorkoutSetsDone =
     totalPlannedSetsInWorkout > 0 &&
     active.exercises.every(
-      (ex) => ex.sets.length > 0 && ex.sets.every((s) => s.completed),
+      (ex) => (ex.sets.length > 0 || !!ex.checkedWarmups) && ex.sets.every((s) => s.completed),
     );
   const allCurrentSetsDone =
     currentItem.sets.length > 0 && currentItem.sets.every((s) => s.completed);
@@ -678,12 +715,12 @@ export const ActiveWorkoutView: React.FC<ActiveWorkoutViewProps> = ({
   const skippedEarlierIdx = active.exercises.findIndex(
     (ex, idx) =>
       idx < currentIdx &&
-      (ex.sets.length === 0 || ex.sets.some((s) => !s.completed)),
+      ((!ex.sets.length && !ex.checkedWarmups) || ex.sets.some((s) => !s.completed)),
   );
   const nextLaterUnfinishedIdx = active.exercises.findIndex(
     (ex, idx) =>
       idx > currentIdx &&
-      (ex.sets.length === 0 || ex.sets.some((s) => !s.completed)),
+      ((!ex.sets.length && !ex.checkedWarmups) || ex.sets.some((s) => !s.completed)),
   );
   const smartNextExerciseIdx =
     skippedEarlierIdx >= 0
@@ -737,12 +774,12 @@ export const ActiveWorkoutView: React.FC<ActiveWorkoutViewProps> = ({
 
   const unitLabel =
     currentExercise.weightUnit === 'per_hand'
-      ? m.workout.kgPerHand
+      ? m.workout.kgPerHand.replace('kg', massUnit)
       : currentExercise.weightUnit === 'assisted'
-        ? m.workout.kgAssist
+        ? m.workout.kgAssist.replace('kg', massUnit)
         : currentExercise.weightUnit === 'bodyweight_plus'
-          ? m.workout.kgAdded
-          : 'kg';
+          ? m.workout.kgAdded.replace('kg', massUnit)
+          : massUnit;
 
   const repUnitShort = currentExercise.isTimeBased
     ? language === 'en'
@@ -875,7 +912,7 @@ export const ActiveWorkoutView: React.FC<ActiveWorkoutViewProps> = ({
   };
 
   const quickCreateAndAddExercise = async () => {
-    const cleanName = quickCreateName.trim();
+    const cleanName = quickCreateName.trim().slice(0, 72);
     if (!cleanName) return;
     const customEx: Exercise = {
       id: `custom_${Date.now()}`,
@@ -909,7 +946,7 @@ export const ActiveWorkoutView: React.FC<ActiveWorkoutViewProps> = ({
                 type="button"
                 onClick={onMinimize}
                 aria-label={m.workout.backToOverview}
-                className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-white/[0.08] border border-white/[0.11] text-ink-secondary active:bg-white/[0.15] active:scale-95 transition-all"
+                className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-white/[0.08] border border-white/[0.11] text-ink-secondary active:bg-white/[0.15] active:scale-95 transition-all"
               >
                 <ChevronLeft className="h-5 w-5" strokeWidth={2.2} />
               </button>
@@ -936,7 +973,7 @@ export const ActiveWorkoutView: React.FC<ActiveWorkoutViewProps> = ({
           <button
             type="button"
             onClick={() => setFinishConfirmOpen(true)}
-            className={`rounded-full px-4 py-2 text-[14px] font-semibold active:scale-95 transition-all ${
+            className={`min-h-11 rounded-full px-4 py-2 text-[14px] font-semibold active:scale-95 transition-all ${
               allWorkoutSetsDone
                 ? 'bg-accent-green text-black shadow-[0_6px_20px_rgba(48,209,88,0.28)]'
                 : 'bg-white/[0.08] border border-white/[0.12] text-white active:bg-white/[0.14]'
@@ -964,7 +1001,7 @@ export const ActiveWorkoutView: React.FC<ActiveWorkoutViewProps> = ({
       <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar py-0.5">
         {active.exercises.map((exState, idx) => {
           const allDone =
-            exState.sets.length > 0 && exState.sets.every((s) => s.completed);
+            (exState.sets.length > 0 || !!exState.checkedWarmups) && exState.sets.every((s) => s.completed);
           const isCurrent = idx === currentIdx;
           const templateSlot = currentTemplate?.slots.find(
             (s) => s.slotId === exState.slotId,
@@ -979,7 +1016,7 @@ export const ActiveWorkoutView: React.FC<ActiveWorkoutViewProps> = ({
               <button
                 type="button"
                 onClick={() => selectExercise(idx)}
-                className={`relative h-9 min-w-[38px] px-3 rounded-full text-[13px] font-semibold tabular-nums flex items-center justify-center gap-1 shrink-0 transition-colors ${
+                className={`relative h-11 min-w-[44px] px-3 rounded-full text-[13px] font-semibold tabular-nums flex items-center justify-center gap-1 shrink-0 transition-colors ${
                   isBouncing ? 'animate-pill-celebrate' : ''
                 } ${
                   isCurrent
@@ -1009,7 +1046,7 @@ export const ActiveWorkoutView: React.FC<ActiveWorkoutViewProps> = ({
           type="button"
           onClick={() => setAddExOpen(true)}
           aria-label={language === 'en' ? 'Add exercise to workout' : 'Übung zum Training hinzufügen'}
-          className="h-9 px-3 rounded-full bg-white/[0.06] border border-white/[0.09] text-[12px] font-semibold text-ink-secondary flex items-center gap-1 shrink-0 active:bg-white/[0.14]"
+          className="h-11 px-3 rounded-full bg-white/[0.06] border border-white/[0.09] text-[12px] font-semibold text-ink-secondary flex items-center gap-1 shrink-0 active:bg-white/[0.14]"
         >
           <Plus className="h-3.5 w-3.5" style={{ color: 'var(--app-action)' }} />
           <span>{language === 'en' ? 'Add' : 'Übung'}</span>
@@ -1018,7 +1055,7 @@ export const ActiveWorkoutView: React.FC<ActiveWorkoutViewProps> = ({
           type="button"
           onClick={() => setCardioSheetState({ open: true })}
           aria-label={language === 'en' ? 'Add cardio finisher' : 'Cardio-Finisher hinzufügen'}
-          className="h-9 px-3 rounded-full bg-white/[0.06] border border-white/[0.09] text-[12px] font-semibold text-ink-secondary flex items-center gap-1 shrink-0 active:bg-white/[0.14]"
+          className="h-11 px-3 rounded-full bg-white/[0.06] border border-white/[0.09] text-[12px] font-semibold text-ink-secondary flex items-center gap-1 shrink-0 active:bg-white/[0.14]"
         >
           <Activity className="h-3.5 w-3.5" style={{ color: 'var(--app-action)' }} />
           <span>
@@ -1040,7 +1077,7 @@ export const ActiveWorkoutView: React.FC<ActiveWorkoutViewProps> = ({
               </span>
               {currentExercise.weightUnit === 'per_hand' && (
                 <span className="rounded-full bg-white/[0.08] px-2 py-0.5 text-[10px] font-medium text-white">
-                  {m.workout.kgPerHand}
+                  {m.workout.kgPerHand.replace('kg', massUnit)}
                 </span>
               )}
               {currentExercise.weightUnit === 'assisted' && (
@@ -1068,7 +1105,7 @@ export const ActiveWorkoutView: React.FC<ActiveWorkoutViewProps> = ({
                   setSetupOpen(true);
                 }}
                 aria-label={m.workout.setupAria}
-                className="flex h-9 w-9 items-center justify-center rounded-full bg-white/[0.07] border border-white/[0.09] text-ink-secondary active:bg-white/[0.14] transition-colors"
+                className="flex h-11 w-11 items-center justify-center rounded-full bg-white/[0.07] border border-white/[0.09] text-ink-secondary active:bg-white/[0.14] transition-colors"
               >
                 <Settings2 className="h-4 w-4" />
               </button>
@@ -1077,7 +1114,7 @@ export const ActiveWorkoutView: React.FC<ActiveWorkoutViewProps> = ({
               type="button"
               onClick={() => setShowCues((v) => !v)}
               aria-label={m.workout.cuesAria}
-              className={`flex h-9 w-9 items-center justify-center rounded-full border transition-colors ${
+              className={`flex h-11 w-11 items-center justify-center rounded-full border transition-colors ${
                 showCues
                   ? 'bg-[var(--app-action,#7eb2e8)] border-transparent text-[#0b0c0f]'
                   : 'bg-white/[0.07] border-white/[0.09] text-ink-secondary active:bg-white/[0.14]'
@@ -1087,8 +1124,10 @@ export const ActiveWorkoutView: React.FC<ActiveWorkoutViewProps> = ({
             </button>
             <button
               type="button"
+              disabled={allCurrentSetsDone || !currentItem.sets.length}
+              style={{ opacity: allCurrentSetsDone || !currentItem.sets.length ? 0.4 : 1 }}
               onClick={() => setSwapOpen(true)}
-              className="h-9 px-3 rounded-full bg-white/[0.07] border border-white/[0.09] text-[12px] font-medium text-white flex items-center gap-1 active:bg-white/[0.14]"
+              className="h-11 px-3 rounded-full bg-white/[0.07] border border-white/[0.09] text-[12px] font-medium text-white flex items-center gap-1 active:bg-white/[0.14]"
             >
               <ArrowLeftRight className="h-3.5 w-3.5 text-status-warn" />
               {m.workout.busy}
@@ -1150,7 +1189,9 @@ export const ActiveWorkoutView: React.FC<ActiveWorkoutViewProps> = ({
           <div className="border-t border-white/[0.06] pt-2.5 space-y-1">
             <div className="flex items-center justify-between gap-2">
               <p className="text-[13px] font-semibold text-white">
-                {progression.headline}
+                {currentItem.swapEstimateKg && progression.status === 'first_time'
+                  ? `${language === 'en' ? 'Estimated start' : 'Geschätzter Start'} · ${formatWeight(currentItem.swapEstimateKg)} ${unitLabel}`
+                  : progression.headline}
               </p>
               {progression.badgeText && (
                 <span
@@ -1209,26 +1250,33 @@ export const ActiveWorkoutView: React.FC<ActiveWorkoutViewProps> = ({
               warmups.length === 1 ? 'grid-cols-1' : 'grid-cols-2'
             }`}
           >
-            {warmups.map((w, idx) => {
-              const key = `${currentItem.slotId}_w_${idx}`;
-              const checked = Boolean(warmupsChecked[key]);
+            {warmups.map((w) => {
+              const checked = !!currentItem.checkedWarmups?.[w.index];
               const wuUnit =
                 currentExercise.weightUnit === 'per_hand'
                   ? language === 'en'
-                    ? 'kg/hand'
-                    : 'kg/Hand'
-                  : 'kg';
+                    ? `${massUnit}/hand`
+                    : `${massUnit}/Hand`
+                  : massUnit;
               const wuLabel =
                 language === 'en' && w.label.startsWith('Satz ')
                   ? `Set ${w.label.slice(5)}`
                   : w.label;
               return (
                 <button
-                  key={w.label}
+                  key={w.index}
                   type="button"
-                  onClick={() =>
-                    setWarmupsChecked((prev) => ({ ...prev, [key]: !checked }))
-                  }
+                  aria-pressed={checked}
+                  onClick={() => {
+                    haptics.detent();
+                    void updateActive(prev => ({ ...prev, exercises: prev.exercises.map((item, i) => {
+                      if (i !== currentIdx) return item;
+                      const checkedWarmups = { ...item.checkedWarmups };
+                      if (checkedWarmups[w.index]) delete checkedWarmups[w.index];
+                      else checkedWarmups[w.index] = { weightKg: w.weightKg, reps: w.reps, setType: 'warmup' };
+                      return { ...item, checkedWarmups };
+                    }) }));
+                  }}
                   className={`rounded-xl px-3 py-2 border flex items-center justify-between text-left transition-colors ${
                     checked
                       ? 'bg-[#122618]/90 border-accent-green/25 text-accent-green'
@@ -1257,9 +1305,9 @@ export const ActiveWorkoutView: React.FC<ActiveWorkoutViewProps> = ({
           const showLiveFeedbackBar =
             set.completed &&
             justCompletedSetId === set.id &&
-            set.rir === 'optimal';
+            isWorking(set) && feedbackOf(set) === 'optimal';
           const missedMinReps =
-            set.completed &&
+            isWorking(set) && set.completed &&
             justCompletedSetId === set.id &&
             set.reps > 0 &&
             set.reps < currentItem.minReps &&
@@ -1276,7 +1324,7 @@ export const ActiveWorkoutView: React.FC<ActiveWorkoutViewProps> = ({
             ) / 100,
           );
 
-          const prevSet = lastSessionSets[idx];
+          const prevSet = isWorking(set) ? lastSessionSets[currentItem.sets.slice(0, idx).filter(isWorking).length] : undefined;
 
           // Ghost-Pacer delta on completed set
           let ghostDeltaBadge: string | null = null;
@@ -1287,14 +1335,14 @@ export const ActiveWorkoutView: React.FC<ActiveWorkoutViewProps> = ({
             const repDiff = set.reps - prevSet.reps;
             if (loadDiff > 0) {
               ghostDeltaBadge = isAssisted
-                ? `-${formatWeight(loadDiff)} ${m.workout.kgAssist}`
-                : `+${formatWeight(loadDiff)} kg`;
+                ? `-${formatWeight(loadDiff)} ${m.workout.kgAssist.replace('kg', massUnit)}`
+                : `+${formatWeight(loadDiff)} ${massUnit}`;
             } else if (loadDiff === 0 && repDiff > 0) {
               ghostDeltaBadge = `+${repDiff} ${repUnitShort}`;
             }
           }
 
-          const setE1 = set.completed
+          const setE1 = set.completed && isWorking(set)
             ? calculateE1Rm(set.weightKg, set.reps, {
                 weightUnit: currentExercise.weightUnit,
                 userBodyweightKg,
@@ -1308,7 +1356,7 @@ export const ActiveWorkoutView: React.FC<ActiveWorkoutViewProps> = ({
             prevBestE1Rm > 0 &&
             setE1 > prevBestE1Rm;
           const setTier =
-            set.completed && !currentExercise.isTimeBased
+            set.completed && isWorking(set) && !currentExercise.isTimeBased
               ? evaluateStrengthLevel({
                   exercise: currentExercise,
                   weightKg: set.weightKg,
@@ -1348,34 +1396,22 @@ export const ActiveWorkoutView: React.FC<ActiveWorkoutViewProps> = ({
 
                 <div className="flex items-center justify-between gap-2 mb-2.5">
                   <div className="flex items-center gap-1.5 min-w-0 flex-wrap">
-                    <span
-                      className={`inline-flex items-center gap-1.5 text-[13px] font-semibold tabular-nums ${
-                        isActiveFocus
-                          ? 'text-white'
-                          : set.completed
-                            ? 'text-accent-green'
-                            : 'text-ink-secondary'
-                      }`}
-                    >
-                      {isActiveFocus && (
-                        <span
-                          aria-hidden="true"
-                          className="h-1.5 w-1.5 rounded-full shrink-0"
-                          style={{ backgroundColor: 'var(--app-action)' }}
-                        />
-                      )}
-                      {m.workout.setLabel} {idx + 1}
-                      {isActiveFocus && (
-                        <span
-                          className="text-[11px] font-semibold tracking-wide"
-                          style={{ color: 'var(--app-action)' }}
-                        >
-                          · {language === 'en' ? 'Now' : 'Jetzt'}
-                        </span>
-                      )}
-                    </span>
+                    <button type="button" aria-haspopup="dialog"
+                      aria-label={`${m.workout.setLabel} ${idx + 1} · ${language === 'en' ? 'Set type and RIR' : 'Satztyp und RIR'}`}
+                      onClick={() => setTool({ kind: 'type', id: set.id })}
+                      className="inline-flex min-h-11 min-w-11 -my-1 items-center gap-1.5 rounded-xl bg-white/[0.065] justify-center px-2 text-[13px] font-semibold tabular-nums active:bg-white/15">
+                      <span style={{color: isActiveFocus ? 'var(--app-action)' : undefined}}>
+                        {{ normal: idx + 1, warmup: 'W', drop: 'D', failure: 'F' }[typeOfSet(set)]}
+                      </span>
+                      {typeof set.rir === 'number' && <span className="text-[11px] text-white/70">RIR {set.rir}</span>}
+                    </button>
+                    {plateBase(currentExercise, massUnit) !== undefined && !set.completed && (
+                      <button type="button" className="h-11 w-11 -my-1 grid place-items-center text-white/65 active:text-white"
+                        aria-label={language === 'en' ? 'Plate calculator' : 'Scheibenrechner'}
+                        onClick={() => setTool({ kind: 'plates', id: set.id })}><Disc3 size={18}/></button>
+                    )}
 
-                    {isActiveFocus && progression && progression.status !== 'first_time' && (
+                    {isActiveFocus && isWorking(set) && progression && progression.status !== 'first_time' && (
                       <span
                         className={`shrink-0 rounded-full px-2 py-0.5 text-[10.5px] font-semibold tabular-nums ${
                           progression.status === 'increase_weight'
@@ -1412,7 +1448,7 @@ export const ActiveWorkoutView: React.FC<ActiveWorkoutViewProps> = ({
 
                     {currentExercise.weightUnit === 'assisted' && (
                       <span className="text-[12px] text-ink-secondary tabular-nums">
-                        · ≈ {formatWeight(Math.max(5, Math.round(userBodyweightKg - set.weightKg)))} kg
+                        · ≈ {formatWeight(Math.max(5, Math.round(userBodyweightKg - set.weightKg)))} {massUnit}
                       </span>
                     )}
 
@@ -1462,7 +1498,7 @@ export const ActiveWorkoutView: React.FC<ActiveWorkoutViewProps> = ({
                   <div className="flex-1 flex items-center rounded-2xl bg-black/35 border border-white/[0.07] p-1">
                     <button
                       type="button"
-                      onClick={() => stepSet(set.id, 'weightKg', -currentExercise.stepKg)}
+                      onClick={() => stepSet(set.id, 'weightKg', -displayStepKg(currentExercise.stepKg, massUnit))}
                       aria-label={language === 'en' ? 'Decrease weight' : 'Gewicht verringern'}
                       className="h-11 w-10 flex items-center justify-center rounded-xl text-white active:bg-white/[0.1]"
                     >
@@ -1491,7 +1527,7 @@ export const ActiveWorkoutView: React.FC<ActiveWorkoutViewProps> = ({
                     </button>
                     <button
                       type="button"
-                      onClick={() => stepSet(set.id, 'weightKg', currentExercise.stepKg)}
+                      onClick={() => stepSet(set.id, 'weightKg', displayStepKg(currentExercise.stepKg, massUnit))}
                       aria-label={language === 'en' ? 'Increase weight' : 'Gewicht erhöhen'}
                       className="h-11 w-10 flex items-center justify-center rounded-xl text-white active:bg-white/[0.1]"
                     >
@@ -1619,7 +1655,7 @@ export const ActiveWorkoutView: React.FC<ActiveWorkoutViewProps> = ({
                   </span>
                   <span className="font-semibold shrink-0">
                     {m.workout.nextSets} → {formatWeight(reducedNextWeight)}{' '}
-                    {isAssisted ? m.workout.kgAssist : 'kg'}
+                    {isAssisted ? m.workout.kgAssist.replace('kg', massUnit) : massUnit}
                   </span>
                 </button>
               )}
@@ -1638,10 +1674,10 @@ export const ActiveWorkoutView: React.FC<ActiveWorkoutViewProps> = ({
                       {hasFollowingOpenSet
                         ? `${isAssisted
                             ? `-${formatWeight(currentExercise.stepKg)}`
-                            : `+${formatWeight(currentExercise.stepKg)}`} kg`
+                            : `+${formatWeight(currentExercise.stepKg)}`} ${massUnit}`
                         : language === 'en'
-                          ? `next time ${isAssisted ? '-' : '+'}${formatWeight(currentExercise.stepKg)} kg`
-                          : `nächstes Mal ${isAssisted ? '-' : '+'}${formatWeight(currentExercise.stepKg)} kg`}
+                          ? `next time ${isAssisted ? '-' : '+'}${formatWeight(currentExercise.stepKg)} ${massUnit}`
+                          : `nächstes Mal ${isAssisted ? '-' : '+'}${formatWeight(currentExercise.stepKg)} ${massUnit}`}
                     </span>
                   </button>
                   <button
@@ -1854,7 +1890,7 @@ export const ActiveWorkoutView: React.FC<ActiveWorkoutViewProps> = ({
                         type="button"
                         aria-label={language === 'en' ? `Start ${getCardioMachineName(ce.machineId, language)}` : `${getCardioMachineName(ce.machineId, language)} starten`}
                         onClick={() => setRunningCardio(ce)}
-                        className="h-9 w-9 rounded-full bg-white/[0.09] text-white flex items-center justify-center active:bg-white/[0.18]"
+                        className="h-11 w-11 rounded-full bg-white/[0.09] text-white flex items-center justify-center active:bg-white/[0.18]"
                       >
                         <Play className="h-3.5 w-3.5 fill-current" />
                       </button>
@@ -1863,7 +1899,7 @@ export const ActiveWorkoutView: React.FC<ActiveWorkoutViewProps> = ({
                       type="button"
                       aria-label={ce.completed ? (language === 'en' ? 'Undo cardio' : 'Cardio öffnen') : (language === 'en' ? 'Mark cardio done' : 'Cardio abhaken')}
                       onClick={() => void toggleCardioCompleted(ce.id)}
-                      className={`h-9 w-9 rounded-full flex items-center justify-center transition-colors ${
+                      className={`h-11 w-11 rounded-full flex items-center justify-center transition-colors ${
                         ce.completed
                           ? 'bg-accent-green text-black'
                           : 'bg-white/[0.08] border border-white/[0.12] text-ink-secondary'
@@ -1879,6 +1915,15 @@ export const ActiveWorkoutView: React.FC<ActiveWorkoutViewProps> = ({
         </section>
       )}
 
+      {toolSet && tool?.kind === 'type' && <SetOptions set={toolSet} onClose={() => setTool(undefined)}
+        save={(setType, rir) => updateSet(toolSet.id, { setType, rir, isWarmup: setType === 'warmup',
+          feedback: toolSet.feedback ?? (typeof toolSet.rir === 'string' ? toolSet.rir : 'optimal') })} />}
+      {toolSet && tool?.kind === 'plates' && <PlateSheet exercise={currentExercise} set={toolSet}
+        onClose={() => setTool(undefined)} apply={async (base, weightKg) => {
+          await saveExerciseSetup(currentExercise.id, { plateBase: { ...currentExercise.setup.plateBase, [massUnit]: base } });
+          await updateSet(toolSet.id, { weightKg });
+        }} />}
+
       {/* Equipment Busy Swap Sheet */}
       <ModalSheet
         open={swapOpen}
@@ -1887,6 +1932,9 @@ export const ActiveWorkoutView: React.FC<ActiveWorkoutViewProps> = ({
         subtitle={m.workout.swapSubtitle}
       >
         <div className="space-y-4 pb-3">
+          <p className="text-[13px] text-ink-secondary">{language === 'en'
+            ? 'Completed sets stay with the original exercise. Without history, check the estimated starting load.'
+            : 'Abgehakte Sätze bleiben bei der bisherigen Übung. Ohne Verlauf ist die Startlast geschätzt. Bitte prüfe sie.'}</p>
           {swapCandidates.configured.length > 0 && (
             <div className="space-y-2">
               <p className="text-[13px] font-semibold text-ink-secondary">
@@ -1898,22 +1946,14 @@ export const ActiveWorkoutView: React.FC<ActiveWorkoutViewProps> = ({
                   ? Math.max(...hist.sets.map((s) => s.weightKg))
                   : null;
                 const currentWorkingWeight =
-                  currentItem.sets[0]?.weightKg ?? progression?.suggestedWeightKg ?? 0;
+                  currentItem.sets.find(isWorking)?.weightKg ?? progression?.suggestedWeightKg ?? 0;
                 const convertedWeight =
                   estimateSwapWeightKg({
                     fromExercise: currentExercise,
                     toExercise: alt,
                     currentWeightKg: currentWorkingWeight,
                     userBodyweightKg,
-                  }) ||
-                  calibrateStartWeight({
-                    defaultStartKg: alt.defaultStartKg,
-                    stepKg: alt.stepKg,
-                    weightUnit: alt.weightUnit,
-                    userBodyweightKg,
-                    female,
-                    bodyForm,
-                    primaryMuscle: alt.primaryMuscle,
+                    female, bodyForm,
                   });
                 return (
                   <div
@@ -1926,9 +1966,9 @@ export const ActiveWorkoutView: React.FC<ActiveWorkoutViewProps> = ({
                       </p>
                       <p className="text-[12px] text-ink-secondary tabular-nums">
                         {lastWeight !== null
-                          ? `${m.workout.lastWeight}: ${formatWeight(lastWeight)} kg`
+                          ? `${m.workout.lastWeight}: ${formatWeight(lastWeight)} ${massUnit}`
                           : convertedWeight > 0
-                            ? `${m.workout.referenceWeight}: ${formatWeight(convertedWeight)} kg`
+                            ? `${m.workout.referenceWeight}: ${formatWeight(convertedWeight)} ${massUnit}`
                             : m.workout.noWeightSaved}
                       </p>
                     </div>
@@ -1997,6 +2037,7 @@ export const ActiveWorkoutView: React.FC<ActiveWorkoutViewProps> = ({
               </label>
               <input
                 type="text"
+                maxLength={40}
                 value={setupDraft.seat ?? ''}
                 onChange={(e) =>
                   setSetupDraft((s) => ({ ...s, seat: e.target.value }))
@@ -2011,6 +2052,7 @@ export const ActiveWorkoutView: React.FC<ActiveWorkoutViewProps> = ({
               </label>
               <input
                 type="text"
+                maxLength={40}
                 value={setupDraft.pad ?? ''}
                 onChange={(e) =>
                   setSetupDraft((s) => ({ ...s, pad: e.target.value }))
@@ -2025,6 +2067,7 @@ export const ActiveWorkoutView: React.FC<ActiveWorkoutViewProps> = ({
               </label>
               <input
                 type="text"
+                maxLength={40}
                 value={setupDraft.cable ?? ''}
                 onChange={(e) =>
                   setSetupDraft((s) => ({ ...s, cable: e.target.value }))
@@ -2039,6 +2082,7 @@ export const ActiveWorkoutView: React.FC<ActiveWorkoutViewProps> = ({
               </label>
               <input
                 type="text"
+                maxLength={40}
                 value={setupDraft.handle ?? ''}
                 onChange={(e) =>
                   setSetupDraft((s) => ({ ...s, handle: e.target.value }))
@@ -2055,6 +2099,7 @@ export const ActiveWorkoutView: React.FC<ActiveWorkoutViewProps> = ({
             </label>
             <input
               type="text"
+              maxLength={80}
               value={setupDraft.notes ?? ''}
               onChange={(e) =>
                 setSetupDraft((s) => ({ ...s, notes: e.target.value }))
@@ -2064,6 +2109,18 @@ export const ActiveWorkoutView: React.FC<ActiveWorkoutViewProps> = ({
             />
           </div>
 
+          {inferExerciseEquipment(currentExercise) === 'machine' && currentExercise.weightUnit === 'total' && !currentExercise.isTimeBased && (
+            <button type="button" role="switch" aria-checked={setupDraft.plateLoaded ?? (plateBase(currentExercise, massUnit) !== undefined)}
+              className="flex min-h-11 w-full items-center justify-between gap-2 text-sm text-white/85"
+              onClick={() => {
+                haptics.detent();
+                setSetupDraft(d => ({ ...d, plateLoaded: !(d.plateLoaded ?? (plateBase(currentExercise, massUnit) !== undefined)) }));
+              }}>
+              {language === 'en' ? 'Plate-loaded machine' : 'Gerät mit Hantelscheiben'}
+              <span className="text-[var(--app-action)]">{(setupDraft.plateLoaded ?? (plateBase(currentExercise, massUnit) !== undefined))
+                ? language === 'en' ? 'On' : 'An' : language === 'en' ? 'Off' : 'Aus'}</span>
+            </button>
+          )}
           <button
             type="button"
             onClick={saveSetup}
@@ -2088,11 +2145,13 @@ export const ActiveWorkoutView: React.FC<ActiveWorkoutViewProps> = ({
               : language === 'en'
                 ? `All ${totalCompletedSetsInWorkout} sets completed. Ready to save.`
                 : `Alle ${totalCompletedSetsInWorkout} Sätze erledigt. Bereit zum Speichern.`
-            : m.workout.finishNoSets
+            : hasWarmups
+              ? language === 'en' ? 'Save warm-ups only, without working volume?' : 'Nur Aufwärmsätze ohne Arbeitsvolumen speichern?'
+              : m.workout.finishNoSets
         }
       >
         <div className="space-y-2.5 pb-2">
-          {totalCompletedSetsInWorkout > 0 && (
+          {(totalCompletedSetsInWorkout > 0 || hasWarmups) && (
             <button
               type="button"
               onClick={() => {
@@ -2131,6 +2190,7 @@ export const ActiveWorkoutView: React.FC<ActiveWorkoutViewProps> = ({
         onClose={() => {
           setAddExOpen(false);
           setQuickCreateOpen(false);
+          setPendingDeleteCustom(null);
         }}
         title={language === 'en' ? 'Add exercise' : 'Übung ergänzen'}
         subtitle={
@@ -2141,26 +2201,58 @@ export const ActiveWorkoutView: React.FC<ActiveWorkoutViewProps> = ({
       >
         {(() => {
           const q = addExQuery.trim();
-          const filtered = allExercises.filter((ex) => {
-            if (equipFilter !== 'all' && inferExerciseEquipment(ex) !== equipFilter) {
-              return false;
+          const filtered = allExercises
+            .filter((ex) => {
+              if (ex.isArchived) return false;
+              if (equipFilter !== 'all' && inferExerciseEquipment(ex) !== equipFilter) {
+                return false;
+              }
+              if (!q) return true;
+              const localized = localizeExerciseName(ex.id, ex.name, language);
+              const muscle = getMuscleLabel(ex.primaryMuscle, language);
+              return matchesExerciseSearch(ex, q, localized, muscle);
+            })
+            .sort((a, b) =>
+              localizeExerciseName(a.id, a.name, language).localeCompare(
+                localizeExerciseName(b.id, b.name, language),
+              ),
+            );
+          const customMatches = filtered.filter((ex) => ex.isCustom);
+          const catalogMatches = filtered.filter((ex) => !ex.isCustom);
+
+          const startDeleteCustom = async (ex: Exercise) => {
+            haptics.selection();
+            const usage = await inspectCustomExerciseUsage(ex.id);
+            setPendingDeleteCustom({ ex, usage });
+          };
+
+          const confirmDeleteCustom = async () => {
+            if (!pendingDeleteCustom || deletingCustomId) return;
+            const { ex } = pendingDeleteCustom;
+            setDeletingCustomId(ex.id);
+            try {
+              const res = await deleteCustomExercise(ex.id);
+              if (res.deleted) {
+                markLocalStateDirty();
+                hapticNotification('warning');
+              }
+              setPendingDeleteCustom(null);
+            } finally {
+              setDeletingCustomId(null);
             }
-            if (!q) return true;
-            const localized = localizeExerciseName(ex.id, ex.name, language);
-            const muscle = getMuscleLabel(ex.primaryMuscle, language);
-            return matchesExerciseSearch(ex, q, localized, muscle);
-          });
+          };
 
           return (
             <div className="space-y-3 pb-2">
               <input
                 type="search"
                 value={addExQuery}
+                maxLength={80}
                 onChange={(e) => setAddExQuery(e.target.value)}
                 placeholder={language === 'en' ? 'Search exercises…' : 'Übung suchen…'}
                 className="w-full rounded-2xl bg-white/[0.06] border border-white/[0.10] px-3.5 py-2.5 text-[16px] text-white placeholder:text-ink-tertiary focus:outline-none focus:ring-2 focus:ring-[rgba(var(--app-action-rgb,126,178,232),0.55)]"
               />
-              <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar py-0.5">
+              <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar py-0.5 pr-7 [mask-image:linear-gradient(to_right,black_0%,black_88%,transparent_100%)]">
                 {(
                   [
                     ['all', language === 'en' ? 'All' : 'Alle'],
@@ -2177,10 +2269,10 @@ export const ActiveWorkoutView: React.FC<ActiveWorkoutViewProps> = ({
                       key={cat}
                       type="button"
                       onClick={() => setEquipFilter(cat)}
-                      className={`h-8 px-3 rounded-full text-[12px] font-semibold shrink-0 transition-colors ${
+                      className={`h-8 px-3 rounded-full text-[12px] font-semibold shrink-0 border transition-colors ${
                         activeCat
-                          ? 'bg-white text-black'
-                          : 'bg-white/[0.06] border border-white/[0.08] text-ink-secondary'
+                          ? 'bg-white/[0.14] border-white/[0.24] text-white'
+                          : 'bg-white/[0.04] border-white/[0.07] text-ink-secondary'
                       }`}
                     >
                       {lbl}
@@ -2191,28 +2283,141 @@ export const ActiveWorkoutView: React.FC<ActiveWorkoutViewProps> = ({
 
               {!quickCreateOpen ? (
                 <>
-                  <div className="max-h-[40dvh] overflow-y-auto rounded-2xl bg-white/[0.04] border border-white/[0.07] divide-y divide-white/[0.06]">
-                    {filtered.length > 0 ? (
-                      filtered.map((ex) => (
-                        <button
-                          key={ex.id}
-                          type="button"
-                          onClick={() => void addExerciseToSession(ex)}
-                          className="w-full px-3.5 py-3 text-left flex items-center justify-between gap-2 active:bg-white/[0.08]"
-                        >
-                          <div className="min-w-0">
-                            <p className="text-[14px] font-medium text-white truncate">
-                              {localizeExerciseName(ex.id, ex.name, language)}
-                            </p>
-                            <p className="text-[11.5px] text-ink-secondary">
-                              {getMuscleLabel(ex.primaryMuscle, language)}
-                            </p>
-                          </div>
-                          <Plus className="h-4 w-4 shrink-0" style={{ color: 'var(--app-action)' }} />
-                        </button>
-                      ))
-                    ) : (
-                      <div className="px-4 py-5 text-center space-y-2">
+                  <div data-dismiss-keyboard className="max-h-[40dvh] overflow-y-auto space-y-3 pr-0.5">
+                    {customMatches.length > 0 && (
+                      <div className="space-y-1.5">
+                        <p className="text-[11px] font-semibold uppercase tracking-[0.06em] text-ink-tertiary px-1">
+                          {language === 'en'
+                            ? `Custom exercises · ${customMatches.length}`
+                            : `Eigene Übungen · ${customMatches.length}`}
+                        </p>
+                        <div className="rounded-2xl bg-white/[0.045] border border-white/[0.09] divide-y divide-white/[0.06] overflow-hidden">
+                          {customMatches.map((ex) => {
+                            const inActiveSession = active.exercises.some(
+                              (item) => item.exerciseId === ex.id,
+                            );
+                            const isConfirming = pendingDeleteCustom?.ex.id === ex.id;
+                            const usage = isConfirming ? pendingDeleteCustom.usage : null;
+                            const blockedCode = usage?.soleSlotTemplateCodes[0];
+                            const isDeleting = deletingCustomId === ex.id;
+
+                            if (isConfirming && usage) {
+                              const helperText = blockedCode
+                                ? language === 'en'
+                                  ? `Only exercise in ${localizeTemplateText(blockedCode, language)} — replace there first.`
+                                  : `Einzige Übung in ${localizeTemplateText(blockedCode, language)} – dort zuerst ersetzen.`
+                                : usage.templateCount > 0
+                                  ? language === 'en'
+                                    ? `Also removes from ${usage.templateCount} workout${usage.templateCount === 1 ? '' : 's'}.`
+                                    : `Wird auch aus ${usage.templateCount} ${usage.templateCount === 1 ? 'Einheit' : 'Einheiten'} entfernt.`
+                                  : language === 'en'
+                                    ? 'Remove from your catalog?'
+                                    : 'Aus deinem Katalog entfernen?';
+                              return (
+                                <div key={ex.id} className="px-3.5 py-3 bg-accent-red/[0.07] space-y-2">
+                                  <div className="min-w-0">
+                                    <p className="text-[13.5px] font-semibold text-white truncate">
+                                      {localizeExerciseName(ex.id, ex.name, language)}
+                                    </p>
+                                    <p className="text-[11.5px] text-ink-secondary">{helperText}</p>
+                                  </div>
+                                  <div className="flex items-center justify-end gap-2">
+                                    <button
+                                      type="button"
+                                      disabled={isDeleting}
+                                      onClick={() => setPendingDeleteCustom(null)}
+                                      className="h-8 px-3 rounded-full bg-white/[0.08] border border-white/[0.10] text-[12px] font-medium text-ink-secondary"
+                                    >
+                                      {language === 'en' ? 'Cancel' : 'Abbrechen'}
+                                    </button>
+                                    {!blockedCode && (
+                                      <button
+                                        type="button"
+                                        disabled={isDeleting}
+                                        onClick={() => void confirmDeleteCustom()}
+                                        className="h-8 px-3.5 rounded-full bg-accent-red/20 border border-accent-red/35 text-[12px] font-semibold text-accent-red"
+                                      >
+                                        {isDeleting ? '…' : language === 'en' ? 'Remove' : 'Entfernen'}
+                                      </button>
+                                    )}
+                                  </div>
+                                </div>
+                              );
+                            }
+
+                            return (
+                              <div key={ex.id} className="flex items-center">
+                                <button
+                                  type="button"
+                                  onClick={() => void addExerciseToSession(ex)}
+                                  className="flex-1 min-w-0 px-3.5 py-3 text-left flex items-center justify-between gap-2 active:bg-white/[0.08]"
+                                >
+                                  <div className="min-w-0">
+                                    <p className="text-[14px] font-medium text-white truncate">
+                                      {localizeExerciseName(ex.id, ex.name, language)}
+                                    </p>
+                                    <p className="text-[11.5px] text-ink-secondary">
+                                      {getMuscleLabel(ex.primaryMuscle, language)}
+                                    </p>
+                                  </div>
+                                  <Plus className="h-4 w-4 shrink-0" style={{ color: 'var(--app-action)' }} />
+                                </button>
+                                {!inActiveSession && (
+                                  <>
+                                    <div className="w-px h-5 bg-white/[0.08] shrink-0" />
+                                    <button
+                                      type="button"
+                                      onClick={() => void startDeleteCustom(ex)}
+                                      aria-label={
+                                        language === 'en'
+                                          ? `Remove ${ex.name}`
+                                          : `${ex.name} entfernen`
+                                      }
+                                      className="w-11 h-11 shrink-0 flex items-center justify-center text-ink-tertiary active:text-accent-red active:bg-accent-red/12 transition-colors"
+                                    >
+                                      <Trash2 className="h-4 w-4" />
+                                    </button>
+                                  </>
+                                )}
+                              </div>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    )}
+
+                    {catalogMatches.length > 0 && (
+                      <div className="space-y-1.5">
+                        {customMatches.length > 0 && (
+                          <p className="text-[11px] font-semibold uppercase tracking-[0.06em] text-ink-tertiary px-1">
+                            {language === 'en' ? 'Catalog' : 'Katalog'}
+                          </p>
+                        )}
+                        <div className="rounded-2xl bg-white/[0.04] border border-white/[0.07] divide-y divide-white/[0.06] overflow-hidden">
+                          {catalogMatches.map((ex) => (
+                            <button
+                              key={ex.id}
+                              type="button"
+                              onClick={() => void addExerciseToSession(ex)}
+                              className="w-full px-3.5 py-3 text-left flex items-center justify-between gap-2 active:bg-white/[0.08]"
+                            >
+                              <div className="min-w-0">
+                                <p className="text-[14px] font-medium text-white truncate">
+                                  {localizeExerciseName(ex.id, ex.name, language)}
+                                </p>
+                                <p className="text-[11.5px] text-ink-secondary">
+                                  {getMuscleLabel(ex.primaryMuscle, language)}
+                                </p>
+                              </div>
+                              <Plus className="h-4 w-4 shrink-0" style={{ color: 'var(--app-action)' }} />
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+
+                    {customMatches.length === 0 && catalogMatches.length === 0 && (
+                      <div className="rounded-2xl bg-white/[0.04] border border-white/[0.07] px-4 py-5 text-center space-y-2">
                         <p className="text-[13px] text-ink-secondary">
                           {language === 'en'
                             ? 'No matching exercise in catalog.'
@@ -2267,6 +2472,7 @@ export const ActiveWorkoutView: React.FC<ActiveWorkoutViewProps> = ({
                   <input
                     type="text"
                     value={quickCreateName}
+                    maxLength={72}
                     onChange={(e) => setQuickCreateName(e.target.value)}
                     placeholder={
                       language === 'en'

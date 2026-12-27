@@ -1,3 +1,5 @@
+import { workingEntry } from './setDetails';
+import type { MassUnit } from './weightUnits';
 import type {
   Exercise,
   MuscleGroup,
@@ -30,7 +32,10 @@ export interface StrengthTierMeta {
   index: number;
   label: string;
   shortLabel: string;
+  materialDe: string;
+  materialEn: string;
   color: string;
+  auraRgb: string;
   borderColor: string;
   bgClass: string;
   textClass: string;
@@ -42,8 +47,11 @@ export const STRENGTH_TIERS: StrengthTierMeta[] = [
     index: 0,
     label: 'Einsteiger',
     shortLabel: 'Basis',
+    materialDe: 'Basalt',
+    materialEn: 'Basalt',
     color: '#8e95a0',
-    borderColor: 'rgba(142, 149, 160, 0.20)',
+    auraRgb: '142, 149, 160',
+    borderColor: 'rgba(142, 149, 160, 0.22)',
     bgClass: 'bg-white/[0.045]',
     textClass: 'text-white/85',
   },
@@ -52,8 +60,11 @@ export const STRENGTH_TIERS: StrengthTierMeta[] = [
     index: 1,
     label: 'Durchschnitt',
     shortLabel: 'Normal',
-    color: '#b6c2d4',
-    borderColor: 'rgba(182, 194, 212, 0.22)',
+    materialDe: 'Jade',
+    materialEn: 'Jade',
+    color: '#5ea894',
+    auraRgb: '94, 168, 148',
+    borderColor: 'rgba(94, 168, 148, 0.32)',
     bgClass: 'bg-white/[0.045]',
     textClass: 'text-white/90',
   },
@@ -62,8 +73,11 @@ export const STRENGTH_TIERS: StrengthTierMeta[] = [
     index: 2,
     label: 'Fortgeschritten',
     shortLabel: 'Fortg.',
+    materialDe: 'Bronze',
+    materialEn: 'Bronze',
     color: '#cf9f72',
-    borderColor: 'rgba(207, 159, 114, 0.26)',
+    auraRgb: '207, 159, 114',
+    borderColor: 'rgba(207, 159, 114, 0.28)',
     bgClass: 'bg-white/[0.045]',
     textClass: 'text-white/90',
   },
@@ -72,8 +86,11 @@ export const STRENGTH_TIERS: StrengthTierMeta[] = [
     index: 3,
     label: 'Athletisch',
     shortLabel: 'Stark',
+    materialDe: 'Silber',
+    materialEn: 'Silver',
     color: '#d6e0ef',
-    borderColor: 'rgba(214, 224, 239, 0.28)',
+    auraRgb: '214, 224, 239',
+    borderColor: 'rgba(214, 224, 239, 0.30)',
     bgClass: 'bg-white/[0.045]',
     textClass: 'text-white/90',
   },
@@ -82,12 +99,30 @@ export const STRENGTH_TIERS: StrengthTierMeta[] = [
     index: 4,
     label: 'Elite',
     shortLabel: 'Elite',
+    materialDe: 'Gold',
+    materialEn: 'Gold',
     color: '#e8c97a',
-    borderColor: 'rgba(232, 201, 122, 0.32)',
+    auraRgb: '232, 201, 122',
+    borderColor: 'rgba(232, 201, 122, 0.34)',
     bgClass: 'bg-white/[0.045]',
     textClass: 'text-white/95',
   },
 ];
+
+/** Single source of truth for tier metadata clamped safely to 0..4. */
+export function getStrengthTierMeta(tierIndex: number): StrengthTierMeta {
+  const idx = Math.max(0, Math.min(STRENGTH_TIERS.length - 1, Math.round(tierIndex)));
+  return STRENGTH_TIERS[idx];
+}
+
+/** Single source of truth for localized prestige sculpture material name. */
+export function getStrengthTierMaterial(
+  tierIndex: number,
+  lang: 'de' | 'en' = 'de',
+): string {
+  const meta = getStrengthTierMeta(tierIndex);
+  return lang === 'en' ? meta.materialEn : meta.materialDe;
+}
 
 /**
  * Calibrated e1RM thresholds [average, intermediate, athletic, elite] in kg
@@ -195,6 +230,36 @@ const EXERCISE_STANDARDS_80KG: Record<string, TierThresholds> = {
   bench_dips: [56, 68, 82, 98],
   inverted_row: [56, 68, 82, 98],
   bodyweight_calf_raise: [85, 102, 122, 145],
+  // Curated studio expansion (Smith machine, cables, posterior chain, arms & core)
+  smith_bench_press: [60, 84, 108, 134],
+  smith_incline_press: [52, 72, 94, 118],
+  smith_shoulder_press: [40, 56, 74, 94],
+  smith_rdl: [72, 104, 138, 174],
+  smith_hip_thrust: [88, 130, 174, 220],
+  smith_calf_raise: [70, 102, 138, 178],
+  single_arm_lat_pulldown: [32, 44, 56, 70],
+  single_arm_cable_row: [32, 44, 56, 70],
+  straight_arm_pulldown: [26, 36, 48, 62],
+  high_to_low_cable_fly: [11, 16.5, 23, 31],
+  cable_bicep_curl: [28, 39, 52, 66],
+  cable_triceps_kickback: [10, 15, 21, 28],
+  cable_pull_through: [38, 54, 72, 92],
+  cable_woodchopper: [20, 30, 42, 56],
+  barbell_sumo_deadlift: [105, 145, 185, 225],
+  db_reverse_lunges: [14, 20, 27, 35],
+  pendulum_squat: [56, 86, 120, 160],
+  barbell_good_morning: [50, 72, 96, 124],
+  kettlebell_swing: [20, 28, 38, 50],
+  decline_bench_press: [68, 94, 120, 148],
+  decline_chest_press_machine: [64, 86, 108, 132],
+  db_pullover: [24, 34, 45, 58],
+  barbell_shrugs: [80, 112, 146, 185],
+  back_extension_lower_back: [45, 56, 70, 86],
+  db_concentration_curl: [12, 17, 22, 28],
+  ez_reverse_curl: [24, 34, 45, 58],
+  wrist_curl_db: [10, 15, 20, 26],
+  ab_wheel_rollout: [40, 48, 56, 66],
+  cable_pallof_press: [16, 24, 34, 46],
 };
 
 const TIER_LABEL_EN: Record<StrengthTierId, string> = {
@@ -272,6 +337,7 @@ export function evaluateStrengthLevel(params: {
   female?: boolean;
   bodyForm?: CalibrationProfile;
   lang?: 'de' | 'en';
+  displayUnit?: MassUnit;
 }): StrengthLevelResult {
   const {
     exercise,
@@ -282,8 +348,10 @@ export function evaluateStrengthLevel(params: {
     female = false,
     bodyForm,
     lang = 'de',
+    displayUnit = 'kg',
   } = params;
   const isEn = lang === 'en';
+  const weightText = (kg: number) => formatWeight(kg, displayUnit, lang);
   const profile = resolveCalibrationProfile({ bodyForm, female });
   const safeUserBw =
     userBodyweightKg !== undefined && Number.isFinite(userBodyweightKg) && userBodyweightKg > 35
@@ -364,7 +432,7 @@ export function evaluateStrengthLevel(params: {
       }
 
       if (exercise.weightUnit === 'assisted' && weightKg <= 0) {
-        // Already at 0 kg assistance (free bodyweight) — never suggest negative assistance!
+        // Already at 0 ${displayUnit} assistance (free bodyweight) — never suggest negative assistance!
         deltaWeightKg = null;
         distanceText =
           deltaReps !== null
@@ -379,17 +447,17 @@ export function evaluateStrengthLevel(params: {
         deltaWeightKg !== null &&
         deltaWeightKg > weightKg
       ) {
-        // Can reach 0 kg assistance, plus extra free reps if needed
+        // Can reach 0 ${displayUnit} assistance, plus extra free reps if needed
         const toZero = roundToStep(weightKg, step);
         deltaWeightKg = toZero > 0 ? toZero : null;
         distanceText =
           deltaReps !== null
             ? isEn
-              ? `reach 0 kg assist or +${deltaReps} ${deltaReps === 1 ? 'rep' : 'reps'} to ${nextLabel}`
-              : `auf 0 kg Hilfe oder +${deltaReps} Wdh. bis ${nextLabel}`
+              ? `reach 0 ${displayUnit} assist or +${deltaReps} ${deltaReps === 1 ? 'rep' : 'reps'} to ${nextLabel}`
+              : `auf 0 ${displayUnit} Hilfe oder +${deltaReps} Wdh. bis ${nextLabel}`
             : isEn
-              ? `reach 0 kg assist (free bodyweight) to ${nextLabel}`
-              : `auf 0 kg Hilfe (freies Körpergewicht) bis ${nextLabel}`;
+              ? `reach 0 ${displayUnit} assist (free bodyweight) to ${nextLabel}`
+              : `auf 0 ${displayUnit} Hilfe (freies Körpergewicht) bis ${nextLabel}`;
       } else if (
         exercise.weightUnit === 'bodyweight_plus' &&
         weightKg === 0 &&
@@ -402,39 +470,39 @@ export function evaluateStrengthLevel(params: {
             : `noch +${deltaReps} saubere Wdh. bis ${nextLabel}`;
         } else {
           distanceText = isEn
-            ? `+${formatWeight(deltaWeightKg)} kg added or more reps to ${nextLabel}`
-            : `noch +${formatWeight(deltaWeightKg)} kg Zusatz oder mehr Wdh. bis ${nextLabel}`;
+            ? `+${weightText(deltaWeightKg)} ${displayUnit} added or more reps to ${nextLabel}`
+            : `noch +${weightText(deltaWeightKg)} ${displayUnit} Zusatz oder mehr Wdh. bis ${nextLabel}`;
         }
       } else if (exercise.weightUnit === 'assisted') {
-        const amount = formatWeight(deltaWeightKg ?? 0);
+        const amount = weightText(deltaWeightKg ?? 0);
         if (isEn) {
           const repPart =
             deltaReps !== null
               ? ` or +${deltaReps} ${deltaReps === 1 ? 'rep' : 'reps'} to ${nextLabel}`
               : ` to ${nextLabel}`;
-          distanceText = `${amount} kg less assist${repPart}`;
+          distanceText = `${amount} ${displayUnit} less assist${repPart}`;
         } else {
           const repPart =
             deltaReps !== null
               ? ` oder +${deltaReps} Wdh. bis ${nextLabel}`
               : ` bis ${nextLabel}`;
-          distanceText = `noch ${amount} kg weniger Hilfe${repPart}`;
+          distanceText = `noch ${amount} ${displayUnit} weniger Hilfe${repPart}`;
         }
       } else {
         if (deltaReps !== null) {
           distanceText = isEn
-            ? `+${formatWeight(deltaWeightKg)} kg or +${deltaReps} ${deltaReps === 1 ? 'rep' : 'reps'} to ${nextLabel}`
-            : `noch +${formatWeight(deltaWeightKg)} kg oder +${deltaReps} Wdh. bis ${nextLabel}`;
+            ? `+${weightText(deltaWeightKg)} ${displayUnit} or +${deltaReps} ${deltaReps === 1 ? 'rep' : 'reps'} to ${nextLabel}`
+            : `noch +${weightText(deltaWeightKg)} ${displayUnit} oder +${deltaReps} Wdh. bis ${nextLabel}`;
         } else {
           distanceText = isEn
-            ? `+${formatWeight(deltaWeightKg)} kg to ${nextLabel}`
-            : `noch +${formatWeight(deltaWeightKg)} kg bis ${nextLabel}`;
+            ? `+${weightText(deltaWeightKg)} ${displayUnit} to ${nextLabel}`
+            : `noch +${weightText(deltaWeightKg)} ${displayUnit} bis ${nextLabel}`;
         }
       }
     } else {
       distanceText = isEn
-        ? `Target ${nextLabel}: ${formatWeight(targetE1Rm)} kg e1RM`
-        : `Ziel ${nextLabel}: ${formatWeight(targetE1Rm)} kg e1RM`;
+        ? `Target ${nextLabel}: ${weightText(targetE1Rm)} ${displayUnit} e1RM`
+        : `Ziel ${nextLabel}: ${weightText(targetE1Rm)} ${displayUnit} e1RM`;
     }
   }
 
@@ -659,7 +727,9 @@ export function calculateWeeklyStreak(
 
   // Walk backwards week by week starting from previous week
   for (let w = 1; w <= 52; w++) {
-    const prevMonday = new Date(currentMonday.getTime() - w * 7 * 24 * 60 * 60 * 1000);
+    const prevMonday = new Date(currentMonday);
+    prevMonday.setDate(prevMonday.getDate() - w * 7);
+    prevMonday.setHours(0, 0, 0, 0);
     const key = getWeekKey(prevMonday.getTime());
     const count = counts.get(key) ?? 0;
     if (count >= target) {
@@ -709,7 +779,7 @@ export function calculateSinceDayOneGains(
   >();
 
   for (const log of chronological) {
-    for (const entry of log.entries) {
+    for (const entry of log.entries.map(workingEntry)) {
       if (entry.sets.length === 0) continue;
       const ex = exercisesMap.get(entry.exerciseId);
       if (ex?.isTimeBased) continue;
@@ -785,6 +855,7 @@ export function getTodayTargetsInReach(params: {
   female?: boolean;
   bodyForm?: CalibrationProfile;
   lang?: 'de' | 'en';
+  displayUnit?: MassUnit;
 }): TodayMission[] {
   const {
     template,
@@ -793,6 +864,7 @@ export function getTodayTargetsInReach(params: {
     female = false,
     bodyForm,
     lang = 'de',
+    displayUnit = 'kg',
   } = params;
   const profile = resolveCalibrationProfile({ bodyForm, female });
   const userBodyweightKg =
@@ -825,6 +897,7 @@ export function getTodayTargetsInReach(params: {
       primaryMuscle: ex.primaryMuscle,
       isTimeBased: ex.isTimeBased,
       lang,
+      displayUnit,
     });
 
     if (prog.status === 'increase_weight' && prog.badgeText) {
@@ -851,6 +924,7 @@ export function getTodayTargetsInReach(params: {
         female,
         bodyForm: profile,
         lang,
+        displayUnit,
       });
       if (level.nextTier && level.deltaReps !== null && level.deltaReps <= 3) {
         const nextLabel = tierDisplayName(level.nextTier, isEn);
@@ -925,31 +999,4 @@ export function compareWithPreviousTemplateSession(params: {
   return { volumeDeltaKg, volumeDeltaPct, newlyGreenMuscles };
 }
 
-/**
- * Motivierende, ehrliche Einordnung je Kraftstufe (angelehnt an Kraftstandard-Perzentile
- * nach Körpergewicht & Geschlecht). Single Source of Truth für Overlay & Summary.
- */
-export function getStrengthTierFact(
-  tierIndex: number,
-  lang: 'de' | 'en' = 'de',
-): { headline: string; badge: string } {
-  const idx = Math.max(0, Math.min(4, Math.round(tierIndex)));
-  if (lang === 'en') {
-    const facts: Array<{ headline: string; badge: string }> = [
-      { headline: 'Your foundation is set. Every session builds from here.', badge: 'Foundation' },
-      { headline: 'Solidly above beginner level in the strength standard.', badge: 'Top 60 %' },
-      { headline: 'Stronger than roughly 65 % of gym lifters.', badge: 'Top 35 %' },
-      { headline: 'Stronger than roughly 85 % of gym lifters.', badge: 'Top 15 %' },
-      { headline: 'Stronger than roughly 95 % of gym lifters.', badge: 'Top 5 %' },
-    ];
-    return facts[idx];
-  }
-  const facts: Array<{ headline: string; badge: string }> = [
-    { headline: 'Deine Basis steht. Jede Einheit bringt dich weiter.', badge: 'Basis' },
-    { headline: 'Solide über dem Einsteiger-Niveau im Kraftvergleich.', badge: 'Top 60 %' },
-    { headline: 'Stärker als rund 65 % der Trainierenden.', badge: 'Top 35 %' },
-    { headline: 'Stärker als rund 85 % der Trainierenden.', badge: 'Top 15 %' },
-    { headline: 'Stärker als rund 95 % der Trainierenden.', badge: 'Top 5 %' },
-  ];
-  return facts[idx];
-}
+export { getStrengthTierFact } from '../../shared/atlas/strengthFacts';

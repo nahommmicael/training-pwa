@@ -1,3 +1,6 @@
+import { feedbackOf, workingEntry, isWorking } from './setDetails';
+import type { SetDetails } from '../types/training';
+import { formatDisplayWeight, type MassUnit } from './weightUnits';
 
 import type { Exercise, LoggedExerciseEntry, MuscleGroup, WeightUnit } from '../types/training';
 
@@ -31,11 +34,8 @@ export function roundToStep(value: number, step: number): number {
   return Math.round(value * inv) / inv;
 }
 
-export function formatWeight(kg: number): string {
-  const rounded = Math.round(kg * 100) / 100;
-  return Number.isInteger(rounded)
-    ? String(rounded)
-    : rounded.toFixed(2).replace(/\.?0+$/, '').replace('.', ',');
+export function formatWeight(kg: number, unit: MassUnit = 'kg', lang: 'de' | 'en' = 'de'): string {
+  return formatDisplayWeight(kg, unit, lang);
 }
 
 const LOWER_BODY_MUSCLES = new Set<MuscleGroup>([
@@ -207,7 +207,7 @@ export function detectPlateau(
   userBodyweightKg = 80,
 ): boolean {
   // Ignore low-sleep / comeback sessions (deliberately altered load) for plateau scoring.
-  const comparable = history.filter((e) => !e.lowSleepMode && !e.comebackMode);
+  const comparable = history.map(workingEntry).filter((e) => e.sets.length && !e.lowSleepMode && !e.comebackMode);
   if (comparable.length < 3) return false;
   const [s0, s1, s2] = comparable;
 
@@ -265,9 +265,10 @@ export function computeProgressionTarget(params: {
   primaryMuscle?: MuscleGroup;
   isTimeBased?: boolean;
   lang?: 'de' | 'en';
+  displayUnit?: MassUnit;
 }): ProgressionResult {
   const {
-    historyNewestFirst,
+    historyNewestFirst: history,
     targetSets,
     minReps,
     maxReps,
@@ -280,8 +281,11 @@ export function computeProgressionTarget(params: {
     primaryMuscle,
     isTimeBased = false,
     lang = 'de',
+    displayUnit = 'kg',
   } = params;
   const isEn = lang === 'en';
+  const historyNewestFirst = history.map(workingEntry).filter(e => e.sets.length);
+  const weightText = (kg: number) => formatWeight(kg, displayUnit, lang);
   const profile = resolveCalibrationProfile({ bodyForm, female });
   const refBw = getReferenceBodyweightKg(profile);
   const safeBw =
@@ -293,13 +297,13 @@ export function computeProgressionTarget(params: {
   const unitSuffix =
     weightUnit === 'per_hand'
       ? isEn
-        ? ' kg/hand'
-        : ' kg/Hand'
+        ? ` ${displayUnit}/hand`
+        : ` ${displayUnit}/Hand`
       : weightUnit === 'assisted'
         ? isEn
-          ? ' kg assist'
-          : ' kg Hilfe'
-        : ' kg';
+          ? ` ${displayUnit} assist`
+          : ` ${displayUnit} Hilfe`
+        : ` ${displayUnit}`;
 
   const validHistory =
     historyNewestFirst.length > 0
@@ -330,8 +334,8 @@ export function computeProgressionTarget(params: {
           suggestedReps: initialReps,
           badgeText: isEn ? 'Start weight' : 'Startwert',
           headline: isEn
-            ? `Start at +${formatWeight(startKg)} kg added (or bodyweight) × ${minReps}–${maxReps}`
-            : `Startwert: +${formatWeight(startKg)} kg Zusatz (oder frei) × ${minReps}–${maxReps}`,
+            ? `Start at +${weightText(startKg)} ${displayUnit} added (or bodyweight) × ${minReps}–${maxReps}`
+            : `Startwert: +${weightText(startKg)} ${displayUnit} Zusatz (oder frei) × ${minReps}–${maxReps}`,
           isPlateau: false,
           isLargeJump: false,
         };
@@ -343,7 +347,7 @@ export function computeProgressionTarget(params: {
         badgeText: isEn ? 'Bodyweight' : 'Körpergewicht',
         headline: isEn
           ? `Bodyweight × ${minReps}–${maxReps} ${repWord}`
-          : `Körpergewicht (${formatWeight(safeBw)} kg) × ${minReps}–${maxReps} ${repWord}`,
+          : `Körpergewicht (${weightText(safeBw)} ${displayUnit}) × ${minReps}–${maxReps} ${repWord}`,
         isPlateau: false,
         isLargeJump: false,
       };
@@ -357,8 +361,8 @@ export function computeProgressionTarget(params: {
         suggestedReps: initialReps,
         badgeText: isEn ? 'Start weight' : 'Startwert',
         headline: isEn
-          ? `Start at ${formatWeight(startKg)} kg assist (≈ ${eff} kg load) × ${minReps}–${maxReps}`
-          : `Startwert: ${formatWeight(startKg)} kg Hilfe (≈ ${eff} kg Last) × ${minReps}–${maxReps}`,
+          ? `Start at ${weightText(startKg)} ${displayUnit} assist (≈ ${weightText(eff)} ${displayUnit} load) × ${minReps}–${maxReps}`
+          : `Startwert: ${weightText(startKg)} ${displayUnit} Hilfe (≈ ${weightText(eff)} ${displayUnit} Last) × ${minReps}–${maxReps}`,
         isPlateau: false,
         isLargeJump: false,
       };
@@ -371,8 +375,8 @@ export function computeProgressionTarget(params: {
         suggestedReps: initialReps,
         badgeText: isEn ? 'Start weight' : 'Startwert',
         headline: isEn
-          ? `Start at ${formatWeight(startKg)}${unitSuffix} × ${minReps}–${maxReps}`
-          : `Startwert: ${formatWeight(startKg)}${unitSuffix} × ${minReps}–${maxReps}`,
+          ? `Start at ${weightText(startKg)}${unitSuffix} × ${minReps}–${maxReps}`
+          : `Startwert: ${weightText(startKg)}${unitSuffix} × ${minReps}–${maxReps}`,
         isPlateau: false,
         isLargeJump: false,
       };
@@ -401,7 +405,7 @@ export function computeProgressionTarget(params: {
     const lastSummary = `${validHistory
       .map((s) =>
         s.weightKg > 0
-          ? `${formatWeight(s.weightKg)}×${s.reps}s`
+          ? `${weightText(s.weightKg)}×${s.reps}s`
           : `${s.reps} ${repWord}`,
       )
       .join(' · ')}`;
@@ -425,13 +429,13 @@ export function computeProgressionTarget(params: {
     const lastSummary =
       bestAssistance === 0
         ? isEn
-          ? `Last time: Free bodyweight (${formatWeight(safeBw)} kg) · ${validHistory
+          ? `Last time: Free bodyweight (${weightText(safeBw)} ${displayUnit}) · ${validHistory
               .map((s) => s.reps)
               .join(' / ')}`
-          : `Letztes Mal: Freies Körpergewicht (${formatWeight(safeBw)} kg) · ${validHistory
+          : `Letztes Mal: Freies Körpergewicht (${weightText(safeBw)} ${displayUnit}) · ${validHistory
               .map((s) => s.reps)
               .join(' / ')}`
-        : `${formatWeight(bestAssistance)}${unitSuffix} · ${validHistory
+        : `${weightText(bestAssistance)}${unitSuffix} · ${validHistory
             .map((s) => s.reps)
             .join(' / ')}`;
 
@@ -468,15 +472,15 @@ export function computeProgressionTarget(params: {
         status: 'increase_weight',
         suggestedWeightKg: nextAssistance,
         suggestedReps: minReps,
-        badgeText: `${isEn ? '-' : '-'}${formatWeight(stepKg)}${unitSuffix}`,
+        badgeText: `${isEn ? '-' : '-'}${weightText(stepKg)}${unitSuffix}`,
         headline:
           nextAssistance === 0
             ? isEn
               ? `Target today: 0 kg assist (Free bodyweight!) × ${minReps}–${maxReps}`
               : `Ziel heute: 0 kg Hilfe (Freies Körpergewicht!) × ${minReps}–${maxReps}`
             : isEn
-              ? `Target today: ${formatWeight(nextAssistance)} kg assist (≈ ${nextEffLoad} kg load) × ${minReps}–${maxReps}`
-              : `Ziel heute: ${formatWeight(nextAssistance)} kg Hilfe (≈ ${nextEffLoad} kg Last) × ${minReps}–${maxReps}`,
+              ? `Target today: ${weightText(nextAssistance)} ${displayUnit} assist (≈ ${weightText(nextEffLoad)} ${displayUnit} load) × ${minReps}–${maxReps}`
+              : `Ziel heute: ${weightText(nextAssistance)} ${displayUnit} Hilfe (≈ ${weightText(nextEffLoad)} ${displayUnit} Last) × ${minReps}–${maxReps}`,
         lastSummary,
         isPlateau: false,
         isLargeJump: false,
@@ -489,8 +493,8 @@ export function computeProgressionTarget(params: {
       suggestedWeightKg: bestAssistance,
       suggestedReps: Math.max(minReps, Math.min(maxReps, lowestRep + 1)),
       headline: isEn
-        ? `Target today: ${formatWeight(bestAssistance)} kg assist · aim for +1–2 reps`
-        : `Ziel heute: ${formatWeight(bestAssistance)} kg Hilfe · 1–2 Wdh. mehr anpeilen`,
+        ? `Target today: ${weightText(bestAssistance)} ${displayUnit} assist · aim for +1–2 reps`
+        : `Ziel heute: ${weightText(bestAssistance)} ${displayUnit} Hilfe · 1–2 Wdh. mehr anpeilen`,
       lastSummary,
       isPlateau,
       isLargeJump: false,
@@ -500,7 +504,7 @@ export function computeProgressionTarget(params: {
   // STANDARD & BODYWEIGHT_PLUS — Dynamic Double Progression
   const topWeight = Math.max(...validHistory.map((s) => s.weightKg));
   const lastSummary = `${validHistory
-    .map((s) => `${formatWeight(s.weightKg)}×${s.reps}`)
+    .map((s) => `${weightText(s.weightKg)}×${s.reps}`)
     .join(' · ')}`;
 
   const isLargeJump = topWeight > 0 && stepKg / topWeight > 0.15;
@@ -508,7 +512,7 @@ export function computeProgressionTarget(params: {
 
   const topSet = validHistory[0];
   const otherSets = validHistory.slice(1);
-  const hasLimit = validHistory.some((s) => s.rir === 'limit');
+  const hasLimit = validHistory.some((s) => feedbackOf(s) === 'limit');
   const topHitUnlock = topSet.reps >= unlockThreshold;
   const othersStayInRange = otherSets.every((s) => s.reps >= minReps);
 
@@ -521,8 +525,8 @@ export function computeProgressionTarget(params: {
       suggestedWeightKg: topWeight,
       suggestedReps: minReps,
       headline: isEn
-        ? `Lock in weight: ${formatWeight(topWeight)}${unitSuffix} × at least ${minReps} clean reps`
-        : `Gewicht bestätigen: ${formatWeight(topWeight)}${unitSuffix} × mind. ${minReps} saubere Wdh.`,
+        ? `Lock in weight: ${weightText(topWeight)}${unitSuffix} × at least ${minReps} clean reps`
+        : `Gewicht bestätigen: ${weightText(topWeight)}${unitSuffix} × mind. ${minReps} saubere Wdh.`,
       lastSummary,
       isPlateau,
       isLargeJump,
@@ -535,10 +539,10 @@ export function computeProgressionTarget(params: {
       status: 'increase_weight',
       suggestedWeightKg: nextWeight,
       suggestedReps: minReps,
-      badgeText: `+${formatWeight(stepKg)} kg`,
+      badgeText: `+${weightText(stepKg)} ${displayUnit}`,
       headline: isEn
-        ? `Target today: ${formatWeight(nextWeight)}${unitSuffix} × ${minReps}–${maxReps}`
-        : `Ziel heute: ${formatWeight(nextWeight)}${unitSuffix} × ${minReps}–${maxReps}`,
+        ? `Target today: ${weightText(nextWeight)}${unitSuffix} × ${minReps}–${maxReps}`
+        : `Ziel heute: ${weightText(nextWeight)}${unitSuffix} × ${minReps}–${maxReps}`,
       lastSummary,
       isPlateau: false,
       isLargeJump,
@@ -553,8 +557,8 @@ export function computeProgressionTarget(params: {
       suggestedReps: maxReps + 1,
       badgeText: isEn ? 'Jump guard' : 'Sprung-Schutz',
       headline: isEn
-        ? `Hit ${maxReps + 1}–${maxReps + 2} reps first before +${formatWeight(stepKg)} kg`
-        : `Erst ${maxReps + 1}–${maxReps + 2} Wdh. sichern vor +${formatWeight(stepKg)} kg`,
+        ? `Hit ${maxReps + 1}–${maxReps + 2} reps first before +${weightText(stepKg)} ${displayUnit}`
+        : `Erst ${maxReps + 1}–${maxReps + 2} Wdh. sichern vor +${weightText(stepKg)} ${displayUnit}`,
       lastSummary,
       isPlateau,
       isLargeJump,
@@ -571,8 +575,8 @@ export function computeProgressionTarget(params: {
       suggestedWeightKg: topWeight,
       suggestedReps: minReps,
       headline: isEn
-        ? `Target today: ${formatWeight(topWeight)}${unitSuffix} × min. ${minReps} clean reps`
-        : `Ziel heute: ${formatWeight(topWeight)}${unitSuffix} × mind. ${minReps} saubere Wdh.`,
+        ? `Target today: ${weightText(topWeight)}${unitSuffix} × min. ${minReps} clean reps`
+        : `Ziel heute: ${weightText(topWeight)}${unitSuffix} × mind. ${minReps} saubere Wdh.`,
       lastSummary,
       isPlateau,
       isLargeJump,
@@ -596,8 +600,8 @@ export function computeProgressionTarget(params: {
           ? 'Target today: Bodyweight · aim for +1–2 reps'
           : 'Ziel heute: Körpergewicht · 1–2 Wdh. mehr anpeilen'
         : isEn
-          ? `Target today: ${formatWeight(topWeight)}${unitSuffix} · aim for +1–2 reps`
-          : `Ziel heute: ${formatWeight(topWeight)}${unitSuffix} · 1–2 Wdh. mehr anpeilen`,
+          ? `Target today: ${weightText(topWeight)}${unitSuffix} · aim for +1–2 reps`
+          : `Ziel heute: ${weightText(topWeight)}${unitSuffix} · 1–2 Wdh. mehr anpeilen`,
     lastSummary,
     isPlateau,
     isLargeJump,
@@ -669,11 +673,10 @@ export function calculateWarmupSets(
  * dem abgehakten angewandt (kein Abbruch nach dem ersten offenen Satz).
  */
 export function applyFollowSetAdjustment<
-  T extends {
+  T extends SetDetails & {
     id: string;
     completed: boolean;
     weightKg: number;
-    rir: 'too_easy' | 'optimal' | 'limit';
   },
 >(params: {
   sets: T[];
@@ -690,8 +693,9 @@ export function applyFollowSetAdjustment<
     Math.round((completedSet.weightKg + deltaKg) * 100) / 100,
   );
   return sets.map((set, idx) => {
-    if (set.id === completedSetId) return { ...set, rir };
-    if (idx > completedIdx && !set.completed) {
+    if (set.id === completedSetId) return typeof set.rir === 'string'
+      ? { ...set, rir, feedback: rir } : { ...set, feedback: rir };
+    if (idx > completedIdx && !set.completed && isWorking(set) && set.setType !== 'drop') {
       return { ...set, weightKg: nextWeight };
     }
     return set;
@@ -701,14 +705,19 @@ export function applyFollowSetAdjustment<
 const CHEST_PRESS_MACHINE_IDS = new Set([
   'incline_chest_press',
   'horizontal_chest_press',
+  'decline_chest_press_machine',
   'barbell_bench_press',
   'barbell_incline_bench',
+  'decline_bench_press',
+  'smith_bench_press',
+  'smith_incline_press',
 ]);
 const CHEST_PRESS_DUMBBELL_IDS = new Set(['db_incline_press', 'flat_db_press']);
 
 const SHOULDER_PRESS_MACHINE_IDS = new Set([
   'shoulder_press_machine',
   'barbell_ohp',
+  'smith_shoulder_press',
 ]);
 const SHOULDER_PRESS_DUMBBELL_IDS = new Set([
   'seated_db_shoulder_press',
@@ -716,9 +725,15 @@ const SHOULDER_PRESS_DUMBBELL_IDS = new Set([
 ]);
 
 const LEG_PRESS_IDS = new Set(['leg_press_mid', 'leg_press_high']);
-const SQUAT_IDS = new Set(['barbell_back_squat', 'smith_squat', 'hack_squat']);
+const SQUAT_IDS = new Set([
+  'barbell_back_squat',
+  'barbell_front_squat',
+  'smith_squat',
+  'hack_squat',
+  'pendulum_squat',
+]);
 const SINGLE_LEG_PRESS_IDS = new Set(['single_leg_press']);
-const BULGARIAN_IDS = new Set(['bulgarian_split_squat', 'db_lunges']);
+const BULGARIAN_IDS = new Set(['bulgarian_split_squat', 'db_lunges', 'db_reverse_lunges']);
 
 function estimateSquatToSingleLeg(
   squatWeightKg: number,
@@ -754,6 +769,8 @@ function estimateSingleLegToSquat(
 export function estimateSwapWeightKg(params: {
   fromExercise: Exercise;
   toExercise: Exercise;
+  female?: boolean;
+  bodyForm?: CalibrationProfile;
   currentWeightKg: number;
   userBodyweightKg?: number;
 }): number {
@@ -764,7 +781,15 @@ export function estimateSwapWeightKg(params: {
     userBodyweightKg = 80,
   } = params;
 
-  if (currentWeightKg <= 0 || fromExercise.id === toExercise.id) return 0;
+  const fallback = () => {
+    if (toExercise.isTimeBased || toExercise.weightUnit === 'bodyweight_plus') return 0;
+    const step = toExercise.stepKg > 0 ? toExercise.stepKg : 2.5;
+    const base = calibrateStartWeight({ ...toExercise, stepKg: step, userBodyweightKg,
+      female: params.female, bodyForm: params.bodyForm });
+    if (toExercise.weightUnit === 'assisted') return base || roundToStep(userBodyweightKg * 0.6, step);
+    return Math.max(step, roundToStep(base * 0.85, step));
+  };
+  if (!(currentWeightKg > 0) || fromExercise.id === toExercise.id) return fallback();
 
   const from = fromExercise.id;
   const to = toExercise.id;
@@ -811,8 +836,8 @@ export function estimateSwapWeightKg(params: {
     );
   }
 
-  if (raw === null || raw <= 0) return 0;
+  if (raw === null || raw <= 0) return fallback();
 
   // Erstwechsel: 10 % Sicherheitsabschlag, dann auf Ziel-stepKg runden.
-  return Math.max(0, roundToStep(raw * 0.9, step));
+  return roundToStep(raw * 0.9, step) || fallback();
 }

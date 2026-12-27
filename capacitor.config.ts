@@ -1,3 +1,4 @@
+import { KeyboardResize } from '@capacitor/keyboard';
 import type { CapacitorConfig } from '@capacitor/cli';
 
 const config: CapacitorConfig = {
@@ -6,14 +7,16 @@ const config: CapacitorConfig = {
   webDir: 'dist',
   ios: {
     contentInset: 'never',
+    scrollEnabled: false,
     backgroundColor: '#08090c',
     preferredContentMode: 'mobile',
     allowsLinkPreview: false,
   },
   plugins: {
+    Keyboard: { resize: KeyboardResize.None },
     LocalNotifications: {
       sound: 'rest_chime.wav',
-      presentationOptions: ['badge', 'sound', 'banner', 'list'],
+      presentationOptions: ['badge', 'banner', 'list'],
     },
   },
 };

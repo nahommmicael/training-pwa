@@ -1,3 +1,4 @@
+import { workingEntry, feedbackOf } from './setDetails';
 import type {
   BodyMetric,
   Exercise,
@@ -195,18 +196,18 @@ export function evaluateCoachInsight(params: {
   // ---- Regel 2: Ermüdungs-/Deload-Hinweis (Bell et al.) ----
   const recent14 = sorted.filter((l) => l.finishedAt >= nowMs - 14 * 86400000);
   const limitSets = recent14
-    .flatMap((l) => l.entries)
+    .flatMap((l) => l.entries.map(workingEntry))
     .flatMap((e) => e.sets)
-    .filter((s) => s.rir === 'limit').length;
+    .filter((s) => feedbackOf(s) === 'limit').length;
   const totalSets = recent14
-    .flatMap((l) => l.entries)
+    .flatMap((l) => l.entries.map(workingEntry))
     .flatMap((e) => e.sets).length;
   const limitRatio = totalSets > 0 ? limitSets / totalSets : 0;
 
   const regressions: string[] = [];
   const pctByEx = new Map<string, Array<{ ts: number; e1: number }>>();
   for (const log of sorted) {
-    for (const entry of log.entries) {
+    for (const entry of log.entries.map(workingEntry)) {
       const ex = exercisesMap.get(entry.exerciseId);
       if (ex?.isTimeBased) continue;
       const e1 = entry.bestE1Rm || Math.max(
@@ -286,11 +287,11 @@ export function evaluateCoachInsight(params: {
   const load = new Map<string, { push: number; pull: number }>();
   for (const log of sorted) {
     if (log.finishedAt < twentyEightAgo) continue;
-    for (const entry of log.entries) {
+    for (const entry of log.entries.map(workingEntry)) {
       const ex = exercisesMap.get(entry.exerciseId);
       if (!ex) continue;
       const prim = bigMuscleGroup(ex.primaryMuscle);
-      const eff = entry.sets.reduce((sum, s) => sum + (s.rir === 'limit' ? 0.5 : 1), 0);
+      const eff = entry.sets.reduce((sum, s) => sum + (feedbackOf(s) === 'limit' ? 0.5 : 1), 0);
       const g = load.get(entry.exerciseId) ?? { push: 0, pull: 0 };
       if (['chest', 'shoulders', 'triceps', 'quads'].includes(prim)) g.push += eff;
       else if (['back', 'biceps', 'hamstrings', 'glutes'].includes(prim)) g.pull += eff;

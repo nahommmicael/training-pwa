@@ -161,7 +161,7 @@ export async function scheduleRestTimerNotification(params: {
           body,
           schedule: { at: new Date(endsAt), allowWhileIdle: true },
           sound: soundEnabled ? 'rest_chime.wav' : undefined,
-          // TODO: Re-enable timeSensitive with a paid Apple Developer account.
+          // TODO(paid-dev): timeSensitive
           interruptionLevel: 'active',
           actionTypeId: REST_TIMER_ACTION_TYPE_ID,
         },

@@ -1,7 +1,26 @@
-import { useState } from 'react';
-import { ChevronRight, List, PersonStanding, Info } from 'lucide-react';
+import { getStrengthTierFact } from './strengthFacts';
+import { memo, useCallback, useMemo, useRef, useState } from 'react';
+import { Check, ChevronRight, Info, List, PersonStanding, Plus } from 'lucide-react';
 import { SheetFrame } from './ui';
 import { AtlasView } from './AtlasView';
+import {
+  inferExerciseEquipment,
+  type EquipmentCategory,
+  type Exercise,
+  type WorkoutTemplate,
+} from '../../src/types/training';
+import {
+  buildFocusBreakdown,
+  classifyExerciseFocus,
+  equipmentLabel,
+  filterExercisesForAtlasRegion,
+  focusShortLabel,
+  getFocusGroupForRegion,
+  type FocusKey,
+} from './muscleFocus';
+
+const MemoAtlasView = memo(AtlasView);
+
 const formatDay = (day: number, lang: 'de' | 'en' = 'de') =>
   new Date(day * 86400000).toLocaleDateString(lang === 'en' ? 'en-US' : 'de-DE', {
     timeZone: 'UTC',
@@ -11,7 +30,6 @@ const formatDay = (day: number, lang: 'de' | 'en' = 'de') =>
   });
 import {
   balance,
-  chestBreakdown,
   band,
   bins,
   recoveryBand,
@@ -56,8 +74,17 @@ export const dayText = (n: number, lang: 'de' | 'en' = 'de') =>
       ? '1 Trainingstag'
       : `${n} Trainingstage`;
 
+const EQUIPMENT_ORDER: EquipmentCategory[] = [
+  'machine',
+  'dumbbell',
+  'barbell',
+  'cable',
+  'bodyweight',
+];
+
 function AreaDetails({
   row,
+  summary,
   prior,
   close,
   period,
@@ -65,8 +92,16 @@ function AreaDetails({
   gap,
   lang,
   formatExerciseName,
+  formatExerciseById,
+  formatTemplateLabel,
+  catalogExercises,
+  templates,
+  previewReadOnly = false,
+  getRecommendedTemplateId,
+  onAddExerciseToTemplate,
 }: {
   row: Area;
+  summary: Summary;
   prior?: Area;
   close: () => void;
   period: Period;
@@ -74,16 +109,48 @@ function AreaDetails({
   gap: boolean;
   lang: 'de' | 'en';
   formatExerciseName: (name: string) => string;
+  formatExerciseById?: (id: string, fallbackName: string) => string;
+  formatTemplateLabel?: (label: string) => string;
+  catalogExercises?: Exercise[];
+  templates?: WorkoutTemplate[];
+  previewReadOnly?: boolean;
+  getRecommendedTemplateId?: (exercise: Exercise) => string | null;
+  onAddExerciseToTemplate?: (
+    templateId: string,
+    exerciseId: string,
+  ) => Promise<{ added: boolean; reason?: string }>;
 }) {
   const isEn = lang === 'en';
+  const focusBreakdown = useMemo(
+    () => buildFocusBreakdown(row.id, summary, lang),
+    [row.id, summary, lang],
+  );
+  const focusGroupId = getFocusGroupForRegion(row.id);
+
+  const [tab, setTab] = useState<'overview' | 'exercises'>('overview');
+  const [focusFilter, setFocusFilter] = useState<FocusKey | 'all'>(
+    focusBreakdown?.defaultFilterKey ?? 'all',
+  );
+  const [equipmentFilter, setEquipmentFilter] = useState<EquipmentCategory | 'all'>('all');
+  const [expandedFocuses, setExpandedFocuses] = useState<Record<string, boolean>>({});
+  const [pickerExerciseId, setPickerExerciseId] = useState<string | null>(null);
+  const [busyExerciseId, setBusyExerciseId] = useState<string | null>(null);
+  const [addedFeedback, setAddedFeedback] = useState<Record<string, string>>({});
   const [showLog, setShowLog] = useState(false);
+
+  const hasCatalog = Boolean(catalogExercises && catalogExercises.length > 0);
+  const sortedTemplates = useMemo(
+    () => [...(templates ?? [])].sort((a, b) => a.order - b.order),
+    [templates],
+  );
+
   const sources = [...row.direct].reverse();
   const span = Math.max(7, period === 'all' ? (days ?? 28) : period);
   const effSets = row.effectiveSets ?? Math.round((row.sets + row.involved * 0.5) * 10) / 10;
   const setsPerWeek = Math.round((effSets / (span / 7)) * 10) / 10;
 
-  // Group direct exercises so the user sees a clean, scannable breakdown instead of endless scrolling
-  const groupedDirect = (() => {
+  // Group direct exercises for non-split muscles
+  const groupedDirect = useMemo(() => {
     const map = new Map<string, { name: string; sets: number; sessions: number; lastDay: number }>();
     for (const { day, entry } of sources) {
       const displayName = formatExerciseName(entry.name);
@@ -97,10 +164,66 @@ function AreaDetails({
       }
     }
     return [...map.values()].sort((a, b) => b.sets - a.sets);
-  })();
+  }, [sources, formatExerciseName]);
 
   const maxExSets = Math.max(1, groupedDirect[0]?.sets ?? 1);
   const delta = prior && !gap ? row.sets - prior.sets : null;
+
+  // Exercises available for this region + selected Schwerpunkt (before equipment filter, so we know which equipment pills exist)
+  const focusMatchedExercises = useMemo(() => {
+    if (!catalogExercises || catalogExercises.length === 0) return [];
+    return filterExercisesForAtlasRegion({
+      exercises: catalogExercises,
+      region: row.id,
+      focusKey: focusFilter,
+      equipment: 'all',
+    });
+  }, [catalogExercises, row.id, focusFilter]);
+
+  const availableEquipment = useMemo(() => {
+    const set = new Set<EquipmentCategory>(
+      focusMatchedExercises.map((e) => inferExerciseEquipment(e)),
+    );
+    return EQUIPMENT_ORDER.filter((eq) => set.has(eq));
+  }, [focusMatchedExercises]);
+
+  const visibleExercises = useMemo(() => {
+    if (equipmentFilter === 'all') return focusMatchedExercises;
+    return focusMatchedExercises.filter((e) => inferExerciseEquipment(e) === equipmentFilter);
+  }, [focusMatchedExercises, equipmentFilter]);
+
+  const openSuggestionsForFocus = (key: FocusKey | 'all') => {
+    setFocusFilter(key);
+    setEquipmentFilter('all');
+    setPickerExerciseId(null);
+    setTab('exercises');
+  };
+
+  const resolveExerciseName = (ex: Exercise) =>
+    formatExerciseById ? formatExerciseById(ex.id, ex.name) : formatExerciseName(ex.name);
+
+  const resolveTplCode = (tpl: WorkoutTemplate) =>
+    formatTemplateLabel ? formatTemplateLabel(tpl.code) : tpl.code;
+
+  const handleAddToTemplate = async (template: WorkoutTemplate, ex: Exercise) => {
+    if (previewReadOnly || !onAddExerciseToTemplate || busyExerciseId) return;
+    setBusyExerciseId(ex.id);
+    try {
+      const res = await onAddExerciseToTemplate(template.id, ex.id);
+      if (res.added) {
+        const label = resolveTplCode(template);
+        setAddedFeedback((prev) => ({ ...prev, [ex.id]: label }));
+        setPickerExerciseId(null);
+      }
+    } finally {
+      setBusyExerciseId(null);
+    }
+  };
+
+  const focusFilterChips = useMemo(() => {
+    if (!focusBreakdown) return [];
+    return focusBreakdown.rows.filter((r) => !r.isFallback);
+  }, [focusBreakdown]);
 
   return (
     <SheetFrame title={regionName(row.id, lang)} onClose={close}>
@@ -115,165 +238,516 @@ function AreaDetails({
         · {dayText(row.days, lang)} {isEn ? 'as primary target' : 'als Hauptziel'}
       </small>
 
-      <div className="region-counts">
-        <span>
-          <strong>
-            {gap && !row.sets
-              ? '–'
-              : row.involved > 0
-                ? `${effSets.toLocaleString(isEn ? 'en-US' : 'de-DE')} ${isEn ? 'eff.' : 'eff.'}`
-                : setText(row.sets, lang)}
-          </strong>
-          {effSets > 0
-            ? isEn
-              ? `${row.sets} direct · ~${setsPerWeek} / wk`
-              : `${row.sets} direkt · ~${setsPerWeek.toLocaleString('de-DE')} / Wo.`
-            : isEn
-              ? 'Primary'
-              : 'Hauptziel'}
-        </span>
-        <span>
-          <strong>
-            {gap && !row.involved
-              ? '–'
-              : delta !== null
-                ? `${delta > 0 ? '+' : ''}${delta}`
-                : setText(row.involved, lang)}
-          </strong>
-          {delta !== null
-            ? isEn
-              ? `vs. prior ${period}d (${prior!.sets})`
-              : `zu den ${period} T. davor (${prior!.sets})`
-            : isEn
-              ? 'Secondary (×0.5)'
-              : 'Mitbeteiligt (×0,5)'}
-        </span>
-      </div>
-
-      {['forearms', 'traps', 'obliques', 'lower_back'].includes(row.id) && (
-        <small>
-          {isEn
-            ? 'This area works passively during many compound lifts and is rarely logged as a main target. Few direct sets here are completely normal.'
-            : 'Dieser Bereich arbeitet bei vielen Grundübungen passiv mit und wird selten als Hauptmuskel geloggt. Wenige direkte Sätze sind hier völlig normal.'}
-        </small>
+      {hasCatalog && (
+        <div
+          className="atlas-detail-seg"
+          role="tablist"
+          aria-label={isEn ? 'Muscle details view' : 'Muskel-Detailansicht'}
+        >
+          <button
+            type="button"
+            role="tab"
+            aria-selected={tab === 'overview'}
+            data-active={tab === 'overview'}
+            onClick={() => setTab('overview')}
+          >
+            {isEn ? 'Overview' : 'Übersicht'}
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={tab === 'exercises'}
+            data-active={tab === 'exercises'}
+            onClick={() => setTab('exercises')}
+          >
+            {isEn ? 'Exercises' : 'Übungen'}
+          </button>
+        </div>
       )}
 
-      {row.id === 'chest' && (
+      {tab === 'overview' ? (
         <>
-          <h3>{isEn ? 'Chest emphasis' : 'Brust-Schwerpunkte'}</h3>
-          <small>{isEn ? 'Direct sets by exercise emphasis' : 'Direkte Sätze nach Übungsschwerpunkt'}</small>
-          <div className="list region-sources">
-            {chestBreakdown(row.direct).map(({ section, sets, exercises }) => (
-              <div className="row" key={section} style={{ flexDirection: 'column', alignItems: 'stretch', gap: 6 }}>
-                <div style={{ display: 'flex', justifyContent: 'space-between', gap: 10 }}>
-                  <span style={{ fontWeight: 600 }}>{{ upper: isEn ? 'Upper chest' : 'Obere Brust', middle: isEn ? 'Middle chest' : 'Mittlere Brust', lower: isEn ? 'Lower chest' : 'Untere Brust', unknown: isEn ? 'Unclassified' : 'Nicht zugeordnet' }[section]}</span>
-                  <small>{setText(sets, lang)}</small>
-                </div>
-                {exercises.map((exercise) => (
-                  <div key={exercise.name} style={{ display: 'flex', justifyContent: 'space-between', gap: 10 }}>
-                    <small>{formatExerciseName(exercise.name)}</small><small>{setText(exercise.sets, lang)}</small>
-                  </div>
-                ))}
-                {!sets && <small>{isEn ? 'No direct sets in this period' : 'Keine direkten Sätze im Zeitraum'}</small>}
-              </div>
-            ))}
+          <div className="region-counts">
+            <span>
+              <strong>
+                {gap && !row.sets
+                  ? '–'
+                  : row.involved > 0
+                    ? `${effSets.toLocaleString(isEn ? 'en-US' : 'de-DE')} eff.`
+                    : setText(row.sets, lang)}
+              </strong>
+              {effSets > 0
+                ? isEn
+                  ? `${row.sets} direct · ~${setsPerWeek} / wk`
+                  : `${row.sets} direkt · ~${setsPerWeek.toLocaleString('de-DE')} / Wo.`
+                : isEn
+                  ? 'Primary'
+                  : 'Hauptziel'}
+            </span>
+            <span>
+              <strong>
+                {gap && !row.involved
+                  ? '–'
+                  : delta !== null
+                    ? `${delta > 0 ? '+' : ''}${delta}`
+                    : setText(row.involved, lang)}
+              </strong>
+              {delta !== null
+                ? isEn
+                  ? `vs. prior ${period}d (${prior!.sets})`
+                  : `zu den ${period} T. davor (${prior!.sets})`
+                : isEn
+                  ? 'Secondary (×0.5)'
+                  : 'Mitbeteiligt (×0,5)'}
+            </span>
           </div>
-        </>
-      )}
 
-      {row.id !== 'chest' && <h3>{isEn ? 'Top exercises' : 'Übungen'}</h3>}
-      {gap && (
-        <p className="calm-hint">
-          {isEn
-            ? 'Some older sets have no muscle mapping. Showing known sets only.'
-            : 'Einige ältere Sätze sind keinem Muskel zugeordnet. Gezeigt werden alle bekannten Sätze.'}
-        </p>
-      )}
-      {row.id !== 'chest' && (groupedDirect.length > 0 ? (
-        <div className="list region-sources">
-          {groupedDirect.map((item) => {
-            const pct = Math.max(8, Math.round((item.sets / maxExSets) * 100));
-            return (
-              <div
-                className="row"
-                key={item.name}
-                style={{ flexDirection: 'column', alignItems: 'stretch', gap: 6 }}
-              >
-                <div style={{ display: 'flex', justifyContent: 'space-between', gap: 10 }}>
-                  <span style={{ fontWeight: 600, minWidth: 0 }}>{item.name}</span>
-                  <small style={{ whiteSpace: 'nowrap', opacity: 0.9 }}>
-                    {setText(item.sets, lang)} · {item.sessions}×
-                  </small>
+          {['forearms', 'traps', 'obliques', 'lower_back'].includes(row.id) && (
+            <small>
+              {isEn
+                ? 'This area works passively during many compound lifts and is rarely logged as a main target. Few direct sets here are completely normal.'
+                : 'Dieser Bereich arbeitet bei vielen Grundübungen passiv mit und wird selten als Hauptmuskel geloggt. Wenige direkte Sätze sind hier völlig normal.'}
+            </small>
+          )}
+
+          {focusBreakdown ? (
+            <div className="atlas-focus-section">
+              <div className="atlas-focus-head">
+                <h3>{focusBreakdown.title}</h3>
+                <small>{focusBreakdown.subtitle}</small>
+              </div>
+              <div className="list region-sources atlas-focus-list">
+                {focusBreakdown.rows.map((item) => {
+                  const pct =
+                    item.sets > 0
+                      ? Math.max(8, Math.round((item.sets / focusBreakdown.maxSets) * 100))
+                      : 0;
+                  const canFillGap = item.sets === 0 && hasCatalog && !item.isFallback;
+                  const isExpanded = Boolean(expandedFocuses[item.key]);
+                  const visibleItems =
+                    isExpanded || item.exercises.length <= 3
+                      ? item.exercises
+                      : item.exercises.slice(0, 2);
+                  const hiddenCount = item.exercises.length - visibleItems.length;
+
+                  if (canFillGap) {
+                    return (
+                      <button
+                        key={item.key}
+                        type="button"
+                        className="row atlas-focus-row atlas-focus-gap-btn"
+                        data-active-region={item.isActiveRegion ? 'true' : undefined}
+                        onClick={() => openSuggestionsForFocus(item.key)}
+                      >
+                        <div className="atlas-focus-top">
+                          <span className="atlas-focus-title">
+                            {item.isActiveRegion && <i className="atlas-focus-dot" aria-hidden="true" />}
+                            {item.label}
+                          </span>
+                          <span className="atlas-gap-cta">
+                            <Plus size={13} aria-hidden="true" />
+                            {isEn ? 'Exercise' : 'Übung'}
+                          </span>
+                        </div>
+                        <div className="atlas-focus-bar" aria-hidden="true">
+                          <div className="atlas-focus-fill" style={{ width: '0%' }} />
+                        </div>
+                      </button>
+                    );
+                  }
+
+                  return (
+                    <div
+                      className="row atlas-focus-row"
+                      key={item.key}
+                      data-active-region={item.isActiveRegion ? 'true' : undefined}
+                    >
+                      <div className="atlas-focus-top">
+                        <span className="atlas-focus-title">
+                          {item.isActiveRegion && <i className="atlas-focus-dot" aria-hidden="true" />}
+                          {item.label}
+                        </span>
+                        <span className="atlas-focus-sets">{setText(item.sets, lang)}</span>
+                      </div>
+                      <div className="atlas-focus-bar" aria-hidden="true">
+                        <div className="atlas-focus-fill" style={{ width: `${pct}%` }} />
+                      </div>
+                      {item.exercises.length === 1 ? (
+                        <small className="atlas-focus-single-ex">
+                          {formatExerciseName(item.exercises[0].name)}
+                        </small>
+                      ) : item.exercises.length > 1 ? (
+                        <div className="atlas-focus-exercises">
+                          {visibleItems.map((ex) => (
+                            <div key={ex.name} className="atlas-focus-ex-line">
+                              <small>{formatExerciseName(ex.name)}</small>
+                              <small className="tabular-nums">{setText(ex.sets, lang)}</small>
+                            </div>
+                          ))}
+                          {hiddenCount > 0 && (
+                            <button
+                              type="button"
+                              className="atlas-focus-more"
+                              onClick={() =>
+                                setExpandedFocuses((prev) => ({ ...prev, [item.key]: true }))
+                              }
+                            >
+                              {isEn
+                                ? `+ ${hiddenCount} more`
+                                : `+ ${hiddenCount} weitere`}
+                            </button>
+                          )}
+                        </div>
+                      ) : (
+                        <small>{isEn ? 'No direct sets yet' : 'Noch keine direkten Sätze'}</small>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          ) : (
+            <>
+              <h3>{isEn ? 'Top exercises' : 'Übungen'}</h3>
+              {gap && (
+                <p className="calm-hint">
+                  {isEn
+                    ? 'Some older sets have no muscle mapping. Showing known sets only.'
+                    : 'Einige ältere Sätze sind keinem Muskel zugeordnet. Gezeigt werden alle bekannten Sätze.'}
+                </p>
+              )}
+              {groupedDirect.length > 0 ? (
+                <div className="list region-sources">
+                  {groupedDirect.map((item) => {
+                    const pct = Math.max(8, Math.round((item.sets / maxExSets) * 100));
+                    return (
+                      <div className="row atlas-focus-row" key={item.name}>
+                        <div className="atlas-focus-top">
+                          <span className="atlas-focus-title">{item.name}</span>
+                          <span className="atlas-focus-sets">
+                            {setText(item.sets, lang)}
+                            {item.sessions > 1 ? ` · ${item.sessions}×` : ''}
+                          </span>
+                        </div>
+                        <div className="atlas-focus-bar" aria-hidden="true">
+                          <div className="atlas-focus-fill" style={{ width: `${pct}%` }} />
+                        </div>
+                      </div>
+                    );
+                  })}
                 </div>
-                <div
-                  style={{
-                    height: 4,
-                    borderRadius: 99,
-                    background: 'rgba(255,255,255,0.08)',
-                    overflow: 'hidden',
+              ) : (
+                <div className="atlas-empty-cta">
+                  <small>
+                    {isEn
+                      ? 'No direct sets logged for this muscle group yet.'
+                      : 'Noch keine direkten Sätze für diese Muskelgruppe eingetragen.'}
+                  </small>
+                  {hasCatalog && (
+                    <button
+                      type="button"
+                      className="atlas-browse-btn"
+                      onClick={() => openSuggestionsForFocus('all')}
+                    >
+                      <span>{isEn ? 'Discover matching exercises' : 'Passende Übungen entdecken'}</span>
+                      <ChevronRight size={15} aria-hidden="true" />
+                    </button>
+                  )}
+                </div>
+              )}
+            </>
+          )}
+
+          {sources.length > groupedDirect.length && (
+            <button
+              type="button"
+              className="text"
+              style={{ marginTop: 4 }}
+              onClick={() => setShowLog((v) => !v)}
+            >
+              {showLog
+                ? isEn
+                  ? 'Hide individual entries'
+                  : 'Einzeleinträge ausblenden'
+                : isEn
+                  ? `Show all ${sources.length} entries`
+                  : `Alle ${sources.length} Einzeleinträge anzeigen`}
+            </button>
+          )}
+
+          {showLog && sources.length > 0 && (
+            <div className="list region-sources">
+              {sources.map(({ day, entry }, i) => (
+                <div className="row" key={i}>
+                  <span>
+                    {formatExerciseName(entry.name)}
+                    <small>{formatDay(day, lang)}</small>
+                  </span>
+                  <small className="tabular-nums">{setText(entry.sets, lang)}</small>
+                </div>
+              ))}
+            </div>
+          )}
+
+          {row.involved > 0 && (
+            <>
+              <h3>{isEn ? 'Secondary involvement' : 'Zusätzlich beteiligt'}</h3>
+              <p>
+                {isEn
+                  ? `${setText(row.involved, lang)} from other exercises (counted under their primary muscle).`
+                  : `${setText(row.involved, lang)} bei anderen Übungen. Diese Sätze sind bereits beim jeweiligen Hauptziel gezählt.`}
+              </p>
+            </>
+          )}
+
+          {hasCatalog && (groupedDirect.length > 0 || Boolean(focusBreakdown)) && (
+            <button
+              type="button"
+              className="atlas-browse-btn"
+              onClick={() => openSuggestionsForFocus(focusBreakdown?.defaultFilterKey ?? 'all')}
+            >
+              <span>
+                {isEn ? 'Browse & add exercises to plan' : 'Passende Übungen entdecken & ergänzen'}
+              </span>
+              <ChevronRight size={15} aria-hidden="true" />
+            </button>
+          )}
+        </>
+      ) : (
+        <div className="atlas-suggestions-view">
+          {focusFilterChips.length > 0 && (
+            <div
+              className="atlas-pill-scroll"
+              role="group"
+              aria-label={isEn ? 'Filter by emphasis' : 'Nach Schwerpunkt filtern'}
+            >
+              <button
+                type="button"
+                className="atlas-filter-pill"
+                aria-pressed={focusFilter === 'all'}
+                onClick={() => {
+                  setFocusFilter('all');
+                  setEquipmentFilter('all');
+                  setPickerExerciseId(null);
+                }}
+              >
+                {isEn ? 'All' : 'Alle'}
+              </button>
+              {focusFilterChips.map((chip) => (
+                <button
+                  key={chip.key}
+                  type="button"
+                  className="atlas-filter-pill"
+                  aria-pressed={focusFilter === chip.key}
+                  onClick={() => {
+                    setFocusFilter(chip.key);
+                    setEquipmentFilter('all');
+                    setPickerExerciseId(null);
                   }}
                 >
-                  <div
-                    style={{
-                      width: `${pct}%`,
-                      height: '100%',
-                      borderRadius: 99,
-                      background: 'var(--action, #7eb2e8)',
-                    }}
-                  />
-                </div>
-              </div>
-            );
-          })}
-        </div>
-      ) : (
-        <p>
-          {isEn
-            ? 'No direct sets logged for this muscle group yet.'
-            : 'Noch keine direkten Sätze für diese Muskelgruppe eingetragen.'}
-        </p>
-      ))}
-
-      {sources.length > groupedDirect.length && (
-        <button
-          type="button"
-          className="text"
-          style={{ marginTop: 4 }}
-          onClick={() => setShowLog((v) => !v)}
-        >
-          {showLog
-            ? isEn
-              ? 'Hide individual entries'
-              : 'Einzeleinträge ausblenden'
-            : isEn
-              ? `Show all ${sources.length} entries`
-              : `Alle ${sources.length} Einzeleinträge anzeigen`}
-        </button>
-      )}
-
-      {showLog && sources.length > 0 && (
-        <div className="list region-sources">
-          {sources.map(({ day, entry }, i) => (
-            <div className="row" key={i}>
-              <span>
-                {formatExerciseName(entry.name)}
-                <small>{formatDay(day, lang)}</small>
-              </span>
-              <small>{setText(entry.sets, lang)}</small>
+                  {chip.shortLabel}
+                </button>
+              ))}
             </div>
-          ))}
-        </div>
-      )}
+          )}
 
-      {row.involved > 0 && (
-        <>
-          <h3>{isEn ? 'Secondary involvement' : 'Zusätzlich beteiligt'}</h3>
-          <p>
-            {isEn
-              ? `${setText(row.involved, lang)} from other exercises (counted under their primary muscle).`
-              : `${setText(row.involved, lang)} bei anderen Übungen. Diese Sätze sind bereits beim jeweiligen Hauptziel gezählt.`}
-          </p>
-        </>
+          {availableEquipment.length > 1 && (
+            <div
+              className="atlas-pill-scroll atlas-pill-scroll--sub"
+              role="group"
+              aria-label={isEn ? 'Filter by equipment' : 'Nach Gerät filtern'}
+            >
+              <button
+                type="button"
+                className="atlas-filter-pill atlas-filter-pill--sub"
+                aria-pressed={equipmentFilter === 'all'}
+                onClick={() => setEquipmentFilter('all')}
+              >
+                {equipmentLabel('all', lang)}
+              </button>
+              {availableEquipment.map((eq) => (
+                <button
+                  key={eq}
+                  type="button"
+                  className="atlas-filter-pill atlas-filter-pill--sub"
+                  aria-pressed={equipmentFilter === eq}
+                  onClick={() => setEquipmentFilter(eq)}
+                >
+                  {equipmentLabel(eq, lang)}
+                </button>
+              ))}
+            </div>
+          )}
+
+          {previewReadOnly && (
+            <small className="atlas-readonly-note">
+              {isEn
+                ? 'Preview mode · adding to plans is enabled for your real data.'
+                : 'Vorschau-Modus · Übernehmen in den Plan ist bei deinen echten Daten aktiv.'}
+            </small>
+          )}
+
+          {visibleExercises.length === 0 ? (
+            <p className="calm-hint">
+              {isEn
+                ? 'No matching exercises for this filter.'
+                : 'Keine passenden Übungen für diesen Filter.'}
+            </p>
+          ) : (
+            <div className="list atlas-suggestion-list">
+              {visibleExercises.map((ex) => {
+                const inTemplates = sortedTemplates.filter((tpl) =>
+                  tpl.slots.some((s) => s.primaryExerciseId === ex.id),
+                );
+                const eligibleTemplates = sortedTemplates.filter(
+                  (tpl) => !tpl.slots.some((s) => s.primaryExerciseId === ex.id),
+                );
+                const recommendedId = getRecommendedTemplateId
+                  ? getRecommendedTemplateId(ex)
+                  : eligibleTemplates[0]?.id ?? null;
+                const focusTag =
+                  focusFilter === 'all' && focusGroupId
+                    ? focusShortLabel(classifyExerciseFocus(ex, focusGroupId), lang)
+                    : null;
+                const justAddedLabel = addedFeedback[ex.id];
+                const isPickerOpen = pickerExerciseId === ex.id;
+                const isBusy = busyExerciseId === ex.id;
+                const canAdd =
+                  !previewReadOnly &&
+                  Boolean(onAddExerciseToTemplate) &&
+                  eligibleTemplates.length > 0;
+
+                const metaParts: string[] = [equipmentLabel(inferExerciseEquipment(ex), lang)];
+                if (focusTag) metaParts.push(focusTag);
+                if (ex.isTimeBased) metaParts.push(isEn ? 'Timed' : 'Zeitbasiert');
+                if (ex.isCustom) metaParts.push(isEn ? 'Custom' : 'Eigene');
+
+                const inPlanSummary =
+                  inTemplates.length === 1
+                    ? `${isEn ? 'In' : 'Bereits in'} ${resolveTplCode(inTemplates[0])}`
+                    : inTemplates.length > 1
+                      ? isEn
+                        ? `In ${inTemplates.length} workouts`
+                        : `In ${inTemplates.length} Einheiten`
+                      : null;
+
+                return (
+                  <div className="row atlas-suggestion-row" key={ex.id}>
+                    <div className="atlas-suggestion-main">
+                      <div className="atlas-suggestion-copy">
+                        <span className="atlas-suggestion-name">{resolveExerciseName(ex)}</span>
+                        <small className="atlas-suggestion-meta">{metaParts.join(' · ')}</small>
+                        {justAddedLabel ? (
+                          <span className="atlas-added-pill">
+                            <Check size={12} aria-hidden="true" />
+                            {isEn ? `Added to ${justAddedLabel}` : `In ${justAddedLabel} übernommen`}
+                          </span>
+                        ) : (
+                          inPlanSummary && (
+                            <span className="atlas-in-plan-tag">
+                              <Check size={11} aria-hidden="true" />
+                              {inPlanSummary}
+                            </span>
+                          )
+                        )}
+                      </div>
+
+                      {eligibleTemplates.length === 0 && inTemplates.length > 0 ? (
+                        <span className="atlas-done-badge" aria-label={isEn ? 'In plan' : 'Im Plan'}>
+                          <Check size={14} aria-hidden="true" />
+                        </span>
+                      ) : sortedTemplates.length > 0 ? (
+                        <button
+                          type="button"
+                          className="atlas-add-btn"
+                          data-open={isPickerOpen ? 'true' : undefined}
+                          disabled={!canAdd || isBusy}
+                          aria-expanded={eligibleTemplates.length > 1 ? isPickerOpen : undefined}
+                          aria-label={
+                            isEn
+                              ? `Add ${resolveExerciseName(ex)} to plan`
+                              : `${resolveExerciseName(ex)} in Plan übernehmen`
+                          }
+                          onClick={() => {
+                            if (!canAdd) return;
+                            if (eligibleTemplates.length === 1) {
+                              void handleAddToTemplate(eligibleTemplates[0], ex);
+                            } else {
+                              setPickerExerciseId(isPickerOpen ? null : ex.id);
+                            }
+                          }}
+                        >
+                          <Plus size={14} aria-hidden="true" />
+                          <span>{inTemplates.length > 0 ? '' : isEn ? 'Plan' : 'Plan'}</span>
+                        </button>
+                      ) : null}
+                    </div>
+
+                    {isPickerOpen && eligibleTemplates.length > 1 && (
+                      <div
+                        className="atlas-unit-picker"
+                        role="group"
+                        aria-label={isEn ? 'Choose workout unit' : 'Ziel-Einheit wählen'}
+                      >
+                        <small className="atlas-unit-picker-label">
+                          {isEn ? 'Add to workout:' : 'In welche Einheit übernehmen?'}
+                        </small>
+                        <div className="atlas-unit-list">
+                          {[...sortedTemplates]
+                            .sort((a, b) => {
+                              const aRec = a.id === recommendedId ? 0 : 1;
+                              const bRec = b.id === recommendedId ? 0 : 1;
+                              if (aRec !== bRec) return aRec - bRec;
+                              return a.order - b.order;
+                            })
+                            .map((tpl) => {
+                              const alreadyIn = tpl.slots.some(
+                                (s) => s.primaryExerciseId === ex.id,
+                              );
+                              const isRecommended = !alreadyIn && tpl.id === recommendedId;
+                              return (
+                                <button
+                                  key={tpl.id}
+                                  type="button"
+                                  className="atlas-unit-option"
+                                  data-recommended={isRecommended ? 'true' : undefined}
+                                  disabled={alreadyIn || isBusy}
+                                  onClick={() => void handleAddToTemplate(tpl, ex)}
+                                >
+                                  <span className="atlas-unit-option-title">
+                                    <strong>{resolveTplCode(tpl)}</strong>
+                                    {tpl.title && tpl.title !== tpl.code && (
+                                      <small>
+                                        {formatTemplateLabel
+                                          ? formatTemplateLabel(tpl.title)
+                                          : tpl.title}
+                                      </small>
+                                    )}
+                                  </span>
+                                  {alreadyIn ? (
+                                    <span className="atlas-unit-state">
+                                      <Check size={12} aria-hidden="true" />
+                                      {isEn ? 'Included' : 'Enthalten'}
+                                    </span>
+                                  ) : isRecommended ? (
+                                    <span className="atlas-unit-rec">
+                                      {isEn ? 'Suggested' : 'Empfohlen'}
+                                    </span>
+                                  ) : (
+                                    <Plus size={14} aria-hidden="true" />
+                                  )}
+                                </button>
+                              );
+                            })}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
       )}
     </SheetFrame>
   );
@@ -286,6 +760,13 @@ export function MuscleAtlas({
   days,
   lang = 'de',
   formatExerciseName = (name) => name,
+  formatExerciseById,
+  formatTemplateLabel,
+  catalogExercises,
+  templates,
+  previewReadOnly = false,
+  getRecommendedTemplateId,
+  onAddExerciseToTemplate,
   mode = 'volume',
   readiness,
   prestigeTier = 0,
@@ -304,6 +785,16 @@ export function MuscleAtlas({
   days?: number;
   lang?: 'de' | 'en';
   formatExerciseName?: (name: string) => string;
+  formatExerciseById?: (id: string, fallbackName: string) => string;
+  formatTemplateLabel?: (label: string) => string;
+  catalogExercises?: Exercise[];
+  templates?: WorkoutTemplate[];
+  previewReadOnly?: boolean;
+  getRecommendedTemplateId?: (exercise: Exercise) => string | null;
+  onAddExerciseToTemplate?: (
+    templateId: string,
+    exerciseId: string,
+  ) => Promise<{ added: boolean; reason?: string }>;
   mode?: 'volume' | 'recovery';
   readiness?: Record<Region, { readiness: number; lastLoadHours: number | null }>;
   prestigeTier?: number;
@@ -322,6 +813,22 @@ export function MuscleAtlas({
   const split = balance(summary);
   const gaps = summary.unknown > 0 || summary.gaps;
   const close = () => select(undefined);
+
+  // Keep AtlasView callback referentially stable so opening/using the detail sheet never triggers 3D re-renders.
+  const canSelectRef = useRef(mode === 'recovery' || summary.hasData);
+  canSelectRef.current = mode === 'recovery' || summary.hasData;
+  const onRegionSelectRef = useRef(onRegionSelect);
+  onRegionSelectRef.current = onRegionSelect;
+
+  const handleAtlasSelect = useCallback((id: Region) => {
+    if (!canSelectRef.current) return;
+    select((prev) => {
+      if (prev === id) return prev;
+      onRegionSelectRef.current?.();
+      return id;
+    });
+  }, []);
+
   const selectRegion = (id: Region) => {
     if (selected === id) return;
     onRegionSelect?.();
@@ -343,79 +850,43 @@ export function MuscleAtlas({
           {list ? (isEn ? 'Body' : 'Karte') : isEn ? 'List' : 'Liste'}
         </button>
       </div>
-      <small>
-        {summary.hasData
-          ? isEn
-            ? `${summary.total} ${summary.total === 1 ? 'set' : 'sets'}` +
-              (period === 'all' ? ' total' : ` in ${period} days`)
-            : setText(summary.total) + (period === 'all' ? ' gesamt' : ' in ' + period + ' Tagen')
-          : gaps
+      <div className="atlas-meta" style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', columnGap: 12, rowGap: 0 }}>
+        <small style={{ margin: 0 }}>
+          {summary.hasData
             ? isEn
-              ? 'Incomplete set data'
-              : 'Satzdaten unvollständig'
-            : isEn
-              ? 'No workout data yet'
-              : 'Noch keine Trainingsdaten'}
+              ? `${summary.total} ${summary.total === 1 ? 'set' : 'sets'}` + (period === 'all' ? ' total' : ` in ${period} days`)
+              : setText(summary.total) + (period === 'all' ? ' gesamt' : ' in ' + period + ' Tagen')
+            : gaps ? (isEn ? 'Incomplete set data' : 'Satzdaten unvollständig') : (isEn ? 'No workout data yet' : 'Noch keine Trainingsdaten')}
+        </small>
         {prestigeTier >= 1 && (() => {
           const t = Math.min(4, Math.max(1, Math.round(prestigeTier)));
-          const dotColor =
-            t >= 4
-              ? '#e8c97a'
-              : t === 3
-                ? '#d6e0ef'
-                : t === 2
-                  ? '#cf9f72'
-                  : '#b6c2d4';
-          const borderColor =
-            t >= 4
-              ? 'rgba(232, 201, 122, 0.28)'
-              : t === 3
-                ? 'rgba(214, 224, 239, 0.26)'
-                : t === 2
-                  ? 'rgba(207, 159, 114, 0.24)'
-                  : 'rgba(182, 194, 212, 0.18)';
+          const material = (isEn ? ['Basalt', 'Jade', 'Bronze', 'Silver', 'Gold'] : ['Basalt', 'Jade', 'Bronze', 'Silber', 'Gold'])[t];
+          const rank = (isEn ? ['Beginner', 'Average', 'Intermediate', 'Athletic', 'Elite'] : ['Einsteiger', 'Durchschnitt', 'Fortgeschritten', 'Athletisch', 'Elite'])[t];
+          const color = ['#8e95a0', '#5ea894', '#cf9f72', '#d6e0ef', '#e8c97a'][t];
           return (
             <button
               type="button"
               onClick={() => select('tier')}
-              aria-label={isEn ? 'Show strength tier details' : 'Details zum Kraftlevel anzeigen'}
+              aria-label={isEn ? `Strength tier: ${rank}, ${material}. Show details` : `Kraftlevel: ${rank}, ${material}. Details anzeigen`}
               style={{
-                marginLeft: 8,
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: 5,
-                minHeight: 'auto',
-                padding: '2px 8px 2px 7px',
-                borderRadius: 999,
-                fontSize: 11,
-                fontWeight: 560,
-                letterSpacing: '0.01em',
-                verticalAlign: 'middle',
-                background: 'rgba(255, 255, 255, 0.045)',
-                color: 'rgba(255, 255, 255, 0.84)',
-                border: `1px solid ${borderColor}`,
-                cursor: 'pointer',
+                display: 'inline-flex', alignItems: 'center', gap: 5, minHeight: 44,
+                fontSize: 12, fontWeight: 550, color: 'var(--secondary)',
+                padding: 0, background: 'transparent', border: 0, textAlign: 'left',
               }}
             >
-              <i
-                aria-hidden="true"
-                style={{
-                  width: 5,
-                  height: 5,
-                  borderRadius: '50%',
-                  background: dotColor,
-                  boxShadow: `0 0 6px ${dotColor}80`,
-                  flexShrink: 0,
-                }}
-              />
-              {prestigeLabel ??
-                (isEn
-                  ? ['Basalt', 'Average (Quartz)', 'Interm. (Bronze)', 'Athletic (Silver)', 'Elite (Gold)'][t]
-                  : ['Basalt', 'Durchschnitt (Quarz)', 'Fortg. (Bronze)', 'Athletisch (Silber)', 'Elite (Gold)'][t])}
+              <i aria-hidden="true" style={{
+                width: 5, height: 5, borderRadius: '50%', background: color,
+                boxShadow: `0 0 7px ${color}70`, flexShrink: 0,
+              }} />
+              {prestigeLabel ? <span style={{ color }}>{prestigeLabel}</span> : <>
+                <strong style={{ color, fontWeight: 600 }}>{material}</strong>
+                <span aria-hidden="true">·</span><span>{rank}</span>
+              </>}
+              <ChevronRight size={12} aria-hidden="true" style={{ flexShrink: 0, opacity: .7 }} />
             </button>
           );
         })()}
-      </small>
+      </div>
       {gaps && (
         <p className="dash-note">
           {summary.unknown > 0 &&
@@ -472,7 +943,7 @@ export function MuscleAtlas({
       )}
       <div style={{ display: list ? 'none' : 'contents' }}>
           <div className="atlas-plate" data-reveal="still">
-            <AtlasView
+            <MemoAtlasView
               phase="still"
               summary={summary}
               period={period}
@@ -485,8 +956,9 @@ export function MuscleAtlas({
               surfaceRoughness={surfaceRoughness}
               surfaceContrast={surfaceContrast}
               lang={lang}
+              paused={list}
               onRotateSnap={onRotateSnap}
-              select={(id) => (mode === 'recovery' || summary.hasData) && selectRegion(id)}
+              select={handleAtlasSelect}
             />
           </div>
           {(summary.hasData || mode === 'recovery') && (
@@ -604,18 +1076,18 @@ export function MuscleAtlas({
         const t = Math.min(4, Math.max(0, Math.round(prestigeTier)));
         const tiers = isEn
           ? [
-              { name: 'Beginner', mat: 'Basalt', dot: '#8e95a0', pct: 'Foundation', fact: 'Your foundation is set. Every session builds from here.' },
-              { name: 'Average', mat: 'Quartz', dot: '#b6c2d4', pct: 'Top 60 %', fact: 'Solidly above beginner level in the strength standard.' },
-              { name: 'Intermediate', mat: 'Bronze', dot: '#cf9f72', pct: 'Top 35 %', fact: 'Stronger than roughly 65 % of gym lifters.' },
-              { name: 'Athletic', mat: 'Silver', dot: '#d6e0ef', pct: 'Top 15 %', fact: 'Stronger than roughly 85 % of gym lifters.' },
-              { name: 'Elite', mat: 'Gold', dot: '#e8c97a', pct: 'Top 5 %', fact: 'Stronger than roughly 95 % of gym lifters.' },
+              { name: 'Beginner', mat: 'Basalt', dot: '#8e95a0' },
+              { name: 'Average', mat: 'Jade', dot: '#5ea894' },
+              { name: 'Intermediate', mat: 'Bronze', dot: '#cf9f72' },
+              { name: 'Athletic', mat: 'Silver', dot: '#d6e0ef' },
+              { name: 'Elite', mat: 'Gold', dot: '#e8c97a' },
             ]
           : [
-              { name: 'Einsteiger', mat: 'Basalt', dot: '#8e95a0', pct: 'Basis', fact: 'Deine Basis steht. Jede Einheit bringt dich weiter.' },
-              { name: 'Durchschnitt', mat: 'Quarz', dot: '#b6c2d4', pct: 'Top 60 %', fact: 'Solide über dem Einsteiger-Niveau im Kraftvergleich.' },
-              { name: 'Fortgeschritten', mat: 'Bronze', dot: '#cf9f72', pct: 'Top 35 %', fact: 'Stärker als rund 65 % der Trainierenden.' },
-              { name: 'Athletisch', mat: 'Silber', dot: '#d6e0ef', pct: 'Top 15 %', fact: 'Stärker als rund 85 % der Trainierenden.' },
-              { name: 'Elite', mat: 'Gold', dot: '#e8c97a', pct: 'Top 5 %', fact: 'Stärker als rund 95 % der Trainierenden.' },
+              { name: 'Einsteiger', mat: 'Basalt', dot: '#8e95a0' },
+              { name: 'Durchschnitt', mat: 'Jade', dot: '#5ea894' },
+              { name: 'Fortgeschritten', mat: 'Bronze', dot: '#cf9f72' },
+              { name: 'Athletisch', mat: 'Silber', dot: '#d6e0ef' },
+              { name: 'Elite', mat: 'Gold', dot: '#e8c97a' },
             ];
         const current = tiers[t];
         return (
@@ -624,7 +1096,7 @@ export function MuscleAtlas({
             onClose={close}
           >
             <p style={{ color: '#fff', fontSize: '0.96rem', fontWeight: 560, marginTop: 2 }}>
-              {current.fact}
+              {getStrengthTierFact(t, isEn ? 'en' : 'de').headline}
             </p>
             <small>
               {isEn
@@ -658,7 +1130,7 @@ export function MuscleAtlas({
                       {item.name} · {item.mat}
                     </span>
                     <small style={{ color: active ? item.dot : undefined, fontWeight: active ? 620 : 400 }}>
-                      {item.pct}
+                      {getStrengthTierFact(idx, isEn ? 'en' : 'de').badge}
                     </small>
                   </div>
                 );
@@ -682,18 +1154,27 @@ export function MuscleAtlas({
       ) : (
         selected && (
           <AreaDetails
+            key={selected}
             prior={
               previous?.hasData && !previous.gaps && !previous.unknown
                 ? previous.rows.find((r) => r.id === selected)
                 : undefined
             }
             row={summary.rows.find((r) => r.id === selected)!}
+            summary={summary}
             period={period}
             days={days}
             close={close}
             gap={gaps}
             lang={lang}
             formatExerciseName={formatExerciseName}
+            formatExerciseById={formatExerciseById}
+            formatTemplateLabel={formatTemplateLabel}
+            catalogExercises={catalogExercises}
+            templates={templates}
+            previewReadOnly={previewReadOnly}
+            getRecommendedTemplateId={getRecommendedTemplateId}
+            onAddExerciseToTemplate={onAddExerciseToTemplate}
           />
         )
       )}

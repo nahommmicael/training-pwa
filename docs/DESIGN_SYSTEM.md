@@ -9,7 +9,7 @@ Dokumentiert das **bestehende visuelle System** der Haupt-App (`tailwind.config.
 ## 2. Farbpalette (`tailwind.config.js`)
 | Token | Hex | Verwendung |
 | :--- | :--- | :--- |
-| `base` | `#000000` | OLED-Hintergrund, Top-Safe-Area-Shield |
+| `base` | `#000000` | OLED-Hintergrund |
 | `apple-surface` (CSS) | `#151517` | Standard-Kartenhintergrund mit `inset 0 1px 0 0 rgba(255,255,255,0.065)` |
 | `surface-1` | `#1C1C1E` | Sekundäre dunkle Flächen, Pills |
 | `surface-2` | `#2C2C2E` | Inputs, sekundäre Buttons |
@@ -36,7 +36,7 @@ Dokumentiert das **bestehende visuelle System** der Haupt-App (`tailwind.config.
 ## 4. Layout, Safe Areas & Abstände
 - Zentrierte mobile Spalte: `max-w-md mx-auto px-4`.
 - **iPhone 16 Pro Safe Areas (`src/index.css`):**
-  - `.pt-safe`: `padding-top: max(18px, calc(env(safe-area-inset-top, 0px) + 16px))` + festes schwarzes Top-Shield in `App.tsx` gegen den progressiven iOS-Statusbar-Blur.
+  - `.pt-safe`: `padding-top: max(18px, calc(env(safe-area-inset-top, 0px) + 16px))`. Im Fortschritt-Tab blendet eine Alpha-Maske am Scroll-Container den Inhalt unter der Statusleiste aus; die Steintextur reicht durchgehend bis an den Displayrand.
   - `.pb-safe`: `padding-bottom: max(12px, env(safe-area-inset-bottom, 0px))`.
 - Untere Tab-Bar: `56px` + Safe Area; Views nutzen `pb-28` (bzw. `pb-44` im aktiven Training wegen schwebendem Timer).
 - Scroll-Verhalten: `overscroll-behavior-y: none`, versteckte Scrollbars (`.no-scrollbar`), Scroll-Reset auf `(0, 0)` bei Tab-, Workout- und Übungswechsel.
@@ -55,13 +55,25 @@ Dokumentiert das **bestehende visuelle System** der Haupt-App (`tailwind.config.
 
 - **Muskelatlas (Paket 5):** Im regulären Atlas bleiben beide Modelle beim Tab-Wechsel statisch. Prestige-Aufstiege nutzen einen Goldpuls entlang der vorhandenen Steinadern; die große Inszenierung übernimmt die Kameraführung und Atmosphäre des Onboardings. Brust bleibt eine zusammenhängende Mesh-Region, die Übungsschwerpunkte sieht man im Detail-Sheet anhand der direkten Sätze.
 
-## 7. Experimentelle Design-Richtung (Nur im Design-Labor `?lab=v3`)
-- Noch **nicht** Teil der Haupt-App (`src/components/lab/DesignLabV3View.tsx`).
-- Testet einen dunklen, domain-warped Stein-/Marmor-Hintergrund (Platin-Schiefer + dezenter Champagner-Quarz-Ton) unter GPU-basierten SVG-Glasfiltern (`Riffelglas`, `Liquid Lens`, `Antikglas`, `Matt-Kristall`) und kinetischen Übergängen.
-- **Nutzerpräferenz (aus Chat):** Schlichtes Apple-Layout & originaler `ActivityRing` sollen bleiben; kein Glanzstreifen am oberen Kartenrand; keine unruhigen Kreuz-Linien im Marmor; noch nicht final abgenommen.
+## 7. Aktuelle Oberflächen
+- Das integrierte Design-Labor ist entfernt; das separate UX-Labor bleibt verfügbar.
 
 - **Cardio-Sheet:** Alle 12 Geräte stehen in einer horizontalen Bilderleiste mit ausgewähltem Gerätenamen. Dauer bzw. Intervallparameter und optionale Belastung sind gruppiert. Die Zusammenfassung mit geschätzter Belastung und die Aktionen stehen außerhalb des scrollbaren Inhalts im sicheren unteren Bereich des ModalSheet.
 
 - **Signature-Haptik:** `TextureHapticsPlugin.swift` bündelt Sand-Textur, Stein-Klick, Gold-Puls, Workout-/PR-Doppelimpuls und Pausen-Ende. Nur bestätigte Schlüsselmomente verwenden diese Presets. Der zentrale Haptikschalter, Vordergrundprüfung und bestehende Capacitor-Fallbacks gelten weiterhin. Gold-Puls startet am sichtbaren Anstieg der Level-up-Animation und lässt sich beim Überspringen abbrechen.
 
 - **Haptik-Audit:** Die Signatur-Presets nutzen abgestufte Intensitätskurven und differenzierte Transients. Ein kurzer `detent` markiert Muskel- und Geräteauswahl, Atlas-Einrasten sowie gezielte Satzpausenänderungen. Gold-Puls und laufende Signaturmuster haben Vorrang vor Mikroimpulsen. Gespeicherte Planänderungen erhalten einen Stein-Klick. Die Symmetrie-Karte zeigt den Zeitraum im Header und öffnet die Berechnungserklärung über ein Info-Sheet.
+
+- **Supplement-Routine:** Einmalige ausblendbare Discovery-Karte im Training, anschließend ruhige tägliche Checkliste und dauerhaft erreichbare Verwaltung unter Plan/Einstellungen. Mikrofeedback nutzt `detent`, Einnahme und bestätigte Speicherung nutzen `stoneClick`. Der 3D-Muskel-Tap wird beim validierten Pointer-Up ausgelöst; der Sand-Effekt ist um etwa 18 % leiser.
+
+- **Training:** Der primäre Start-CTA steht nach der Modus-/Tagesauswahl und optionalen Erholungshinweisen, vor der Übungsvorschau. Nur solange sein natürlicher Platz unterhalb der sichtbaren App-Fläche liegt, erscheint er direkt oberhalb der Tab-Leiste. Der Tab-Scrollbereich nutzt die volle Viewport-Höhe, eine transparente Alpha-Maske vor der Navigation und zusätzlichen Inhaltspadding für Tab-Leiste und Dock. Check-In, Supplement-Routine und Cardio folgen unter der Trainingskarte. Die Routineverwaltung ist auch direkt unter dem Trainingsplan erreichbar. Die Fortschritts-Ansicht blendet scrollende Inhalte in die Statusleisten-Safe-Area aus. Das Muskelatlas-Kraftlevel erscheint als Material-Subline mit Schimmerpunkt und Info-Affordance.
+
+- **Fortschritt:** Kompakter Zeitraum, Wochenziel und Konsistenzleiste führen unmittelbar zum Muskelatlas. Die Meilensteine seit Tag 1 und die Kraftsprünge stehen unterhalb des Atlas.
+- **Share-Cards:** Story (9:16) und Post (4:5) nutzen eine Vorschau im ModalSheet, den aktiven Steinton, den tatsächlichen 3D-Muskelatlas und eine reduzierte Typografie mit einer hervorgehobenen Trainingsleistung.
+
+- **Share-Cards (Production):** Die Material- und Kraftstufe steht im Kopf rechts. Optional erscheint die Einordnung des Kraftstandards ab Fortgeschritten und mindestens drei bewerteten Muskelgruppen. Der Schalter beginnt ausgeschaltet. Workout-Cards verwenden die Übungs-IDs der abgeschlossenen Einheit; Fortschrittskarten zeigen die Volumen-Heatmap des gewählten Zeitraums.
+
+- **Health-Fusion:** Direkt unter dem Muskelatlas steht „Versorgung & Erholung“ mit bis zu drei zurückhaltenden Sieben-Tage-Kennzahlen und genau einer Coaching-Einordnung. Der Info-Trigger hat ein 44-pt-Touch-Target. Bei ausgeblendeten Körperwerten werden Gewicht, körpergewichtsbezogene Proteinquote und daraus abgeleitete gewichtsspezifische Hinweise ausgeblendet. In der Sandbox ist der simulierte Zustand gekennzeichnet.
+- **App-Icon:** Warmer Bernstein-Glassteg und weiße Hantel auf dunklem Stein. Das opake 1024-px-Original versorgt iOS, Favicon, PWA und Apple-Touch-Icon; das bisherige blaue Original liegt in `assets/archive/`. Der iOS-Startscreen verwendet das neue Icon auf dunklem Grund.
+- **Galerielicht:** Atlas, Reveal und Share-Export verwenden dieselbe Basaltoberfläche aus `shared/atlas/gallery.ts`. Die vorgefilterte Studio-Reflexion und das Steinvolumen sind unabhängig vom Theme. Nur die Lichtfarbe wechselt. Lokale Vertiefungen werden aus den Kantennormalen des Meshs abgeleitet.
+- **Fortschritt und Share-Studio:** Die wechselnden Zeitraumfakten stehen unter der Wochenserie. Story und Post starten mit Vorderansicht, Thermal und Highlights. Die optionale Zeile über den Kennzahlen kombiniert den Fokus der gewählten Ansicht mit Rekord oder Schnitt und gegebenenfalls der Serie. Vorschau und Teilen verwenden dieselbe PNG-Datei.

@@ -1,3 +1,5 @@
+import { workingEntry, feedbackOf } from '../../engine/setDetails';
+import { toDisplayWeight, type MassUnit } from '../../engine/weightUnits';
 import {
   CIRCUMFERENCE_ORDER,
   type BodyMetric,
@@ -66,7 +68,7 @@ export function bestWorkingSet(
   entry: WorkoutLog['entries'][number],
   exercise?: Exercise,
 ): WorkoutLog['entries'][number]['sets'][number] | undefined {
-  const sets = entry.sets;
+  const sets = workingEntry(entry).sets;
   if (sets.length === 0) return undefined;
   if (exercise?.weightUnit === 'assisted') {
     return sets.reduce((best, s) => (s.weightKg < best.weightKg ? s : best), sets[0]);
@@ -114,7 +116,7 @@ export function muscleReadiness(
         cardioRecent.push({ entry: ce, ageHours });
       }
     }
-    for (const entry of log.entries) {
+    for (const entry of log.entries.map(workingEntry)) {
       if (!entry.sets.length) continue;
       const ex = exercises.get(entry.exerciseId);
       const main = ex ? region(ex.primaryMuscle) : undefined;
@@ -130,7 +132,7 @@ export function muscleReadiness(
         const cur = state.get(id) ?? { lastTs: -Infinity, eff7d: 0, limit24: 0, total24: 0 };
         if (in7d) cur.eff7d += entry.sets.length * weight;
         if (in24) {
-          const limitSets = entry.sets.filter((s) => s.rir === 'limit').length;
+          const limitSets = entry.sets.filter((s) => feedbackOf(s) === 'limit').length;
           cur.limit24 += limitSets * weight;
           cur.total24 += entry.sets.length * weight;
         }
@@ -284,9 +286,11 @@ export function dashboardData(
   today: number,
   period: Period,
   lang: 'de' | 'en' = 'de',
+  massUnit: MassUnit = 'kg',
 ) {
   const isEn = lang === 'en';
   const sessions = logs
+    .map(log => ({ ...log, entries: log.entries.map(workingEntry).filter(e => e.sets.length) }))
     .map((log) => ({
       log,
       day: localDay(log.finishedAt),
@@ -294,12 +298,12 @@ export function dashboardData(
         .filter((e) => e.sets.length)
         .map((e) => {
           const ex = exercises.get(e.exerciseId);
-          // Missing exercises may have been stored as chest by the legacy completion path.
-          const main = ex ? region(e.primaryMuscle) : undefined;
+          // Exercise IDs are authoritative; legacy entries can carry a stale primary muscle.
+          const main = ex ? region(ex.primaryMuscle) : undefined;
           const secondary = Array.from(new Set((ex?.secondaryMuscles ?? []).map(region))).filter(
             (r): r is Region => !!r && r !== main,
           );
-          return { name: e.exerciseName, main, secondary, sets: e.sets.length, chestSection: main === 'chest' ? chestSection(ex?.name ?? e.exerciseName, e.exerciseId, e.primaryMuscle === 'chest_upper' || ex?.primaryMuscle === 'chest_upper') : undefined };
+          return { name: e.exerciseName, main, secondary, sets: e.sets.length, chestSection: main === 'chest' ? chestSection(ex?.name ?? e.exerciseName, e.exerciseId, ex?.primaryMuscle === 'chest_upper') : undefined };
         }),
     }))
     .filter((s) => s.day <= today)
@@ -402,7 +406,7 @@ export function dashboardData(
       } else if (lastSet.reps === prevSet.reps) {
         const diffKg = lastSet.weightKg - prevSet.weightKg;
         const better = isAssisted ? diffKg < 0 : diffKg > 0;
-        deltaLabel = `${diffKg > 0 ? '+' : ''}${formatWeight(diffKg)} kg`;
+        deltaLabel = `${diffKg > 0 ? '+' : ''}${formatWeight(diffKg, massUnit, lang)} ${massUnit}`;
         deltaKind = better
           ? recordIds.has(entry.exerciseId)
             ? 'record'
@@ -450,14 +454,17 @@ export function dashboardData(
     trainingDays: new Set(recent.map((r) => r.day)).size,
   };
 }
-export function measurements(metrics: BodyMetric[], today: number, period: Period) {
+export function measurements(metrics: BodyMetric[], today: number, period: Period, weightRows?: Pick<BodyMetric, 'date' | 'weightKg'>[]) {
   const valid = metrics
     .filter((m) => {
       const day = dayNumber(m.date);
       return day <= today && (period === 'all' || day > today - period);
     })
     .sort((a, b) => a.date.localeCompare(b.date) || a.createdAt - b.createdAt);
-  const weight = calculateRolling7DayWeight(valid);
+  const weight = calculateRolling7DayWeight(weightRows?.filter(row => {
+    const day = dayNumber(row.date);
+    return day <= today && (period === 'all' || day > today - period);
+  }) ?? valid);
   const maps = new Map<CircumferenceKey, Map<string, number>>();
   for (const key of CIRCUMFERENCE_ORDER) maps.set(key, new Map());
   for (const m of valid) {
@@ -493,7 +500,7 @@ const WEEKDAY_ADVERBS_EN = [
   'Fridays',
   'Saturdays',
 ];
-const REGIONS_EN: Record<Region, string> = {
+export const REGIONS_EN: Record<Region, string> = {
   chest: 'Chest',
   lats: 'Lats',
   upper_back: 'Upper Back',
@@ -514,8 +521,9 @@ const REGIONS_EN: Record<Region, string> = {
   calves: 'Calves',
 };
 
-function formatTonnage(kg: number, lang: 'de' | 'en'): string {
+export function formatTonnage(kg: number, lang: 'de' | 'en', massUnit: MassUnit = 'kg'): string {
   const locale = lang === 'en' ? 'en-US' : 'de-DE';
+  if (massUnit === 'lbs') return `${Math.round(toDisplayWeight(kg, massUnit)).toLocaleString(locale)}\u00a0lbs`;
   if (kg >= 1000) {
     const tons = kg / 1000;
     const label = tons.toLocaleString(locale, {
@@ -537,8 +545,9 @@ export function weeklyInsightsList(input: {
   totalSessions: number;
   today: number;
   lang?: 'de' | 'en';
+  massUnit?: MassUnit;
 }): string[] {
-  const { recent, summary, period, totalSessions, lang = 'de' } = input;
+  const { recent, summary, period, totalSessions, lang = 'de', massUnit = 'kg' } = input;
   const isEn = lang === 'en';
   const locale = isEn ? 'en-US' : 'de-DE';
 
@@ -607,11 +616,10 @@ export function weeklyInsightsList(input: {
   // 2. Bewegte Tonnage + Schnitt pro Training
   if (totalVolKg >= 1500) {
     const avgVol = totalVolKg / recent.length;
-    facts.push(
-      isEn
-        ? `${formatTonnage(totalVolKg, 'en')} lifted across ${recent.length} ${recent.length === 1 ? 'workout' : 'workouts'}. Avg: ${formatTonnage(avgVol, 'en')} per session.`
-        : `${formatTonnage(totalVolKg, 'de')} in ${recent.length} ${recent.length === 1 ? 'Einheit' : 'Einheiten'} bewegt. Schnitt: ${formatTonnage(avgVol, 'de')} pro Training.`,
-    );
+    const sessions = isEn
+      ? (recent.length === 1 ? 'workout' : 'workouts')
+      : (recent.length === 1 ? 'Einheit' : 'Einheiten');
+    facts.unshift(`${formatTonnage(totalVolKg, lang, massUnit)} · ${recent.length} ${sessions} · Ø ${formatTonnage(avgVol, lang, massUnit)}`);
   }
 
   // 3. Trainingsdichte: kg pro Trainingsminute + Wiederholungen
@@ -620,8 +628,8 @@ export function weeklyInsightsList(input: {
     if (kgPerMin >= 15) {
       facts.push(
         isEn
-          ? `Averaging ${kgPerMin.toLocaleString(locale)}\u00a0kg per training minute (${totalReps.toLocaleString(locale)} reps).`
-          : `Im Schnitt ${kgPerMin.toLocaleString(locale)}\u00a0kg pro Trainingsminute bewegt (${totalReps.toLocaleString(locale)}\u00a0Wdh.).`,
+          ? `Averaging ${Math.round(toDisplayWeight(kgPerMin, massUnit)).toLocaleString(locale)}\u00a0${massUnit} per training minute (${totalReps.toLocaleString(locale)} reps).`
+          : `Im Schnitt ${Math.round(toDisplayWeight(kgPerMin, massUnit)).toLocaleString(locale)}\u00a0${massUnit} pro Trainingsminute bewegt (${totalReps.toLocaleString(locale)}\u00a0Wdh.).`,
       );
     }
   }

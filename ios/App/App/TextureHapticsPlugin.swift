@@ -127,13 +127,13 @@ final class TextureHapticsPlugin: CAPPlugin, CAPBridgedPlugin {
             case .sandShift:
                 let duration = 0.19
                 let grains: [(Double, Float, Float)] = [
-                    (0.012, 0.09, 0.82), (0.029, 0.14, 0.89),
-                    (0.051, 0.18, 0.85), (0.069, 0.12, 0.92),
-                    (0.094, 0.19, 0.84), (0.116, 0.16, 0.88),
-                    (0.143, 0.13, 0.84), (0.166, 0.08, 0.90)
+                    (0.012, 0.074, 0.82), (0.029, 0.115, 0.89),
+                    (0.051, 0.148, 0.85), (0.069, 0.098, 0.92),
+                    (0.094, 0.156, 0.84), (0.116, 0.131, 0.88),
+                    (0.143, 0.107, 0.84), (0.166, 0.066, 0.90)
                 ]
                 return try CHHapticPattern(
-                    events: [Self.continuous(duration, intensity: 0.16, sharpness: 0.63)] +
+                    events: [Self.continuous(duration, intensity: 0.132, sharpness: 0.63)] +
                         grains.map { Self.transient($0.0, $0.1, $0.2) },
                     parameterCurves: [Self.envelope([(0, 0), (0.018, 0.45), (0.04, 0.86), (0.085, 1.0), (0.13, 0.72), (0.17, 0.25), (duration, 0)])]
                 )
@@ -155,7 +155,7 @@ final class TextureHapticsPlugin: CAPPlugin, CAPBridgedPlugin {
                     Self.transient(0.135, 0.67, 0.35)
                 ], parameters: [])
             case .detent:
-                return try CHHapticPattern(events: [Self.transient(0, 0.22, 0.78)], parameters: [])
+                return try CHHapticPattern(events: [Self.transient(0, 0.40, 0.80)], parameters: [])
             case .restDone:
                 return try CHHapticPattern(events: [
                     Self.transient(0, 0.58, 0.56),

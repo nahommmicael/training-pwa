@@ -1,4 +1,6 @@
 import { describe, expect, it } from 'vitest';
+import { chestSection, summarize } from '../../../shared/atlas/data';
+import { symmetry } from '../../components/progress/dashboardData';
 import { SEED_EXERCISES, SEED_TEMPLATES } from '../../db/seedPlanV2';
 import {
   calculateMuscleGroupLevels,
@@ -429,4 +431,63 @@ describe('80-kg strength standards & motivation engine', () => {
     expect(dipsZero.e1Rm).toBeGreaterThan(0);
     expect(Number.isFinite(dipsZero.progressPct)).toBe(true);
   });
+
+  it('validates all 125 built-in strength exercises across standards, time-based handling, chest sections, and symmetry', () => {
+    const ids = SEED_EXERCISES.map((e) => e.id);
+    expect(new Set(ids).size).toBe(SEED_EXERCISES.length);
+    expect(SEED_EXERCISES.length).toBeGreaterThanOrEqual(125);
+
+    for (const exercise of SEED_EXERCISES) {
+      const weightKg = exercise.weightUnit === 'bodyweight_plus' ? 0 : (exercise.defaultStartKg ?? 20);
+      const reps = exercise.isTimeBased ? 45 : 10;
+      const result = evaluateStrengthLevel({
+        exercise,
+        weightKg,
+        reps,
+        userBodyweightKg: 80,
+        bodyForm: 'male',
+      });
+      if (exercise.isTimeBased) {
+        expect(result.e1Rm).toBe(0);
+      } else {
+        expect(result.e1Rm).toBeGreaterThan(0);
+        expect(Number.isFinite(result.progressPct)).toBe(true);
+        expect(result.thresholds.every((t) => Number.isFinite(t) && t > 0)).toBe(true);
+      }
+    }
+
+    // Chest section classification for new Smith / Decline / High-to-Low exercises
+    expect(chestSection('Multipresse-Schrägbankdrücken (30°)', 'smith_incline_press', true)).toBe('upper');
+    expect(chestSection('Negativ-Bankdrücken (Decline)', 'decline_bench_press', false)).toBe('lower');
+    expect(chestSection('Cable Flys von oben nach unten', 'high_to_low_cable_fly', false)).toBe('lower');
+    expect(chestSection('Multipresse-Bankdrücken (Flach)', 'smith_bench_press', false)).toBe('middle');
+
+    // Posterior-chain back extension must stay outside Upper-Body Push:Pull symmetry
+    const backExt = SEED_EXERCISES.find((e) => e.id === 'back_extension_lower_back')!;
+    expect(backExt.primaryMuscle).toBe('hamstrings');
+    const sym = symmetry(
+      summarize([
+        {
+          day: 1,
+          entries: [{ name: backExt.name, main: 'hamstrings', secondary: ['glutes'], sets: 4 }],
+        },
+      ]),
+    );
+    expect(sym.push).toBe(0);
+    expect(sym.pull).toBe(0);
+    expect(sym.ham).toBe(4);
+  });
+});
+
+it('counts consecutive calendar weeks when the spring DST week is 167 hours', () => {
+  const previous = process.env.TZ;
+  process.env.TZ = 'Europe/Berlin';
+  try {
+    const monday = new Date(2026, 2, 23, 0);
+    const nextMonday = new Date(2026, 2, 30, 0);
+    expect((nextMonday.getTime() - monday.getTime()) / 3600000).toBe(167);
+    const make = (id: string, date: Date): WorkoutLog => ({ id, templateId: 'torso_a', templateTitle: 'TORSO A', startedAt: date.getTime() - 300000, finishedAt: date.getTime(), durationSec: 300, lowSleepMode: false, totalVolumeKg: 100, totalSets: 1, entries: [] });
+    const logs = [make('before', new Date(2026, 2, 29, 23, 45)), make('after', new Date(2026, 2, 30, 11))];
+    expect(calculateWeeklyStreak(logs, new Date(2026, 2, 30, 12).getTime(), 1).streakWeeks).toBe(2);
+  } finally { if (previous === undefined) delete process.env.TZ; else process.env.TZ = previous; }
 });

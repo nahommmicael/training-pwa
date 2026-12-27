@@ -32,6 +32,7 @@ type Props = {
   surfaceRoughness?: number;
   surfaceContrast?: number;
   lang?: 'de' | 'en';
+  paused?: boolean;
   onRotateSnap?: () => void;
 };
 export function AtlasView({
@@ -48,13 +49,16 @@ export function AtlasView({
   surfaceRoughness = 0.5,
   surfaceContrast = 1.0,
   lang = 'de',
+  paused = false,
   onRotateSnap,
 }: Props) {
   const isEn = lang === 'en';
   const { female } = useAtlas();
+  const stageRef = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
   const [failed, fail] = useState(false);
   const [recoverKey, setRecoverKey] = useState(0);
+  const [offScreen, setOffScreen] = useState(false);
   const autoRetriesRef = useRef(0);
   const [engine, ready] = useState<ReturnType<typeof renderAtlas>>();
   const drag = useRef<{
@@ -64,7 +68,6 @@ export function AtlasView({
     last: number;
     moved: boolean;
   }>();
-  const pendingTapRef = useRef<{ x: number; y: number } | null>(null);
   const angleRef = useRef(0);
   const lastQuadrantRef = useRef(0);
   const levels = regionKeys
@@ -125,10 +128,29 @@ export function AtlasView({
     return () => {
       aborted = true;
       window.clearTimeout(retryTimer);
-      view?.dispose();
+      // Release WebGL context & framebuffer VRAM immediately when leaving Progress (e.g. entering ActiveWorkoutView).
+      view?.dispose(true);
       ready(undefined);
     };
   }, [female, recoverKey]);
+
+  useEffect(() => {
+    const host = stageRef.current;
+    if (!host || typeof IntersectionObserver === 'undefined') return;
+    const io = new IntersectionObserver(
+      (entries) => {
+        const entry = entries[0];
+        if (entry) setOffScreen(!entry.isIntersecting);
+      },
+      { rootMargin: '80px' },
+    );
+    io.observe(host);
+    return () => io.disconnect();
+  }, []);
+
+  useEffect(() => {
+    engine?.setPaused(paused || offScreen);
+  }, [engine, paused, offScreen]);
 
   useEffect(() => {
     if (!failed) return;
@@ -171,7 +193,7 @@ export function AtlasView({
   const tierLevel = Math.min(4, Math.max(0, Math.round(prestigeTier)));
   return (
     <>
-      <div className="atlas-stage" data-live={!!engine && !failed} data-tier={tierLevel}>
+      <div ref={stageRef} className="atlas-stage" data-live={!!engine && !failed} data-tier={tierLevel}>
         {failed ? (
           <div className="atlas-fallback" role="status">
             <small>
@@ -204,7 +226,6 @@ export function AtlasView({
             onPointerDown={(e) => {
               if (!e.isPrimary || e.button !== 0) return;
               e.currentTarget.setPointerCapture(e.pointerId);
-              pendingTapRef.current = null;
               drag.current = {
                 id: e.pointerId,
                 x: e.clientX,
@@ -253,9 +274,8 @@ export function AtlasView({
                 !d.moved &&
                 Math.hypot(e.clientX - d.x, e.clientY - d.y) < 7
               ) {
-                pendingTapRef.current = { x: e.clientX, y: e.clientY };
-              } else {
-                pendingTapRef.current = null;
+                const id = engine?.hit(e.clientX, e.clientY);
+                if (id) select(id);
               }
             }}
             onLostPointerCapture={() => {
@@ -263,16 +283,6 @@ export function AtlasView({
             }}
             onPointerCancel={() => {
               drag.current = undefined;
-              pendingTapRef.current = null;
-            }}
-            onClick={(e) => {
-              const tap = pendingTapRef.current;
-              pendingTapRef.current = null;
-              drag.current = undefined;
-              if (tap && Math.hypot(e.clientX - tap.x, e.clientY - tap.y) < 12) {
-                const id = engine?.hit(e.clientX, e.clientY);
-                if (id) select(id);
-              }
             }}
           />
         )}

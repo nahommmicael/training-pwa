@@ -1,3 +1,4 @@
+import { useI18n } from '../../i18n';
 import React, { useEffect, useState } from 'react';
 
 interface RollingNumberProps {
@@ -17,6 +18,7 @@ export const RollingNumber: React.FC<RollingNumberProps> = ({
   prefix = '',
   className = '',
 }) => {
+  const { locale } = useI18n();
   const [display, setDisplay] = useState(0);
 
   useEffect(() => {
@@ -43,11 +45,11 @@ export const RollingNumber: React.FC<RollingNumberProps> = ({
 
   const formatted =
     decimals > 0
-      ? display.toLocaleString('de-DE', {
+      ? display.toLocaleString(locale, {
           minimumFractionDigits: decimals,
           maximumFractionDigits: decimals,
         })
-      : Math.round(display).toLocaleString('de-DE');
+      : Math.round(display).toLocaleString(locale);
 
   return (
     <span className={`tabular-nums ${className}`}>

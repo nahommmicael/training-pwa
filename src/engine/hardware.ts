@@ -1,4 +1,10 @@
+import { Capacitor, registerPlugin } from '@capacitor/core';
 import { useEffect, useRef } from 'react';
+
+interface RestChimeBridge {
+  play(options: { volume: number }): Promise<{ played: boolean; ducked?: boolean }>;
+}
+const nativeRestChime = registerPlugin<RestChimeBridge>('RestChime');
 
 let audioCtx: AudioContext | null = null;
 let listenersBound = false;
@@ -60,12 +66,16 @@ export function unlockAudio(): void {
  */
 export function playTimerChime(
   soundEnabled: boolean,
-  volume: number = 0.75,
+  volume: number = 0.45,
 ): void {
   if (!soundEnabled) return;
   const clampedVol = Math.max(0.05, Math.min(1, volume));
   void (async () => {
     try {
+      if (Capacitor.isNativePlatform() && Capacitor.getPlatform() === 'ios') {
+        const res = await nativeRestChime.play({ volume: clampedVol }).catch(() => ({ played: false }));
+        if (res.played) return;
+      }
       const ctx = getAudioContext();
       if (!ctx) return;
 

@@ -1,3 +1,5 @@
+import type { SetDetails } from '../types/training';
+import { isWorking, typeOfSet } from './setDetails';
 import { localizeExerciseName } from '../i18n/catalog';
 import { calculateE1Rm } from './progression';
 import { toLocalDateKey } from './schedule';
@@ -36,7 +38,11 @@ export interface ParsedCsvWorkoutDraft {
   }>;
 }
 
+export type CsvUnit = 'kg' | 'lbs';
 export interface CsvImportPreview {
+  requiresUnit?: boolean;
+  skippedRows?: number;
+  units?: CsvUnit[];
   format: CsvSourceFormat;
   workouts: ParsedCsvWorkoutDraft[];
   newWorkoutCount: number;
@@ -120,8 +126,40 @@ export function parseCsvRows(raw: string): string[][] {
   return rows;
 }
 
+const aliases = new Map(Object.entries({
+  titel: 'title', trainingsname: 'workout_name', training: 'workout_name', name_des_trainings: 'workout_name',
+  trainingstitel: 'title', workout_titel: 'title', startzeit: 'start_time', start: 'start_time',
+  endzeit: 'end_time', ende: 'end_time', datum: 'date', dauer: 'duration', trainingsdauer: 'duration',
+  ubungstitel: 'exercise_title', ubungsname: 'exercise_name', name_der_ubung: 'exercise_name',
+  ubung: 'exercise_name', satz: 'set_order', satznummer: 'set_order', satz_nr: 'set_order',
+  satzindex: 'set_index', satz_index: 'set_index', satzreihenfolge: 'set_order', satz_reihenfolge: 'set_order',
+  satztyp: 'set_type', satzart: 'set_type', satz_typ: 'set_type', typ: 'set_type',
+  wiederholungen: 'reps', wdh: 'reps', wdhg: 'reps', weight_einheit: 'weight_unit',
+  gewichtseinheit: 'weight_unit', einheit: 'weight_unit', unit: 'weight_unit',
+  seconds: 'duration_seconds', sekunden: 'duration_seconds', dauer_sekunden: 'duration_seconds',
+  dauer_s: 'duration_seconds', dauer_in_sekunden: 'duration_seconds',
+}));
+
 function normalizeHeader(h: string): string {
-  return h.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '');
+  const key = h.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+    .replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '').replace(/^uebung/, 'ubung')
+    .replace(/^gewicht(_|$)/, 'weight$1').replace(/^weight_in_/, 'weight_')
+    .replace(/^weight_(lb|pounds?|pfund)$/, 'weight_lbs').replace(/^weight_kilograms?$/, 'weight_kg');
+  return aliases.get(key) ?? key;
+}
+
+function externalSetType(value: string) {
+  const key = normalizeHeader(value).replace(/_/g, '');
+  if (/^(w|a|warmup|warmupset|aufwarm(en|satz)?|aufwaerm(en|satz)?)$/.test(key)) return 'warmup';
+  if (/^(d|drop|dropset|dropsatz|reduktionssatz)$/.test(key)) return 'drop';
+  if (/^(f|v|failure|versagen|muskelversagen|biszummuskelversagen)$/.test(key)) return 'failure';
+  if (/^(rest|resttimer|pause|satzpause)$/.test(key)) return 'rest';
+  return 'normal';
+}
+
+function unitOf(value: string): CsvUnit | undefined {
+  if (/^(lbs?|pounds?|pfund)$/i.test(value)) return 'lbs';
+  if (/^(kg|kilograms?|kilogramm)$/i.test(value)) return 'kg';
 }
 
 export function detectCsvFormat(headers: string[]): CsvSourceFormat {
@@ -129,11 +167,11 @@ export function detectCsvFormat(headers: string[]): CsvSourceFormat {
   if (norm.has('workout_title') && norm.has('exercise_id') && norm.has('weight_kg')) {
     return 'app';
   }
-  if (norm.has('exercise_title') && (norm.has('start_time') || norm.has('set_index'))) {
+  if ((norm.has('exercise_title') || norm.has('exercise_name')) && (norm.has('start_time') || norm.has('set_index'))) {
     return 'hevy';
   }
   if (
-    norm.has('exercise_name') &&
+    (norm.has('exercise_name') || norm.has('exercise_title')) &&
     (norm.has('workout_name') || norm.has('set_order'))
   ) {
     return 'strong';
@@ -145,7 +183,7 @@ const MONTH_MAP: Record<string, number> = {
   jan: 0,
   feb: 1,
   mar: 2,
-  mrz: 2,
+  mrz: 2, mär: 2, mae: 2,
   apr: 3,
   may: 4,
   mai: 4,
@@ -170,7 +208,7 @@ export function parseFlexibleTimestamp(raw: string): number | null {
 
   // Hevy format: "14 Dec 2026, 18:10" or "14 Dec 2026 18:10"
   const hevyMatch = s.match(
-    /^(\d{1,2})\s+([A-Za-zÄÖÜäöü]{3,})\.?\s+(\d{4}),?\s*(\d{1,2}):(\d{2})(?::(\d{2}))?$/,
+    /^(\d{1,2})\.?\s+([A-Za-zÄÖÜäöü]{3,})\.?\s+(\d{4}),?\s*(\d{1,2}):(\d{2})(?::(\d{2}))?$/,
   );
   if (hevyMatch) {
     const day = Number(hevyMatch[1]);
@@ -202,7 +240,7 @@ export function parseFlexibleTimestamp(raw: string): number | null {
 
   // German DD.MM.YYYY HH:MM
   const deMatch = s.match(
-    /^(\d{1,2})\.(\d{1,2})\.(\d{4})(?:\s+(\d{1,2}):(\d{2})(?::(\d{2}))?)?$/,
+    /^(\d{1,2})\.(\d{1,2})\.(\d{4}),?(?:\s+(\d{1,2}):(\d{2})(?::(\d{2}))?)?$/,
   );
   if (deMatch) {
     return new Date(
@@ -222,10 +260,11 @@ export function parseFlexibleTimestamp(raw: string): number | null {
 export function parseDurationToSeconds(raw: string): number {
   const s = raw.trim().toLowerCase();
   if (!s) return 0;
+  if (/^\d+:\d\d(:\d\d)?$/.test(s)) return s.split(':').reduce((n, v) => n * 60 + Number(v), 0);
   let total = 0;
-  const h = s.match(/(\d+)\s*h/);
+  const h = s.match(/(\d+)\s*(?:h|std)/);
   const m = s.match(/(\d+)\s*(?:m|min)/);
-  const sec = s.match(/(\d+)\s*s(?:ec)?/);
+  const sec = s.match(/(\d+)\s*s(?!td)(?:ec)?/);
   if (h) total += Number(h[1]) * 3600;
   if (m) total += Number(m[1]) * 60;
   if (sec) total += Number(sec[1]);
@@ -361,6 +400,44 @@ export const EXERCISE_SYNONYMS: Record<string, string> = {
   'back extension': 'glute_hyperextension',
   'glute kickback cable': 'cable_kickback',
   'step up dumbbell': 'step_up_db',
+  'bench press smith machine': 'smith_bench_press',
+  'smith machine bench press': 'smith_bench_press',
+  'incline bench press smith machine': 'smith_incline_press',
+  'smith machine incline bench press': 'smith_incline_press',
+  'shoulder press smith machine': 'smith_shoulder_press',
+  'smith machine shoulder press': 'smith_shoulder_press',
+  'romanian deadlift smith machine': 'smith_rdl',
+  'hip thrust smith machine': 'smith_hip_thrust',
+  'calf raise smith machine': 'smith_calf_raise',
+  'single arm lat pulldown': 'single_arm_lat_pulldown',
+  'single arm cable row': 'single_arm_cable_row',
+  'straight arm lat pulldown': 'straight_arm_pulldown',
+  'high to low cable fly': 'high_to_low_cable_fly',
+  'cable bicep curl': 'cable_bicep_curl',
+  'cable triceps kickback': 'cable_triceps_kickback',
+  'cable pull through': 'cable_pull_through',
+  'cable woodchopper': 'cable_woodchopper',
+  'sumo deadlift barbell': 'barbell_sumo_deadlift',
+  'sumo deadlift': 'barbell_sumo_deadlift',
+  'reverse lunge dumbbell': 'db_reverse_lunges',
+  'pendulum squat': 'pendulum_squat',
+  'v squat': 'pendulum_squat',
+  'good morning barbell': 'barbell_good_morning',
+  'good morning': 'barbell_good_morning',
+  'kettlebell swing': 'kettlebell_swing',
+  'decline bench press barbell': 'decline_bench_press',
+  'decline chest press machine': 'decline_chest_press_machine',
+  'dumbbell pullover': 'db_pullover',
+  'pullover dumbbell': 'db_pullover',
+  'shrug barbell': 'barbell_shrugs',
+  'barbell shrug': 'barbell_shrugs',
+  'concentration curl dumbbell': 'db_concentration_curl',
+  'reverse curl ez bar': 'ez_reverse_curl',
+  'wrist curl dumbbell': 'wrist_curl_db',
+  'ab wheel': 'ab_wheel_rollout',
+  'ab wheel rollout': 'ab_wheel_rollout',
+  'pallof press': 'cable_pallof_press',
+  'side plank': 'side_plank',
 };
 
 export function inferMuscleFromName(name: string): MuscleGroup {
@@ -453,6 +530,7 @@ export function parseWorkoutCsv(
   rawCsv: string,
   catalog: Exercise[],
   existingLogs: WorkoutLog[],
+  options: { unit?: CsvUnit; includeWarmups?: boolean } = {},
 ): CsvImportPreview {
   const rows = parseCsvRows(rawCsv);
   if (rows.length < 2) {
@@ -491,9 +569,11 @@ export function parseWorkoutCsv(
   const col = (name: string): number => headers.indexOf(name);
   const cell = (r: string[], idx: number): string => (idx >= 0 ? (r[idx] ?? '') : '');
 
-  // Strong unit detection from raw header e.g. "Weight (lbs)"
-  const rawWeightHeader = rawHeaders.find((h) => /weight/i.test(h)) ?? '';
-  const strongIsLbs = /\blbs?\b/i.test(rawWeightHeader);
+  const weights = headers.map((key, index) => ({ index, key }))
+    .filter(({ key }) => ['weight', 'weight_kg', 'weight_lbs'].includes(key));
+  const units = new Set<CsvUnit>();
+  let requiresUnit = false;
+  let skippedRows = 0;
 
   const workoutMap = new Map<
     string,
@@ -521,34 +601,44 @@ export function parseWorkoutCsv(
     let weightKg = 0;
     let reps = 0;
     let rir: RirFeedback = 'optimal';
+    let details: SetDetails = {};
     let isWarmup = false;
 
-    if (format === 'hevy') {
-      title = cell(r, col('title')) || 'Hevy Workout';
-      startedAt = parseFlexibleTimestamp(cell(r, col('start_time')));
+    if (r.length > headers.length) { skippedRows++; continue; }
+    if (format !== 'app') {
+      title = cell(r, col('title')) || cell(r, col('workout_name')) || (format === 'hevy' ? 'Hevy' : 'Strong');
+      startedAt = parseFlexibleTimestamp(cell(r, col('start_time')) || cell(r, col('date')));
       finishedAt = parseFlexibleTimestamp(cell(r, col('end_time')));
-      exerciseName = cell(r, col('exercise_title'));
-      const setType = cell(r, col('set_type')).toLowerCase();
-      if (setType === 'warmup') isWarmup = true;
-      const kgVal = parseNumber(cell(r, col('weight_kg')));
-      const lbsVal = parseNumber(cell(r, col('weight_lbs')));
-      weightKg = kgVal > 0 ? kgVal : lbsVal > 0 ? roundHalfKg(lbsVal * LBS_TO_KG) : 0;
-      reps = Math.round(parseNumber(cell(r, col('reps'))));
-      rir = rpeToRir(cell(r, col('rpe')));
-    } else if (format === 'strong') {
-      title = cell(r, col('workout_name')) || 'Strong Workout';
-      startedAt = parseFlexibleTimestamp(cell(r, col('date')));
       durationSec = parseDurationToSeconds(cell(r, col('duration')));
-      exerciseName = cell(r, col('exercise_name'));
-      const setOrder = cell(r, col('set_order')).toLowerCase();
-      if (setOrder === 'w' || setOrder === 'warmup') isWarmup = true;
-      if (setOrder.includes('rest')) continue;
-      const weightIdx = headers.findIndex((h) => h === 'weight' || h.startsWith('weight_'));
-      const wVal = parseNumber(cell(r, weightIdx));
-      weightKg = strongIsLbs ? roundHalfKg(wVal * LBS_TO_KG) : wVal;
+      exerciseName = cell(r, col('exercise_title')) || cell(r, col('exercise_name'));
+      const setType = externalSetType(cell(r, col('set_type')) || cell(r, col('set_order')) || cell(r, col('set_index')));
+      if (setType === 'rest') continue;
+      isWarmup = setType === 'warmup' && !options.includeWarmups;
+      rir = setType === 'failure' ? 'limit' : rpeToRir(cell(r, col('rpe')));
+      details = { setType, feedback: rir };
       reps = Math.round(parseNumber(cell(r, col('reps'))));
-      rir = rpeToRir(cell(r, col('rpe')));
-    } else if (format === 'app') {
+      if (!reps && /plank|unterarmstütz|wall sit|wandsitzen/i.test(exerciseName)) {
+        reps = Math.round(parseNumber(cell(r, col('duration_seconds'))));
+      }
+      if (!exerciseName || startedAt === null || reps <= 0) { skippedRows++; continue; }
+      // Never override explicit, conflicting units with a file-wide choice.
+      const fields = weights.filter(({ index }) => cell(r, index));
+      const nonzero = fields.filter(({ index }) => !/^0+([,.]0+)?$/.test(cell(r, index)));
+      if (nonzero.length > 1 || !weights.length) { skippedRows++; continue; }
+      const field = nonzero[0] ?? fields[0];
+      if (field) {
+        const match = cell(r, field.index).match(/^(\d+(?:[.,]\d+)?|[.,]\d+)\s*([a-z]*)$/i);
+        if (!match) { skippedRows++; continue; }
+        const tokens = [field.key.slice(7), match[2], cell(r, col('weight_unit'))].filter(Boolean);
+        const specified = tokens.map(unitOf);
+        if (specified.includes(undefined) || new Set(specified).size > 1) { skippedRows++; continue; }
+        const unit = specified[0] ?? options.unit;
+        const amount = parseNumber(match[1]);
+        if (unit) units.add(unit);
+        else if (amount > 0 && !isWarmup) requiresUnit = true;
+        weightKg = unit === 'lbs' ? roundHalfKg(amount * LBS_TO_KG) : amount;
+      }
+    } else {
       title = cell(r, col('workout_title')) || 'Training';
       startedAt =
         parseFlexibleTimestamp(cell(r, col('start_time'))) ??
@@ -559,6 +649,12 @@ export function parseWorkoutCsv(
       weightKg = parseNumber(cell(r, col('weight_kg')));
       reps = Math.round(parseNumber(cell(r, col('reps'))));
       const rawRir = cell(r, col('rir'));
+      const type = cell(r, col('set_type'));
+      const reserve = cell(r, col('reserve_reps'));
+      if (type === 'warmup' || type === 'normal' || type === 'drop' || type === 'failure') {
+        details = { setType: type, rir: /^[0-4]$/.test(reserve) ? Number(reserve) : null,
+          feedback: rawRir === 'too_easy' || rawRir === 'limit' ? rawRir : 'optimal' };
+      }
       rir =
         rawRir === 'too_easy' || rawRir === 'limit' || rawRir === 'optimal'
           ? rawRir
@@ -596,13 +692,13 @@ export function parseWorkoutCsv(
       workoutMap.set(wKey, w);
     }
 
-    const exKey = explicitExerciseId || normalizeName(exerciseName);
+    const exKey = explicitExerciseId || exerciseName;
     let exBucket = w.exercises.get(exKey);
     if (!exBucket) {
       exBucket = { sourceName: exerciseName.trim(), sourceExerciseId: explicitExerciseId, sets: [] };
       w.exercises.set(exKey, exBucket);
     }
-    exBucket.sets.push({ weightKg: Math.max(0, weightKg), reps, rir });
+    exBucket.sets.push({ weightKg: Math.max(0, weightKg), reps, rir, ...details });
 
     const prevCount = exerciseSetCounts.get(exerciseName.trim());
     exerciseSetCounts.set(exerciseName.trim(), {
@@ -649,12 +745,13 @@ export function parseWorkoutCsv(
 
   const newWorkouts = workouts.filter((w) => !w.isDuplicate);
   const totalWorkingSets = newWorkouts.reduce(
-    (sum, w) => sum + w.entries.reduce((s2, e) => s2 + e.sets.length, 0),
+    (sum, w) => sum + w.entries.reduce((s2, e) => s2 + e.sets.filter(isWorking).length, 0),
     0,
   );
 
   return {
     format,
+    requiresUnit, skippedRows, units: [...units],
     workouts,
     newWorkoutCount: newWorkouts.length,
     duplicateWorkoutCount: workouts.length - newWorkouts.length,
@@ -685,6 +782,7 @@ export function buildImportPayload(params: {
     profileId,
     userBodyweightKg = 80,
   } = params;
+  if (preview.requiresUnit) throw new Error('CSV_UNIT_REQUIRED');
   const catalogById = new Map(catalog.map((e) => [e.id, e]));
   const newExercises: Exercise[] = [];
   const createdBySource = new Map<string, Exercise>();
@@ -718,8 +816,10 @@ export function buildImportPayload(params: {
     const inferredTimeBased = /\bplank\b|unterarmstütz|wall\s*sit|wandsitzen/i.test(
       sourceName,
     );
+    let suffix = newExercises.length + 1;
+    while (catalogById.has('imported_' + slug + '_' + suffix)) suffix++;
     const custom: Exercise = {
-      id: `imported_${slug}_${newExercises.length + 1}`,
+      id: `imported_${slug}_${suffix}`,
       name: sourceName,
       primaryMuscle: meta?.inferredMuscle ?? inferMuscleFromName(sourceName),
       secondaryMuscles: [],
@@ -733,6 +833,7 @@ export function buildImportPayload(params: {
       isCustom: true,
       profileId,
     };
+    catalogById.set(custom.id, custom);
     createdBySource.set(sourceName, custom);
     newExercises.push(custom);
     return custom;
@@ -749,7 +850,7 @@ export function buildImportPayload(params: {
     for (const rawEntry of draft.entries) {
       const ex = resolveExercise(rawEntry.sourceName);
       let bestE1Rm = 0;
-      for (const s of rawEntry.sets) {
+      for (const s of rawEntry.sets.filter(isWorking)) {
         totalVolumeKg += computeSetVolumeKg({
           weightKg: s.weightKg,
           reps: s.reps,
@@ -839,6 +940,8 @@ export function exportWorkoutsToCsv(logs: WorkoutLog[]): string {
     'reps',
     'rir',
     'e1rm_kg',
+    'set_type',
+    'reserve_reps',
   ];
 
   const lines: string[] = [header.join(',')];
@@ -851,7 +954,7 @@ export function exportWorkoutsToCsv(logs: WorkoutLog[]): string {
 
     for (const entry of log.entries) {
       entry.sets.forEach((set, idx) => {
-        const e1rm = calculateE1Rm(set.weightKg, set.reps);
+        const e1rm = isWorking(set) ? calculateE1Rm(set.weightKg, set.reps) : '';
         lines.push(
           [
             dateKey,
@@ -864,8 +967,10 @@ export function exportWorkoutsToCsv(logs: WorkoutLog[]): string {
             idx + 1,
             set.weightKg,
             set.reps,
-            set.rir,
+            set.feedback ?? (typeof set.rir === 'string' ? set.rir : 'optimal'),
             e1rm,
+            typeOfSet(set),
+            typeof set.rir === 'number' ? set.rir : '',
           ]
             .map(escapeCsvCell)
             .join(','),

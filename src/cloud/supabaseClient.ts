@@ -1,3 +1,4 @@
+import { CLOUD_ACCOUNT_UI_ENABLED } from '../config/releaseFlags';
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 
 const supabaseUrl = (import.meta.env.VITE_SUPABASE_URL as string | undefined)?.trim() ?? '';
@@ -6,7 +7,7 @@ const supabaseKey =
   (import.meta.env.VITE_SUPABASE_ANON_KEY as string | undefined)?.trim() ||
   '';
 
-export const isCloudConfigured = Boolean(supabaseUrl && supabaseKey);
+export const isCloudConfigured = CLOUD_ACCOUNT_UI_ENABLED && Boolean(supabaseUrl && supabaseKey);
 
 let cachedClient: SupabaseClient | null = null;
 

@@ -1,3 +1,5 @@
+import { HealthControl } from '../Privacy';
+import { OnboardingCsvImport } from './OnboardingCsvImport';
 import { MotionDetails } from '../ui/MotionDetails';
 import { SlidingSegmentedControl } from '../ui/SlidingSegmentedControl';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
@@ -38,7 +40,7 @@ import {
 import { importFullBackup } from '../../db/backup';
 import { commitOnboardingPlan } from '../../db/onboardingCommit';
 import { getTemplateShortCode } from '../../engine/schedule';
-import { hapticSelection, haptics } from '../../engine/nativeBridge';
+import { haptics } from '../../engine/nativeBridge';
 import { scrollAppToTop } from '../../engine/scroll';
 import {
   matchesExerciseSearch,
@@ -282,24 +284,29 @@ export const OnboardingRevealOverlay: React.FC<OnboardingRevealOverlayProps> = (
     const reduced =
       typeof window !== 'undefined' &&
       window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    // The text and the finish deadline share the overlay's clock, even with late mesh upload.
+    const duration = reduced ? 3300 : 4900;
+    const deadline = performance.now() + duration;
     const fadeTimer = window.setTimeout(() => {
       if (!aborted) setFadingOut(true);
-    }, reduced ? 2820 : 4420);
+    }, reduced ? duration : 4420);
+    const finishTimer = window.setTimeout(() => {
+      if (!aborted) finishImmediately();
+    }, duration);
 
     import('../../../shared/atlas/atlasRenderer')
       .then(({ renderOnboardingReveal }) => {
         if (aborted) return;
         handle = renderOnboardingReveal(el, female, () => {
-          if (!aborted) finishImmediately();
-        });
+          // The renderer may finish earlier on failure. The text keeps its normal display time.
+        }, deadline);
       })
-      .catch(() => {
-        if (!aborted) finishImmediately();
-      });
+      .catch(() => { /* Keep the text readable if the 3D renderer fails. */ });
 
     return () => {
       aborted = true;
       window.clearTimeout(fadeTimer);
+      window.clearTimeout(finishTimer);
       hapticRef.current?.cancel();
       hapticRef.current = null;
       handle?.dispose();
@@ -386,6 +393,7 @@ export interface OnboardingFlowProps {
   initialPreferredFreeWeekdays?: number[];
   onComplete: () => void;
   onDismiss?: () => void;
+  onKeepOpen?: () => void;
 }
 
 function profileBodyFormToDraft(form?: 'male' | 'female' | 'neutral'): BodyForm {
@@ -405,6 +413,7 @@ export const OnboardingFlow: React.FC<OnboardingFlowProps> = ({
   initialPreferredFreeWeekdays,
   onComplete,
   onDismiss,
+  onKeepOpen,
 }) => {
   const { m, language } = useI18n();
   const isEn = language === 'en';
@@ -490,6 +499,8 @@ export const OnboardingFlow: React.FC<OnboardingFlowProps> = ({
   };
 
   const setGlobalBodyForm = (bodyForm: BodyForm) => {
+    if (d.bodyForm === bodyForm) return;
+    haptics.detent();
     setDrafts((prev) => {
       const next = { ...prev };
       for (const k of Object.keys(next) as Array<keyof DraftMap>) {
@@ -500,6 +511,7 @@ export const OnboardingFlow: React.FC<OnboardingFlowProps> = ({
   };
 
   const go = (screen: OnboardingScreen, kind: OnboardingDraft['kind'] = current.kind) => {
+    if (screen !== current.screen || kind !== current.kind) haptics.stoneClick();
     setErrorMsg(null);
     setHistory((prev) => {
       const top = prev[prev.length - 1];
@@ -542,7 +554,7 @@ export const OnboardingFlow: React.FC<OnboardingFlowProps> = ({
       if (!previewMode) {
         await commitOnboardingPlan(d);
         clearSavedDrafts();
-        haptics.stoneClick();
+        haptics.weightLock();
       }
       const reduced =
         typeof window !== 'undefined' &&
@@ -558,7 +570,7 @@ export const OnboardingFlow: React.FC<OnboardingFlowProps> = ({
       setHandoff({
         planName,
         beat: 'preparing',
-        meta: previewMode
+        meta: (import.meta.env.VITE_ENABLE_SANDBOX === 'true' && previewMode)
           ? isEn
             ? 'Preview complete · local data untouched'
             : 'Vorschau beendet · deine Daten bleiben unverändert'
@@ -615,7 +627,7 @@ export const OnboardingFlow: React.FC<OnboardingFlowProps> = ({
     const file = e.target.files?.[0];
     e.target.value = '';
     if (!file) return;
-    if (previewMode) {
+    if (import.meta.env.VITE_ENABLE_SANDBOX === 'true' && previewMode) {
       setErrorMsg(
         isEn
           ? 'Backup import is disabled in onboarding preview.'
@@ -1075,9 +1087,10 @@ export const OnboardingFlow: React.FC<OnboardingFlowProps> = ({
                   <ArchiveRestore className="h-4 w-4" />
                   {m.onboarding.backupLoad}
                 </button>
-                <p className="text-[12px] text-ink-tertiary text-center">
-                  {m.onboarding.localNotice}
-                </p>
+                <OnboardingCsvImport previewMode={previewMode} onKeepOpen={onKeepOpen}
+                  onComplete={onComplete} onContinue={() => go('templates')} />
+
+                {!previewMode && <HealthControl onboarding />}
               </div>
             </div>
           </div>
@@ -1440,7 +1453,7 @@ function ChoiceGrid<T extends string | number>({
               key={String(item)}
               type="button"
               aria-pressed={active}
-              onClick={() => onChange(item)}
+              onClick={() => { if (!active) { haptics.detent(); onChange(item); } }}
               className="w-full px-3.5 py-3 text-left text-[14px] font-medium flex items-center justify-between gap-2 transition active:bg-white/[0.05]"
               style={{
                 backgroundColor: active
@@ -1472,7 +1485,7 @@ function ChoiceGrid<T extends string | number>({
             key={String(item)}
             type="button"
             aria-pressed={active}
-            onClick={() => onChange(item)}
+            onClick={() => { if (!active) { haptics.detent(); onChange(item); } }}
             className="h-11 rounded-xl px-1.5 text-[13.5px] font-semibold tabular-nums truncate transition active:scale-[0.97]"
             style={{
               backgroundColor: active ? 'var(--app-action)' : 'transparent',
@@ -1540,6 +1553,7 @@ function WeekdayPicker({
               type="button"
               aria-pressed={active}
               onClick={() => {
+                haptics.detent();
                 const next = toggleItem(d.days, idx).sort((a, b) => a - b);
                 patch(d.kind === 'free' ? { days: next, frequency: next.length } : { days: next });
               }}
@@ -1586,7 +1600,7 @@ function WeekdayPicker({
       {d.kind !== 'free' && proposed && d.days.length === 0 && (
         <button
           type="button"
-          onClick={() => patch({ days: [...proposed] })}
+          onClick={() => { haptics.detent(); patch({ days: [...proposed] }); }}
           className="w-full h-10 rounded-full border border-white/[0.1] bg-white/[0.05] text-[13px] font-medium text-white/90 active:scale-[0.985] transition"
         >
           {isEn
@@ -1606,7 +1620,7 @@ function ExtraKitSection({
   patch: (u: Partial<OnboardingDraft>) => void;
 }) {
   const [name, setName] = useState('');
-  const trimmed = name.trim();
+  const trimmed = name.trim().slice(0, 72);
 
   const renderChip = (key: string) => {
     const active = d.kit.includes(key);
@@ -1615,7 +1629,7 @@ function ExtraKitSection({
         key={key}
         type="button"
         aria-pressed={active}
-        onClick={() => patch({ kit: toggleItem(d.kit, key) })}
+        onClick={() => { haptics.detent(); patch({ kit: toggleItem(d.kit, key) }); }}
         className="inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-[13px] font-medium transition active:scale-95"
         style={{
           backgroundColor: active
@@ -2076,7 +2090,7 @@ function GearStep({
               key={key}
               type="button"
               onClick={() => {
-                hapticSelection();
+                haptics.detent();
                 onOpenDevice(key);
               }}
               className="apple-surface rounded-[20px] p-2.5 text-left flex flex-col gap-2 active:scale-[0.97] transition-transform border border-white/[0.08]"
@@ -2390,7 +2404,7 @@ function SummaryStep({
       {!problem && d.days.length === 0 && proposed && (
         <button
           type="button"
-          onClick={() => patch({ days: [...proposed] })}
+          onClick={() => { haptics.detent(); patch({ days: [...proposed] }); }}
           className="w-full h-11 rounded-full border border-white/[0.12] bg-white/[0.06] text-[14px] font-semibold text-white"
         >
           Vorschlag bestätigen · {dayText(proposed)}
@@ -2661,7 +2675,7 @@ function ResultStep({
           </p>
           <button
             type="button"
-            onClick={() => patch({ basis: !d.basis })}
+            onClick={() => { haptics.detent(); patch({ basis: !d.basis }); }}
             className="w-full h-10 rounded-full border border-white/[0.12] bg-white/[0.06] text-[13px] font-semibold text-white"
           >
             {d.basis ? 'Basis bestätigt ✓' : 'Basis verwenden'}
@@ -3038,7 +3052,7 @@ function EditorStep({
 
   const handleAddUnit = () => {
     if (customUnits.length >= 6) return;
-    hapticSelection();
+    haptics.detent();
     const nextIdx = customUnits.length;
     const nextUnits: CustomUnitDraft[] = [
       ...customUnits,
@@ -3054,7 +3068,7 @@ function EditorStep({
   const handleMoveUnit = (idx: number, dir: -1 | 1) => {
     const target = idx + dir;
     if (target < 0 || target >= customUnits.length) return;
-    hapticSelection();
+    haptics.detent();
     const copy = [...customUnits];
     const [item] = copy.splice(idx, 1);
     copy.splice(target, 0, item);
@@ -3063,13 +3077,13 @@ function EditorStep({
 
   const handleRemoveUnit = (idx: number) => {
     if (customUnits.length <= 1) return;
-    hapticSelection();
+    haptics.detent();
     const copy = customUnits.filter((_, i) => i !== idx);
     updateCustomUnits(copy);
   };
 
   const handleCycleRepRange = (unitIdx: number, slotIdx: number) => {
-    hapticSelection();
+    haptics.detent();
     const unit = customUnits[unitIdx];
     const slot = unit?.slots[slotIdx];
     if (!unit || !slot) return;
@@ -3093,7 +3107,7 @@ function EditorStep({
   };
 
   const handleStepSets = (unitIdx: number, slotIdx: number, delta: number) => {
-    hapticSelection();
+    haptics.detent();
     const nextUnits = customUnits.map((u, ui) =>
       ui !== unitIdx
         ? u
@@ -3110,7 +3124,7 @@ function EditorStep({
   };
 
   const handleRemoveSlot = (unitIdx: number, slotIdx: number) => {
-    hapticSelection();
+    haptics.detent();
     const nextUnits = customUnits.map((u, ui) =>
       ui !== unitIdx
         ? u
@@ -3596,7 +3610,7 @@ function DeviceDetailSheet({
                     key={altId}
                     type="button"
                     onClick={() => {
-                      hapticSelection();
+                      haptics.detent();
                       const nextSwaps = { ...d.swaps };
                       for (const sid of matchingSlotIds) nextSwaps[sid] = altId;
                       patch({
@@ -3646,7 +3660,7 @@ function DeviceDetailSheet({
             <button
               type="button"
               onClick={() => {
-                hapticSelection();
+                haptics.detent();
                 const nextSwaps = { ...d.swaps };
                 for (const sid of matchingSlotIds) delete nextSwaps[sid];
                 patch({
@@ -3664,7 +3678,7 @@ function DeviceDetailSheet({
           <button
             type="button"
             onClick={() => {
-              hapticSelection();
+              haptics.detent();
               patch({
                 available: {
                   ...d.available,
@@ -4011,7 +4025,7 @@ function CatalogPickerSheet({
   );
 
   const handleToggleExercise = (id: string) => {
-    hapticSelection();
+    haptics.detent();
     const isSelected = selectedIds.includes(id);
     const nextUnits = customUnits.map((u, i) => {
       if (i !== safeIdx) return u;
@@ -4083,7 +4097,7 @@ function CatalogPickerSheet({
                   type="button"
                   aria-pressed={active}
                   onClick={() => {
-                    hapticSelection();
+                    haptics.detent();
                     setMuscleFilter(chip.id);
                   }}
                   className="shrink-0 h-8 px-3 rounded-full text-[12.5px] font-medium transition active:scale-95"
@@ -4122,7 +4136,7 @@ function CatalogPickerSheet({
                   type="button"
                   aria-pressed={active}
                   onClick={() => {
-                    hapticSelection();
+                    haptics.detent();
                     setEquipFilter(cat);
                   }}
                   className={`shrink-0 h-7 px-2.5 rounded-full text-[11.5px] font-semibold transition active:scale-95 ${
@@ -4232,7 +4246,7 @@ function CustomExerciseForm({
       className="space-y-3.5"
       onSubmit={(e) => {
         e.preventDefault();
-        const trimmed = name.trim();
+        const trimmed = name.trim().slice(0, 72);
         if (!trimmed) return;
         let idx = 1;
         while (d.custom[`own_${idx}`]) idx++;

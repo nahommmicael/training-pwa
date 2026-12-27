@@ -1,3 +1,8 @@
+import { isWorking } from '../../engine/setDetails';
+import { useWeightData } from '../WeightProvider';
+import { saveBodyMetric } from '../../db/saveBodyMetric';
+import { DockedWorkoutAction } from '../ui/DockedWorkoutAction';
+import { SupplementRoutine } from '../ui/SupplementRoutine';
 import { MotionDetails } from '../ui/MotionDetails';
 import { MotionDisclosure } from '../ui/MotionDisclosure';
 import { PreferredFreeDaysDetails } from '../ui/PreferredFreeDaysPicker';
@@ -29,8 +34,7 @@ import {
 import { db } from '../../db/database';
 import { mirrorScheduleStateToActivePlan } from '../../db/planSync';
 import { unlockAudio } from '../../engine/hardware';
-import { formatWeight } from '../../engine/progression';
-import { calculateRolling7DayWeight, calculateWaistDelta } from '../../engine/recomp';
+import { calculateWaistDelta } from '../../engine/recomp';
 import {
   applyDayTemplateChoiceInWeek,
   applyDominoShiftInWeek,
@@ -84,6 +88,7 @@ import {
 } from '../../i18n';
 
 interface HomeViewProps {
+  previewReadOnly?: boolean;
   templates: WorkoutTemplate[];
   exercisesMap: Map<string, Exercise>;
   logs: WorkoutLog[];
@@ -93,6 +98,8 @@ interface HomeViewProps {
   bodyForm?: 'male' | 'female' | 'neutral';
   activeWorkout?: ActiveWorkout | null;
   onResumeWorkout?: () => void;
+  chooseLowSleep?: boolean;
+  onLowSleepConsumed?: () => void;
   onCardioActivityChange?: (state: CardioActivityState | null) => void;
 }
 
@@ -110,14 +117,16 @@ export const HomeView: React.FC<HomeViewProps> = ({
   exercisesMap,
   logs,
   bodyMetrics,
+  previewReadOnly = false,
   settings,
   female: femaleProp,
   bodyForm: bodyFormProp,
   activeWorkout = null,
   onResumeWorkout,
+  chooseLowSleep = false, onLowSleepConsumed,
   onCardioActivityChange,
 }) => {
-  const { m, language } = useI18n();
+  const { m, language, massUnit, weightText: formatWeight, numberText } = useI18n();
   const activeProfile = useLiveQuery(
     async () => {
       const byId = settings.activeProfileId
@@ -141,7 +150,10 @@ export const HomeView: React.FC<HomeViewProps> = ({
   );
 
   const [forcePullForward, setForcePullForward] = useState(false);
-  const [sessionMode, setSessionMode] = useState<SessionMode>('normal');
+  const [sessionMode, setSessionMode] = useState<SessionMode>(chooseLowSleep ? 'low_sleep' : 'normal');
+  useEffect(() => {
+    if (chooseLowSleep) { setSessionMode('low_sleep'); onLowSleepConsumed?.(); }
+  }, [chooseLowSleep, onLowSleepConsumed]);
   const [comebackEnabled, setComebackEnabled] = useState<boolean | null>(null);
   const [pickerOpen, setPickerOpen] = useState(false);
   const [weekPlannerOpen, setWeekPlannerOpen] = useState(false);
@@ -290,8 +302,9 @@ export const HomeView: React.FC<HomeViewProps> = ({
       female: isFemale,
       bodyForm: calibrationBodyForm,
       lang: language,
+      displayUnit: massUnit,
     });
-  }, [activeTemplate, logs, exercisesMap, userBodyweightKg, isFemale, calibrationBodyForm, language]);
+  }, [activeTemplate, logs, exercisesMap, userBodyweightKg, isFemale, calibrationBodyForm, language, massUnit]);
 
   const [coachDismissed, setCoachDismissed] = useState<Record<string, number>>({});
   const coachInsight = useMemo(() => {
@@ -321,10 +334,12 @@ export const HomeView: React.FC<HomeViewProps> = ({
   const todayIsSunday =
     schedule.days.find((d) => d.isToday)?.dayIndex === 6;
 
-  const weightSummary = useMemo(
-    () => calculateRolling7DayWeight(bodyMetrics),
-    [bodyMetrics],
-  );
+  const weights = useWeightData(bodyMetrics, previewReadOnly);
+  const hideWeight = useMemo(() => {
+    try {
+      return JSON.parse(localStorage.getItem('progress-options:' + (settings.activeProfileId ?? 'local')) ?? '{}').hidden === true;
+    } catch { return false; }
+  }, [settings.activeProfileId]);
   const waistSummary = useMemo(
     () => calculateWaistDelta(bodyMetrics),
     [bodyMetrics],
@@ -438,8 +453,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
           templates: sortedTemplates,
         });
 
-    await db.settings.put({
-      ...settings,
+    await db.settings.update('app', {
       nextTemplateId: nextQueue[0] ?? chosenId,
       templateQueue: nextQueue,
       hasCustomQueue: true,
@@ -476,8 +490,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
       templates: sortedTemplates,
     });
 
-    await db.settings.put({
-      ...settings,
+    await db.settings.update('app', {
       weeklyOverride: {
         weekKey: schedule.weekKey,
         activeDates: nextOpenDates,
@@ -516,8 +529,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
           )
         : schedule.templateQueue;
 
-    await db.settings.put({
-      ...settings,
+    await db.settings.update('app', {
       nextTemplateId: nextQueue[0] ?? settings.nextTemplateId,
       templateQueue: nextQueue,
       hasCustomQueue: true,
@@ -566,8 +578,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
           )
         : schedule.templateQueue;
 
-    await db.settings.put({
-      ...settings,
+    await db.settings.update('app', {
       nextTemplateId: nextQueue[0] ?? settings.nextTemplateId,
       templateQueue: nextQueue,
       weeklyOverride: {
@@ -598,8 +609,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
       templates: sortedTemplates,
     });
 
-    await db.settings.put({
-      ...settings,
+    await db.settings.update('app', {
       weeklyOverride: {
         weekKey: schedule.weekKey,
         activeDates: shiftedDates,
@@ -646,8 +656,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
       label,
     });
 
-    await db.settings.put({
-      ...settings,
+    await db.settings.update('app', {
       weeklyOverride: {
         weekKey: schedule.weekKey,
         activeDates: moved.activeDates,
@@ -669,8 +678,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
 
   const handleUndoShift = async () => {
     if (!undoShiftSnapshot) return;
-    await db.settings.put({
-      ...settings,
+    await db.settings.update('app', {
       weeklyOverride: undoShiftSnapshot.weeklyOverride,
       postponedDates: undoShiftSnapshot.postponedDates,
       forcedTrainingDates: undoShiftSnapshot.forcedTrainingDates,
@@ -679,8 +687,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
   };
 
   const handleResetWeekToDefault = async () => {
-    await db.settings.put({
-      ...settings,
+    await db.settings.update('app', {
       weeklyOverride: undefined,
       postponedDates: [],
       forcedTrainingDates: [],
@@ -704,28 +711,12 @@ export const HomeView: React.FC<HomeViewProps> = ({
   const showDedicatedHipRow = focusMeasure !== 'hip';
 
   const handleSaveBodyMetric = async (field: 'weight' | CircumferenceKey, val: number) => {
-    if (val <= 0) return;
-    const existing = bodyMetrics.find((m) => m.date === todayKey);
-    const patch: Partial<BodyMetric> =
-      field === 'weight'
-        ? { weightKg: val }
-        : field === 'waist'
-          ? { waistCm: val }
-          : { extraMeasures: { ...existing?.extraMeasures, [field]: val } };
-    const updated: BodyMetric = existing
-      ? { ...existing, ...patch }
-      : {
-          id: `bm_${todayKey}_${Date.now()}`,
-          profileId: settings.activeProfileId,
-          date: todayKey,
-          ...patch,
-          createdAt: Date.now(),
-        };
-    await db.bodyMetrics.put(updated);
+    if (previewReadOnly) return;
+    await saveBodyMetric(settings.activeProfileId, field, val, weights.write);
   };
 
   return (
-    <div className="home-glass-context mx-auto max-w-md px-4 pt-safe pb-28 space-y-4">
+    <div className="home-training-screen home-glass-context mx-auto max-w-md px-4 pt-safe space-y-4">
       {/* Labor-Clean Header: Date + Bold Training Title + ActivityRing */}
       <header data-motion-header className="pt-1 flex items-center justify-between gap-3 cascade-1">
         <div className="min-w-0">
@@ -906,7 +897,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
           <button
             type="button"
             onClick={() =>
-              db.settings.put({ ...settings, installHintDismissed: true })
+              db.settings.update('app', { installHintDismissed: true })
             }
             aria-label={language === 'en' ? 'Dismiss notice' : 'Hinweis ausblenden'}
             className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-white/[0.08] text-ink-secondary"
@@ -983,11 +974,11 @@ export const HomeView: React.FC<HomeViewProps> = ({
             (t) => t.id === activeWorkout.templateId,
           );
           const doneSets = activeWorkout.exercises.reduce(
-            (sum, ex) => sum + ex.sets.filter((s) => s.completed).length,
+            (sum, ex) => sum + ex.sets.filter((s) => s.completed && isWorking(s)).length,
             0,
           );
           const totalSets = activeWorkout.exercises.reduce(
-            (sum, ex) => sum + ex.sets.length,
+            (sum, ex) => sum + ex.sets.filter(isWorking).length,
             0,
           );
           const currentEx =
@@ -1207,6 +1198,72 @@ export const HomeView: React.FC<HomeViewProps> = ({
             </button>
           </SlidingSegmentedControl>
 
+          {/* Optional Comeback Mode (>= 10 days break) */}
+          {comebackInfo.isComeback && (
+            <button
+              type="button"
+              onClick={() => setComebackEnabled(!isComebackActive)}
+              className="w-full rounded-2xl px-3.5 py-2.5 flex items-center justify-between text-left transition-colors border border-white/[0.06]"
+              style={{
+                backgroundColor: isComebackActive
+                  ? 'rgba(var(--app-action-rgb), 0.15)'
+                  : 'rgba(0, 0, 0, 0.35)',
+              }}
+            >
+              <div className="flex items-center gap-2">
+                <Sparkles
+                  className="h-4 w-4 shrink-0"
+                  style={{ color: 'var(--app-action)' }}
+                />
+                <div>
+                  <p className="text-[13px] font-medium text-white">{m.home.comebackTitle}</p>
+                  <p className="text-[11px] text-ink-secondary">
+                    {language === 'en'
+                      ? `After ${comebackInfo.daysPaused} days off · optional`
+                      : `Nach ${comebackInfo.daysPaused} Tagen Pause · optional`}
+                  </p>
+                </div>
+              </div>
+              <span
+                className="text-[12px] font-semibold"
+                style={{ color: 'var(--app-action)' }}
+              >
+                {isComebackActive ? m.home.comebackActive : m.home.comebackOff}
+              </span>
+            </button>
+          )}
+
+          {/* Time-Aware Systemic Recovery Note (< 18h since last session, non-blocking) */}
+          {timeRecovery.kind === 'too_soon_after_session' && (
+            <div className="rounded-2xl bg-black/40 px-3.5 py-2.5 flex items-start gap-2.5">
+              <Clock className="h-4 w-4 text-status-warn shrink-0 mt-0.5" />
+              <div className="min-w-0">
+                <p className="text-[13px] font-medium text-white">{timeRecovery.headline}</p>
+                <p className="text-[11px] text-ink-secondary leading-snug mt-0.5">
+                  {timeRecovery.detail}
+                </p>
+              </div>
+            </div>
+          )}
+
+
+          {/* Primary CTA */}
+          {isRestOrDoneMode ? (
+            <button
+              type="button"
+              onClick={() => setForcePullForward(true)}
+              className="w-full h-[50px] rounded-full bg-white/[0.11] border border-white/[0.12] text-[15px] font-semibold text-white flex items-center justify-center gap-2 active:scale-[0.98] transition-transform"
+            >
+              <Play className="h-4 w-4 fill-current" />
+              {m.home.pullForward}
+            </button>
+          ) : (
+            <DockedWorkoutAction onClick={handleStart} context={localizeTemplateText(activeTemplate.code, language)}>
+              <Play className="h-4 w-4 fill-current" />
+              {m.home.startTraining}
+            </DockedWorkoutAction>
+          )}
+
           {/* Today Targets in Reach */}
           {!isRestOrDoneMode && todayMissions.length > 0 && (
             <div className="rounded-2xl bg-black/35 border border-white/[0.06] px-3.5 py-2.5 space-y-1.5">
@@ -1305,74 +1362,6 @@ export const HomeView: React.FC<HomeViewProps> = ({
             )}
           </div>
 
-          {/* Optional Comeback Mode (>= 10 days break) */}
-          {comebackInfo.isComeback && (
-            <button
-              type="button"
-              onClick={() => setComebackEnabled(!isComebackActive)}
-              className="w-full rounded-2xl px-3.5 py-2.5 flex items-center justify-between text-left transition-colors border border-white/[0.06]"
-              style={{
-                backgroundColor: isComebackActive
-                  ? 'rgba(var(--app-action-rgb), 0.15)'
-                  : 'rgba(0, 0, 0, 0.35)',
-              }}
-            >
-              <div className="flex items-center gap-2">
-                <Sparkles
-                  className="h-4 w-4 shrink-0"
-                  style={{ color: 'var(--app-action)' }}
-                />
-                <div>
-                  <p className="text-[13px] font-medium text-white">{m.home.comebackTitle}</p>
-                  <p className="text-[11px] text-ink-secondary">
-                    {language === 'en'
-                      ? `After ${comebackInfo.daysPaused} days off · optional`
-                      : `Nach ${comebackInfo.daysPaused} Tagen Pause · optional`}
-                  </p>
-                </div>
-              </div>
-              <span
-                className="text-[12px] font-semibold"
-                style={{ color: 'var(--app-action)' }}
-              >
-                {isComebackActive ? m.home.comebackActive : m.home.comebackOff}
-              </span>
-            </button>
-          )}
-
-          {/* Time-Aware Systemic Recovery Note (< 18h since last session, non-blocking) */}
-          {timeRecovery.kind === 'too_soon_after_session' && (
-            <div className="rounded-2xl bg-black/40 px-3.5 py-2.5 flex items-start gap-2.5">
-              <Clock className="h-4 w-4 text-status-warn shrink-0 mt-0.5" />
-              <div className="min-w-0">
-                <p className="text-[13px] font-medium text-white">{timeRecovery.headline}</p>
-                <p className="text-[11px] text-ink-secondary leading-snug mt-0.5">
-                  {timeRecovery.detail}
-                </p>
-              </div>
-            </div>
-          )}
-
-          {/* Primary CTA */}
-          {isRestOrDoneMode ? (
-            <button
-              type="button"
-              onClick={() => setForcePullForward(true)}
-              className="w-full h-[50px] rounded-full bg-white/[0.11] border border-white/[0.12] text-[15px] font-semibold text-white flex items-center justify-center gap-2 active:scale-[0.98] transition-transform"
-            >
-              <Play className="h-4 w-4 fill-current" />
-              {m.home.pullForward}
-            </button>
-          ) : (
-            <button
-              type="button"
-              onClick={handleStart}
-              className="w-full h-[52px] rounded-full bg-white text-[15.5px] font-semibold text-black flex items-center justify-center gap-2 shadow-[0_8px_24px_rgba(255,255,255,0.12)] active:scale-[0.98] transition-transform"
-            >
-              <Play className="h-4 w-4 fill-current" />
-              {m.home.startTraining}
-            </button>
-          )}
         </section>
       ) : null}
 
@@ -1390,17 +1379,13 @@ export const HomeView: React.FC<HomeViewProps> = ({
         </span>
         <span className="flex items-center gap-1 shrink-0">
           <span className="text-[13px] text-ink-secondary tabular-nums">
-            {todayMetric?.weightKg
-              ? `${formatWeight(todayMetric.weightKg)} kg`
-              : weightSummary.latestRawKg
-                ? `${formatWeight(weightSummary.latestRawKg)} kg`
-                : language === 'en'
-                  ? 'Log'
-                  : 'Eintragen'}
+            {hideWeight ? '•••' : weights.latest ? `${formatWeight(weights.latest.weightKg)} ${massUnit}` : language === 'en' ? 'Log' : 'Eintragen'}
           </span>
           <ChevronRight className="h-4 w-4 text-ink-secondary" />
         </span>
       </button>
+
+      <SupplementRoutine placement="home" lang={language} />
 
       {/* Körper-Check-In Sheet */}
       <ModalSheet
@@ -1415,14 +1400,11 @@ export const HomeView: React.FC<HomeViewProps> = ({
               onClick={() => setPadTarget('weight')}
               className="w-full min-h-11 flex items-center justify-between text-left active:opacity-75"
             >
-              <span className="text-[14px] text-ink-secondary">{m.home.weightToday}</span>
-              <span className="text-[16px] font-semibold text-white tabular-nums">
-                {todayMetric?.weightKg
-                  ? `${formatWeight(todayMetric.weightKg)} kg`
-                  : weightSummary.latestRawKg
-                    ? `${formatWeight(weightSummary.latestRawKg)} kg`
-                    : m.home.logValue}
+              <span className="flex flex-col gap-1 py-1">
+                <span className="text-[13px] text-ink-secondary">{language === 'en' ? 'Body weight' : 'Körpergewicht'}</span>
+                <span className="text-[15px] font-medium text-white tabular-nums">{weights.label ?? m.home.logValue}</span>
               </span>
+              <ChevronRight className="h-4 w-4 shrink-0 text-ink-secondary" />
             </button>
 
             <button
@@ -1437,15 +1419,15 @@ export const HomeView: React.FC<HomeViewProps> = ({
                 {(focusMeasure === 'waist'
                   ? todayMetric?.waistCm
                   : todayMetric?.extraMeasures?.[focusMeasure])
-                  ? `${formatWeight(
+                  ? `${numberText(
                       (focusMeasure === 'waist'
                         ? todayMetric?.waistCm
                         : todayMetric?.extraMeasures?.[focusMeasure])!,
                     )} cm`
                   : latestFocusMeasureVal
-                    ? `${formatWeight(latestFocusMeasureVal)} cm`
+                    ? `${numberText(latestFocusMeasureVal)} cm`
                     : focusMeasure === 'waist' && waistSummary.latestWaistCm
-                      ? `${formatWeight(waistSummary.latestWaistCm)} cm`
+                      ? `${numberText(waistSummary.latestWaistCm)} cm`
                       : m.home.logValue}
               </span>
             </button>
@@ -1462,9 +1444,9 @@ export const HomeView: React.FC<HomeViewProps> = ({
                 </span>
                 <span className="text-[16px] font-semibold text-white tabular-nums">
                   {todayMetric?.extraMeasures?.hip
-                    ? `${formatWeight(todayMetric.extraMeasures.hip)} cm`
+                    ? `${numberText(todayMetric.extraMeasures.hip)} cm`
                     : latestMeasureValue('hip')
-                      ? `${formatWeight(latestMeasureValue('hip')!)} cm`
+                      ? `${numberText(latestMeasureValue('hip')!)} cm`
                       : m.home.logValue}
                 </span>
               </button>
@@ -1496,9 +1478,9 @@ export const HomeView: React.FC<HomeViewProps> = ({
                     </span>
                     <span className="text-[15px] font-semibold text-white tabular-nums">
                       {todayVal
-                        ? `${formatWeight(todayVal)} cm`
+                        ? `${numberText(todayVal)} cm`
                         : latestVal
-                          ? `${formatWeight(latestVal)} cm`
+                          ? `${numberText(latestVal)} cm`
                           : m.home.logValue}
                     </span>
                   </button>
@@ -1880,7 +1862,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
                 : 'Bleiben beim Verschieben möglichst frei, oben im Planer aber jederzeit wählbar.'
             }
             onChange={(next) => {
-              void db.settings.put({ ...settings, preferredFreeWeekdays: next });
+              void db.settings.update('app', { preferredFreeWeekdays: next });
               void mirrorScheduleStateToActivePlan({ preferredFreeWeekdays: next });
             }}
           />
@@ -1931,7 +1913,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
         unitLabel={padTarget === 'weight' ? 'kg' : 'cm'}
         initialValue={
           padTarget === 'weight'
-            ? todayMetric?.weightKg ?? weightSummary.latestRawKg ?? 80
+            ? weights.latest?.weightKg ?? 80
             : padTarget
               ? (padTarget === 'waist'
                   ? todayMetric?.waistCm ?? waistSummary.latestWaistCm
