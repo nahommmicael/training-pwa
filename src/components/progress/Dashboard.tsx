@@ -1,3 +1,4 @@
+import { useTabValue } from '../../engine/navigation';
 import { useWeightData } from '../WeightProvider';
 import { saveBodyMetric } from '../../db/saveBodyMetric';
 import { calculateE1Rm } from '../../engine/progression';
@@ -402,7 +403,7 @@ export default function Dashboard({
   const [bodyTab, setBodyTab] = useState<'weight' | CircumferenceKey>('weight');
   const [padMeasure, setPadMeasure] = useState<'weight' | CircumferenceKey | null>(null);
   const close = () => open(null);
-  const [more, expand] = useState(false);
+  const [more, expand] = useTabValue<boolean>('more', false);
   const [today, setToday] = useState(() => localDay(Date.now()));
   const isDemo = previewReadOnly || forcedFemale !== undefined;
   const activeMeasures: CircumferenceKey[] =
@@ -423,7 +424,8 @@ export default function Dashboard({
     };
   }, []);
 
-  const [atlasMode, setAtlasMode] = useState<'volume' | 'recovery'>(forcedAtlasMode ?? 'volume');
+  const [atlasList, setAtlasList] = useTabValue<boolean>('atlasList', false);
+  const [atlasMode, setAtlasMode] = useTabValue<'volume' | 'recovery'>('atlasMode', forcedAtlasMode ?? 'volume');
   useEffect(() => {
     if (forcedAtlasMode) setAtlasMode(forcedAtlasMode);
   }, [forcedAtlasMode]);
@@ -922,6 +924,7 @@ export default function Dashboard({
       {/* 3D Muscle Atlas (shared CC0 male/female + Thermal Heatmap + Balance Capsule) */}
       <AtlasContext.Provider value={atlasContextValue}>
         <MuscleAtlas
+          initialList={atlasList} onListChange={setAtlasList}
           profile={profile}
           summary={summary}
           previous={previous}

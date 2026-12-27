@@ -1,3 +1,4 @@
+import { TabContext, TabMemory, useTabScroll, useEdgeBack } from './engine/navigation';
 import { PrivacyGate, useConsentLanguage } from './components/Privacy';
 import { isWorking } from './engine/setDetails';
 import { WeightProvider } from './components/WeightProvider';
@@ -387,18 +388,20 @@ function AppInner() {
     if (!hasActiveWorkout) setWorkoutMinimized(false);
   }, [hasActiveWorkout]);
 
+  const memory = useMemo(() => new TabMemory(), [progressProfile]);
+  const tabScreen = isActiveWorkoutScreen ? 'workout' : activeTab;
   const handleTabChange = useCallback(
     (tab: AppTab) => {
-      if (tab === 'training' && hasActiveWorkout) {
-        if (activeTab === 'training') {
-          setWorkoutMinimized((prev) => !prev);
-        } else {
-          setWorkoutMinimized(false);
-        }
+      if (tab === activeTab) {
+        haptics.selection();
+        scrollAppToTop(window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth');
+        return;
       }
+      const scroller = scrollContainerRef.current;
+      if (scroller) memory.save('scroll:' + tabScreen, Math.max(0, scroller.scrollTop));
       setActiveTab(tab);
     },
-    [activeTab, hasActiveWorkout],
+    [activeTab, memory, tabScreen],
   );
   const hasExistingData = logs.length > 0 || bodyMetrics.length > 0 || hasActiveWorkout;
   const onboardingDataReady =
@@ -419,10 +422,15 @@ function AppInner() {
     meta.content = isActiveWorkoutScreen ? '#08090c' : STONE_THEME_COLORS[stone];
   }, [stone, isActiveWorkoutScreen]);
 
-  // Always reset scroll position to top on tab switch or workout start/finish
+  useTabScroll(memory, showOnboarding ? 'onboarding' : tabScreen, seeded);
+  useEdgeBack(isNativeIos());
   useEffect(() => {
-    scrollAppToTop('auto');
-  }, [activeTab, hasActiveWorkout, workoutMinimized]);
+    if (!activeWorkout) return;
+    memory.save('sessionMode', 'normal');
+    memory.save('comebackEnabled', null);
+    memory.save('scroll:training', 0);
+    memory.save('scroll:workout', 0);
+  }, [memory, activeWorkout?.startedAt]);
 
   const demoPreview = useMemo(
     () =>
@@ -727,6 +735,7 @@ function AppInner() {
   return (
     <I18nProvider language={settings.language} weightUnit={settings.weightUnit}>
       <KeyboardUX />
+      <TabContext.Provider value={memory}>
       <WeightProvider profile={demoPreview || onboardingMode === 'preview' ? undefined : progressProfile ?? 'local'}>
       <div
         data-stone={stone}
@@ -1046,6 +1055,7 @@ function AppInner() {
       )}
       </div>
     </WeightProvider>
+    </TabContext.Provider>
     </I18nProvider>
   );
 }

@@ -1,3 +1,4 @@
+import { atlasNeighbors } from './data';
 import { getStrengthTierFact } from './strengthFacts';
 import { memo, useCallback, useMemo, useRef, useState } from 'react';
 import { Check, ChevronRight, Info, List, PersonStanding, Plus } from 'lucide-react';
@@ -80,9 +81,11 @@ const EQUIPMENT_ORDER: EquipmentCategory[] = [
   'barbell',
   'cable',
   'bodyweight',
+  'band',
 ];
 
 function AreaDetails({
+  onNeighbor,
   row,
   summary,
   prior,
@@ -101,6 +104,7 @@ function AreaDetails({
   onAddExerciseToTemplate,
 }: {
   row: Area;
+  onNeighbor: (id: Region) => void;
   summary: Summary;
   prior?: Area;
   close: () => void;
@@ -237,6 +241,14 @@ function AreaDetails({
             : `Letzte ${period} Tage`}{' '}
         · {dayText(row.days, lang)} {isEn ? 'as primary target' : 'als Hauptziel'}
       </small>
+
+      {atlasNeighbors[row.id]?.map(id => (
+        <button key={id} type="button" onClick={() => onNeighbor(id)}
+          className="flex items-center justify-between w-full min-h-11 text-[14px] font-medium border-t border-white/10"
+          style={{ color: 'var(--app-action)' }}>
+          <span>{regionName(id, lang)}</span><ChevronRight size={16} aria-hidden />
+        </button>
+      ))}
 
       {hasCatalog && (
         <div
@@ -754,6 +766,7 @@ function AreaDetails({
 }
 
 export function MuscleAtlas({
+  initialList = false, onListChange,
   summary,
   previous,
   period,
@@ -781,6 +794,8 @@ export function MuscleAtlas({
   summary: Summary;
   previous?: Summary;
   period: Period;
+  initialList?: boolean;
+  onListChange?: (list: boolean) => void;
   profile: number | string;
   days?: number;
   lang?: 'de' | 'en';
@@ -807,7 +822,7 @@ export function MuscleAtlas({
   onRegionSelect?: () => void;
 }) {
   const isEn = lang === 'en';
-  const [list, setList] = useState(false);
+  const [list, setList] = useState(initialList);
   const [selected, select] = useState<Region | 'info' | 'tier'>();
   const limits = bins(period, days);
   const split = balance(summary);
@@ -844,6 +859,7 @@ export function MuscleAtlas({
           aria-label={list ? (isEn ? 'Body' : 'Karte') : isEn ? 'List' : 'Liste'}
           onClick={() => {
             setList(!list);
+            onListChange?.(!list);
           }}
         >
           {list ? <PersonStanding size={16} /> : <List size={16} />}
@@ -1155,6 +1171,7 @@ export function MuscleAtlas({
         selected && (
           <AreaDetails
             key={selected}
+            onNeighbor={selectRegion}
             prior={
               previous?.hasData && !previous.gaps && !previous.unknown
                 ? previous.rows.find((r) => r.id === selected)

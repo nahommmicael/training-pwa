@@ -17,7 +17,7 @@ import {
   computeProgressionTarget,
   getReferenceBodyweightKg,
   resolveCalibrationProfile,
-  roundToStep,
+  roundDumbbell, roundToStep,
   type CalibrationProfile,
 } from './progression';
 import { advanceQueueAfterCompletion } from './schedule';
@@ -174,7 +174,7 @@ export function getHistoryForExercise(
       if (raw.exerciseId !== exerciseId) continue;
       const entry = workingEntry(raw);
       if (entry.sets.length > 0) {
-        results.push({ ...entry, finishedAt: entry.finishedAt ?? log.finishedAt });
+        results.push({ ...entry, lowSleepMode: log.lowSleepMode ?? entry.lowSleepMode, finishedAt: entry.finishedAt ?? log.finishedAt });
       }
     }
   }
@@ -229,6 +229,8 @@ export function buildActiveSetsForExercise(params: {
   if (comebackMode && historyNewestFirst.length > 0) {
     if (exercise.weightUnit === 'assisted') {
       startWeight = roundToStep(startWeight + exercise.stepKg, exercise.stepKg);
+    } else if (exercise.weightUnit === 'per_hand' && startWeight > 0) {
+      startWeight = roundDumbbell(startWeight * 0.9);
     } else if (startWeight > 0) {
       startWeight = Math.max(
         exercise.stepKg,
@@ -427,8 +429,11 @@ export async function finishActiveWorkout(params: {
 
   for (const item of active.exercises) {
     const completedSets = item.sets.filter(isLoggableSet);
+    const orderedCheckedWarmups = Object.entries(item.checkedWarmups ?? {})
+      .sort(([a], [b]) => Number(a) - Number(b))
+      .map(([, s]) => s);
     const loggedSets = [
-      ...Object.values(item.checkedWarmups ?? {}),
+      ...orderedCheckedWarmups,
       ...item.sets.filter(s => s.completed && s.reps > 0),
     ].map(asLoggedSet);
     if (!loggedSets.length) continue;

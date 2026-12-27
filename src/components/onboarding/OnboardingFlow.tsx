@@ -38,7 +38,8 @@ import {
   useI18n,
 } from '../../i18n';
 import { importFullBackup } from '../../db/backup';
-import { commitOnboardingPlan } from '../../db/onboardingCommit';
+import { equipmentFits, homeEquipmentKeys, isHomeExercise, isHomeTraining, studioEquipmentKeys } from './coachPlan';
+import { commitOnboardingPlan, persistCalibration } from '../../db/onboardingCommit';
 import { getTemplateShortCode } from '../../engine/schedule';
 import { haptics } from '../../engine/nativeBridge';
 import { scrollAppToTop } from '../../engine/scroll';
@@ -69,14 +70,15 @@ import {
   focusNotes,
   gear,
   goals,
-  guidedTemplate,
+  guidedBasePlan,
+  chooseGuidedAlternative,
+  type TemplateKey,
   kitLabels,
   loadSavedDrafts,
   machine,
   measureTypes,
   minutes,
   places,
-  planNeedsStudioGear,
   practice,
   recoveryNotice,
   requiredGear,
@@ -172,6 +174,9 @@ const LEVEL_EN: Record<string, string> = {
 };
 
 const GEAR_EN: Record<string, [string, string]> = {
+  captain_chair_leg_raise: ['Leg raise station', 'Forearm pads and a back support for leg raises.'],
+  assisted_pullup: ['Assisted pull-up', 'A counterweight supports your pull-up.'],
+  assisted_dips: ['Assisted dips', 'A counterweight supports your dips.'],
   leg_press_mid: ['Leg Press', 'Seated sled or plate machine where you push a large footplate forward.'],
   seated_leg_curl: ['Seated Leg Curl', 'Thigh pad holds your legs while you curl the roller under the seat.'],
   horizontal_chest_press: ['Chest Press Machine', 'Upright seat pushing two chest-height handles straight forward.'],
@@ -193,13 +198,25 @@ const GEAR_EN: Record<string, [string, string]> = {
   hip_abduction_machine: ['Hip Abduction Machine', 'Seated machine pressing pads outward for outer glutes.'],
 };
 
+const EQUIPMENT_LABELS_EN: Record<string, string> = {
+  'Körpergewicht': 'Bodyweight', 'Matte / Körpergewicht': 'Mat / bodyweight', 'Widerstandsband': 'Resistance band',
+  'Kurzhanteln': 'Dumbbells', 'Kabelzug': 'Cable station', 'Kurzhanteln und Schrägbank': 'Dumbbells and incline bench',
+  'Kurzhanteln und Scott-Bank': 'Dumbbells and preacher bench', 'Langhantel und Bank': 'Barbell and bench',
+  'Langhantel und Rack': 'Barbell and rack', 'Langhantel': 'Barbell', 'SZ-Stange': 'EZ bar',
+  'Stufe / Körpergewicht': 'Step / bodyweight', 'Bank / Körpergewicht': 'Bench / bodyweight',
+  'Kurzhantel und Bank': 'Dumbbell and bench', 'Klimmzugstange': 'Pull-up bar', 'Rückenstrecker-Bank': 'Back extension bench',
+  'Multipresse': 'Smith machine', 'Brustpresse': 'Chest press', 'Beinstrecker': 'Leg extension',
+  'Schulterpresse': 'Shoulder press', 'Abduktoren-Maschine': 'Hip abduction machine', 'Adduktoren-Maschine': 'Hip adduction machine',
+  'Butterfly-Maschine': 'Pec deck', 'Reverse-Butterfly': 'Reverse pec deck', 'SZ-Stange / Scott-Bank': 'EZ bar / preacher bench',
+};
+for (const [key, label] of Object.entries(gear)) if (GEAR_EN[key]) EQUIPMENT_LABELS_EN[label[0]] = GEAR_EN[key][0];
+
 function translateIssue(issue: string, isEn: boolean): string {
   if (!issue || !isEn) return issue;
   if (issue === 'Wähle deinen Trainingsort.') return 'Choose where you train.';
   if (issue === 'Bestätige bitte die Termine im Studio.') return 'Confirm whether all sessions happen at the gym.';
   if (issue === 'Wie oft möchtest du trainieren?') return 'Choose how many days per week you want to train.';
-  if (issue.startsWith('Für Zuhause-Vorlagen')) return 'Our guided home templates use 3 days per week. Alternatively, build a custom plan.';
-  if (issue.startsWith('Wir können derzeit zwei bis sechs')) return 'Guided gym plans support 2 to 6 days per week.';
+  if (issue === 'Wähle zwei bis sechs Trainingstage.') return 'Choose 2 to 6 training days.';
   if (issue === 'Angaben prüfen') return 'Check your selected days.';
   const mDays = issue.match(/^Wähle genau (\d+) Tage/);
   if (mDays) return `Select exactly ${mDays[1]} days, or leave day selection open.`;
@@ -436,6 +453,7 @@ export const OnboardingFlow: React.FC<OnboardingFlowProps> = ({
     }
     return loadSavedDrafts();
   });
+  const [alternativeOrigin, setAlternativeOrigin] = useState<OnboardingDraft | null>(null);
   const [history, setHistory] = useState<RouteEntry[]>(() =>
     canDismiss && !previewMode
       ? [{ screen: 'week', kind: 'guided' }]
@@ -490,16 +508,28 @@ export const OnboardingFlow: React.FC<OnboardingFlowProps> = ({
       if (curr.place !== updated.place) {
         updated.studio = '';
       }
-      if (current.kind === 'guided') {
-        const { changes } = evaluateDraft(updated);
-        updated.swaps = Object.fromEntries(changes.map((c) => [c.key, c.to]));
+      if (current.kind === 'guided' && (curr.goal !== updated.goal || curr.frequency !== updated.frequency || curr.place !== updated.place || curr.studio !== updated.studio)) {
+        updated.preferredTemplate = undefined;
+        updated.swaps = {};
       }
       return { ...prev, [current.kind]: updated };
     });
   };
 
+  const saveForm = async (form: BodyForm) => {
+    if (previewMode) return true;
+    try {
+      await persistCalibration(form);
+      return true;
+    } catch {
+      setErrorMsg(isEn ? 'Could not save your selection. Please retry.' : 'Auswahl nicht gespeichert. Bitte erneut versuchen.');
+      return false;
+    }
+  };
+
   const setGlobalBodyForm = (bodyForm: BodyForm) => {
     if (d.bodyForm === bodyForm) return;
+    void saveForm(bodyForm);
     haptics.detent();
     setDrafts((prev) => {
       const next = { ...prev };
@@ -526,23 +556,31 @@ export const OnboardingFlow: React.FC<OnboardingFlowProps> = ({
     });
   };
 
+  const showReveal = async () => {
+    if (saving) return;
+    setSaving(true);
+    if (await saveForm(d.bodyForm)) go('reveal');
+    setSaving(false);
+  };
+
   const back = () => {
     setErrorMsg(null);
     setHistory((prev) => (prev.length > 1 ? prev.slice(0, -1) : prev));
   };
 
-  const goFreeFromHome = () => {
-    const guided = drafts.guided;
-    setDrafts((prev) => ({
-      ...prev,
-      free: {
-        ...prev.free,
-        kit: [...new Set([...prev.free.kit, ...guided.kit])],
-        days: guided.days.length ? [...guided.days] : prev.free.days,
-        frequency: guided.frequency || prev.free.frequency || 2,
-      },
-    }));
-    go('edit', 'free');
+  const selectGuidedAlternative = (key: TemplateKey) => {
+    haptics.detent();
+    setAlternativeOrigin(drafts.guided);
+    setDrafts((prev) => ({ ...prev, guided: chooseGuidedAlternative(prev.guided, key) }));
+    scrollAppToTop();
+  };
+
+  const restoreGuidedRecommendation = () => {
+    if (!alternativeOrigin) return;
+    haptics.detent();
+    setDrafts((prev) => ({ ...prev, guided: alternativeOrigin }));
+    setAlternativeOrigin(null);
+    scrollAppToTop();
   };
 
   const handleApplyPlan = async () => {
@@ -789,8 +827,10 @@ export const OnboardingFlow: React.FC<OnboardingFlowProps> = ({
           {!isFirstScreen ? (
             <button
               type="button"
+              data-edge-back={current.screen}
+              disabled={!!sheet || saving}
               onClick={back}
-              className="inline-flex items-center gap-1 rounded-full px-3 py-1.5 -ml-2 text-[14px] font-medium text-white/90 hover:bg-white/[0.06] active:scale-95 transition"
+              className="inline-flex min-h-11 items-center gap-1 rounded-full px-3 py-1.5 -ml-2 text-[14px] font-medium text-white/90 hover:bg-white/[0.06] active:scale-95 transition"
             >
               <ChevronLeft className="h-4 w-4" />
               {m.common.back}
@@ -837,8 +877,8 @@ export const OnboardingFlow: React.FC<OnboardingFlowProps> = ({
           ) : current.screen === 'style' ? (
             <button
               type="button"
-              onClick={() => go('welcome')}
-              className="text-[13px] font-medium text-ink-secondary hover:text-white px-2 py-1 active:scale-95 transition"
+              disabled={saving} onClick={showReveal}
+              className="min-h-11 text-[13px] font-medium text-ink-secondary hover:text-white px-2 py-1 active:scale-95 transition"
             >
               {m.common.skip}
             </button>
@@ -954,7 +994,7 @@ export const OnboardingFlow: React.FC<OnboardingFlowProps> = ({
                         key={form}
                         type="button"
                         aria-pressed={active}
-                        onClick={() => setGlobalBodyForm(form)}
+                        disabled={saving} onClick={() => setGlobalBodyForm(form)}
                         className="relative z-10 min-h-11 rounded-full text-[13px] font-semibold transition-colors active:scale-95"
                         style={{
                           color: active ? '#0b0c0f' : 'rgba(255, 255, 255, 0.72)',
@@ -974,21 +1014,13 @@ export const OnboardingFlow: React.FC<OnboardingFlowProps> = ({
             <div className="space-y-1.5 pt-0.5">
               <button
                 type="button"
-                onClick={() => go('reveal')}
+                disabled={saving} onClick={showReveal}
                 className="w-full h-[52px] rounded-full bg-white text-black text-[16px] font-semibold flex items-center justify-center gap-2 shadow-[0_10px_30px_rgba(0,0,0,0.35)] active:scale-[0.985] transition"
               >
                 {m.common.next}
                 <ArrowRight className="h-5 w-5" />
               </button>
-              <button
-                type="button"
-                onClick={() => go('welcome')}
-                className="w-full py-1.5 text-[13px] font-medium text-ink-secondary hover:text-white transition"
-              >
-                {isEn
-                  ? `Skip with ${stoneLabels[stone]}`
-                  : `Mit ${stoneLabels[stone]} überspringen`}
-              </button>
+
             </div>
           </div>
         )}
@@ -1105,10 +1137,7 @@ export const OnboardingFlow: React.FC<OnboardingFlowProps> = ({
             isPlanSwitch={canDismiss && !previewMode}
             hasExistingData={hasExistingData}
             onNext={() => {
-              const home = d.place === places[1] || d.studio === 'Nein';
-              if (home && d.frequency !== 3) {
-                goFreeFromHome();
-              } else if (isCorrection) {
+              if (isCorrection) {
                 back();
               } else {
                 go('past');
@@ -1130,12 +1159,7 @@ export const OnboardingFlow: React.FC<OnboardingFlowProps> = ({
                 back();
                 return;
               }
-              const effectivePlace =
-                d.place === places[2] && d.studio === 'Nein' ? places[1] : d.place;
-              const nextPlan = buildTemplatePlan(
-                guidedTemplate(d.frequency, d.goal, effectivePlace),
-              );
-              if (planNeedsStudioGear(nextPlan)) {
+              if (!isHomeTraining(d)) {
                 go('gear');
               } else {
                 go('result');
@@ -1154,7 +1178,7 @@ export const OnboardingFlow: React.FC<OnboardingFlowProps> = ({
             correction={isCorrection}
             onOpenDevice={(id) => setSheet({ type: 'device', id })}
             onNext={() => {
-              if (evaluated.conflicts.length > 0) go('replacement');
+              if (evaluated.pendingConflicts.length > 0) go('replacement');
               else if (isCorrection) back();
               else go('result');
             }}
@@ -1187,7 +1211,7 @@ export const OnboardingFlow: React.FC<OnboardingFlowProps> = ({
             onEditWeek={() => go('week')}
             onEditPast={() => go('past')}
             onEditGear={() => go('gear')}
-            onContinue={() => go(evaluated.conflicts.length ? 'replacement' : 'result')}
+            onContinue={() => go(evaluated.pendingConflicts.length ? 'replacement' : 'result')}
             onTemplates={() => go('templates')}
             onFree={() => go('edit', 'free')}
           />
@@ -1296,9 +1320,10 @@ export const OnboardingFlow: React.FC<OnboardingFlowProps> = ({
             hasExistingData={hasExistingData}
             saving={saving}
             equipmentText={equipmentSummaryText(evaluated.plan)}
-            patch={patch}
             onOpenLook={onOpenLook}
             onApply={handleApplyPlan}
+            onAlternative={selectGuidedAlternative}
+            onRestoreRecommendation={alternativeOrigin && d.preferredTemplate ? restoreGuidedRecommendation : undefined}
             onEdit={() => go('edit')}
             onSummary={() => go('summary')}
             onTemplates={() => go('templates')}
@@ -1336,7 +1361,7 @@ export const OnboardingFlow: React.FC<OnboardingFlowProps> = ({
           patch={patch}
           onSwitchDevice={(nextId) => setSheet({ type: 'device', id: nextId })}
           onClose={() => {
-            const needsSwap = evaluated.conflicts.some(
+            const needsSwap = evaluated.pendingConflicts.some(
               (c) => !c.unknown && machine(c.id) === sheet.id,
             );
             setSheet(null);
@@ -1510,15 +1535,7 @@ function WeekdayPicker({
   const { language } = useI18n();
   const isEn = language === 'en';
   const proposed = d.frequency > 0 ? examples[Math.min(6, d.frequency - 1)] : undefined;
-  const note =
-    d.days.length >= 2
-      ? recoveryNotice(
-          d.days,
-          d.kind === 'guided' && (d.place === places[1] || d.studio === 'Nein')
-            ? 'free'
-            : d.kind,
-        )
-      : null;
+  const note = d.days.length >= 2 ? recoveryNotice(d.days, d.kind) : null;
 
   return (
     <section className="space-y-2.5">
@@ -1615,10 +1632,15 @@ function WeekdayPicker({
 function ExtraKitSection({
   d,
   patch,
+  homeOnly = false,
 }: {
   d: OnboardingDraft;
   patch: (u: Partial<OnboardingDraft>) => void;
+  homeOnly?: boolean;
 }) {
+  const { language } = useI18n();
+  const isEn = language === 'en';
+  const homeLabels: Record<string, string> = { dumbbells: 'Dumbbells', bands: 'Resistance bands', bench: 'Bench', pullup: 'Pull-up bar', barbell: 'Barbell', rack: 'Rack' };
   const [name, setName] = useState('');
   const trimmed = name.trim().slice(0, 72);
 
@@ -1642,11 +1664,18 @@ function ExtraKitSection({
         }}
       >
         {active ? <Check className="h-3.5 w-3.5" /> : <Plus className="h-3.5 w-3.5" />}
-        {Object.hasOwn(kitLabels, key) ? kitLabels[key] : key}
+        {isEn && homeOnly ? homeLabels[key] : Object.hasOwn(kitLabels, key) ? kitLabels[key] : key}
       </button>
     );
   };
 
+  if (homeOnly) return (
+    <section className="space-y-2.5">
+      <h3 className="text-[14px] font-semibold text-white">{isEn ? 'Equipment at home' : 'Ausstattung zu Hause'}</h3>
+      <div className="flex flex-wrap gap-1.5">{homeEquipmentKeys.map(renderChip)}</div>
+      <p className="text-[12px] text-ink-secondary">{isEn ? 'Bodyweight is always included. Select any equipment you have.' : 'Körpergewicht ist immer dabei. Wähle die Geräte, die dir zur Verfügung stehen.'}</p>
+    </section>
+  );
   return (
     <div className="space-y-4">
       {extraGearGroups.map((group) => (
@@ -1748,12 +1777,7 @@ function WeekStep({
   const { language } = useI18n();
   const isEn = language === 'en';
   const issue = translateIssue(rawIssue, isEn);
-  const home = d.place === places[1] || d.studio === 'Nein';
-  const homeGuidedReady = home && d.frequency === 3 && !rawIssue;
-  const unsupported =
-    (home && d.frequency !== 3) ||
-    (!home && d.frequency > 0 && ![2, 3, 4].includes(d.frequency)) ||
-    d.duration === 30;
+  const home = isHomeTraining(d);
 
   return (
     <div className="space-y-4 pb-6">
@@ -1774,8 +1798,8 @@ function WeekStep({
                 ? 'Your workout history, records, and saved working weights carry over automatically.'
                 : 'Dein Verlauf, deine Rekorde und gespeicherten Arbeitsgewichte bleiben erhalten.'
               : isEn
-                ? 'Gym: 2–6 days. Home: 3-day guided template or custom schedule.'
-                : 'Studio: 2–6 Tage. Zuhause: 3 Tage mit geprüfter Vorlage oder frei planen.'}
+                ? 'Train at home or at the gym, 2–6 days a week.'
+                : 'Trainiere zu Hause oder im Studio, zwei bis sechs Tage pro Woche.'}
           </p>
         </div>
 
@@ -1834,9 +1858,9 @@ function WeekStep({
             {isEn ? 'How many days per week?' : 'Wie oft pro Woche?'}
           </h3>
           <ChoiceGrid
-            items={[1, 2, 3, 4, 5, 6] as const}
+            items={[2, 3, 4, 5, 6] as const}
             value={d.frequency || ''}
-            format={(n) => (n === 6 ? '6+' : String(n))}
+            format={(n) => String(n)}
             onChange={(frequency) => patch({ frequency })}
           />
         </section>
@@ -1853,6 +1877,7 @@ function WeekStep({
           />
         </section>
 
+        {home && <ExtraKitSection d={d} patch={patch} homeOnly />}
         <WeekdayPicker d={d} patch={patch} />
 
         <PreferredFreeDaysDetails
@@ -1870,45 +1895,17 @@ function WeekStep({
         />
       </div>
 
-      {home && d.frequency !== 3 ? (
-        <div className="apple-surface rounded-[22px] p-4 space-y-4">
-          <p className="text-[13px] leading-relaxed text-ink-secondary">
-            {isEn
-              ? 'Our guided home templates are built for 3 days per week. Alternatively, select your home equipment below and build a custom plan.'
-              : 'Für zu Hause haben wir geprüfte 3-Tage-Vorlagen. Alternativ wählst du hier deine Ausstattung und erstellst einen eigenen Plan.'}
-          </p>
-          <ExtraKitSection d={d} patch={patch} />
-        </div>
-      ) : home && issue ? (
-        <p className="rounded-2xl border border-white/[0.08] bg-white/[0.04] px-3.5 py-2.5 text-[13px] text-status-warn/90">
-          {issue}
-        </p>
-      ) : homeGuidedReady ? (
-        <p className="rounded-2xl border border-white/[0.08] bg-white/[0.04] px-3.5 py-2.5 text-[13px] text-ink-secondary">
-          {isEn
-            ? 'We have 2 proven home templates (Full Body & Glutes/Core), no gym machines needed.'
-            : 'Für zu Hause haben wir 2 geprüfte Vorlagen (Ganzkörper & Glutes/Core), ganz ohne Studio-Geräte.'}
-        </p>
-      ) : (
-        (unsupported || d.days.length > 0) &&
-        issue && (
-          <p className="rounded-2xl border border-white/[0.08] bg-white/[0.04] px-3.5 py-2.5 text-[13px] text-status-warn/90">
-            {issue}
-          </p>
-        )
+      {issue && d.days.length > 0 && (
+        <p className="rounded-2xl border border-white/[0.08] bg-white/[0.04] px-3.5 py-2.5 text-[13px] text-status-warn/90">{issue}</p>
       )}
 
       <button
         type="button"
-        disabled={home && d.frequency === 3 ? Boolean(rawIssue) : !home && Boolean(rawIssue)}
+        disabled={Boolean(rawIssue)}
         onClick={onNext}
         className="w-full h-[52px] rounded-full bg-white text-black text-[16px] font-semibold disabled:opacity-35 active:scale-[0.985] transition"
       >
-        {home && d.frequency !== 3
-          ? isEn
-            ? 'Build custom plan'
-            : 'Frei planen'
-          : correction
+        {correction
             ? isEn
               ? 'Done'
               : 'Fertig'
@@ -1917,7 +1914,7 @@ function WeekStep({
               : 'Weiter'}
       </button>
 
-      {(!home || d.frequency === 3) && !isPlanSwitch && (
+      {!isPlanSwitch && (
         <AltPathLinks onTemplates={onTemplates} onFree={onFree} />
       )}
     </div>
@@ -2015,10 +2012,9 @@ function GearStep({
 }) {
   const { m, language } = useI18n();
   const isEn = language === 'en';
-  const effectivePlace = d.place === places[2] && d.studio === 'Nein' ? places[1] : d.place;
-  const templatePlan = buildTemplatePlan(guidedTemplate(d.frequency, d.goal, effectivePlace));
+  const templatePlan = guidedBasePlan(d);
   const templateKeysForGear = requiredStudioGear(templatePlan);
-  const { conflicts } = evaluateDraft(d);
+  const { pendingConflicts: conflicts } = evaluateDraft(d);
 
   // Opt-out principle: automatically seed all required plan machines as available on entry
   useEffect(() => {
@@ -2034,30 +2030,6 @@ function GearStep({
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [templateKeysForGear.join('|')]);
-
-  if (templateKeysForGear.length === 0) {
-    return (
-      <div className="space-y-4 pb-6">
-        <div>
-          <h1 className="text-[28px] font-bold tracking-tight text-white">
-            {isEn ? 'No gym machines required' : 'Keine Studio-Geräte nötig'}
-          </h1>
-          <p className="text-[14px] text-ink-secondary mt-1">
-            {isEn
-              ? 'Your selected plan works entirely with a mat, bodyweight, or dumbbells.'
-              : 'Dein gewählter Plan funktioniert komplett mit Matte, Körpergewicht oder Kurzhanteln.'}
-          </p>
-        </div>
-        <button
-          type="button"
-          onClick={onNext}
-          className="w-full h-[52px] rounded-full bg-white text-black text-[16px] font-semibold active:scale-[0.985] transition"
-        >
-          {correction ? m.common.done : isEn ? 'View plan' : 'Plan ansehen'}
-        </button>
-      </div>
-    );
-  }
 
   const slotIdsForDevice = (devKey: string) =>
     templatePlan.units
@@ -2075,16 +2047,43 @@ function GearStep({
         </h1>
         <p className="text-[14px] text-ink-secondary mt-1">
           {isEn
-            ? 'All stations are active by default. Tap any card to swap it in one tap or decide later.'
-            : 'Alle Geräte sind aktiv. Tippe auf eine Karte, um sie direkt zu tauschen oder später zu klären.'}
+            ? 'All preselected. Tap a station to swap it or check later.'
+            : 'Alle vorausgewählt. Tippe zum Tauschen oder späteren Klären.'}
         </p>
       </div>
+
+      <section className="apple-surface rounded-[20px] p-4 space-y-2.5">
+        <h3 className="text-[14px] font-semibold text-white">{isEn ? 'Available equipment' : 'Verfügbare Ausstattung'}</h3>
+        <div className="flex flex-wrap gap-1.5">
+          {studioEquipmentKeys.map((key) => {
+            const labels: Record<string, [string, string]> = {
+              machine: ['Studio-Geräte', 'Machines'], cable: ['Kabelzug', 'Cable'], dumbbells: ['Kurzhanteln', 'Dumbbells'],
+              barbell: ['Langhantel', 'Barbell'], bench: ['Hantelbank', 'Bench'], rack: ['Rack', 'Rack'], pullup: ['Klimmzugstange', 'Pull-up bar'],
+            };
+            const active = !['Fehlt', 'Passt für mich nicht'].includes(d.available[key]);
+            return (
+              <button key={key} type="button" aria-pressed={active} onClick={() => {
+                haptics.detent(); patch({ available: { ...d.available, [key]: active ? 'Fehlt' : 'Vorhanden' } });
+              }} className={`h-9 rounded-full px-3 inline-flex items-center gap-1.5 text-[12.5px] font-medium border transition active:scale-95 ${active ? 'bg-white/[0.09] border-white/[0.15] text-white' : 'bg-white/[0.025] border-white/[0.06] text-ink-secondary'}`}>
+                {active ? <Check className="h-3.5 w-3.5" style={{ color: 'var(--app-action)' }} /> : <Plus className="h-3.5 w-3.5" />}
+                {labels[key][isEn ? 1 : 0]}
+              </button>
+            );
+          })}
+        </div>
+      </section>
 
       <div className="grid grid-cols-2 gap-2.5">
         {templateKeysForGear.map((key) => {
           const matchingSlots = slotIdsForDevice(key);
           const isSwapped = matchingSlots.some((sid) => Boolean(d.swaps[sid]));
-          const isLater = d.available[key] === 'Unsicher';
+          const status = d.available[key];
+          const later = status === 'Unsicher';
+          const missing = !isSwapped && !equipmentFits(d, key);
+          const Icon = later || missing ? Minus : isSwapped ? ArrowLeftRight : Check;
+          const label = later ? (isEn ? 'Check later' : 'Später klären')
+            : missing ? (isEn ? 'Missing' : 'Fehlt') : isSwapped ? (isEn ? 'Swapped' : 'Getauscht')
+              : (isEn ? 'Selected' : 'Aktiv');
           return (
             <button
               key={key}
@@ -2095,34 +2094,12 @@ function GearStep({
               }}
               className="apple-surface rounded-[20px] p-2.5 text-left flex flex-col gap-2 active:scale-[0.97] transition-transform border border-white/[0.08]"
             >
-              <div className="relative">
+              <div className="relative w-full">
                 <MachineDiagram id={key} compact />
-                {(isSwapped || isLater) && (
-                  <span
-                    className="absolute top-1.5 right-1.5 rounded-full px-2 py-0.5 text-[10px] font-semibold tracking-tight backdrop-blur-md"
-                    style={
-                      isSwapped
-                        ? {
-                            backgroundColor: 'rgba(var(--app-action-rgb, 126, 178, 232), 0.24)',
-                            color: '#ffffff',
-                            border: '1px solid rgba(var(--app-action-rgb, 126, 178, 232), 0.48)',
-                          }
-                        : {
-                            backgroundColor: 'rgba(255, 255, 255, 0.14)',
-                            color: 'rgba(255, 255, 255, 0.85)',
-                            border: '1px solid rgba(255, 255, 255, 0.16)',
-                          }
-                    }
-                  >
-                    {isSwapped
-                      ? isEn
-                        ? 'Swapped'
-                        : 'Getauscht'
-                      : isEn
-                        ? 'Check later'
-                        : 'Später klären'}
-                  </span>
-                )}
+                <span className="absolute right-2 top-1.5 inline-flex items-center gap-1 text-[11px] font-medium"
+                  style={{ color: later || missing ? 'rgba(255,255,255,.7)' : isSwapped ? '#fff' : 'var(--app-action)' }}>
+                  <Icon size={13} strokeWidth={2} aria-hidden />{label}
+                </span>
               </div>
               <span className="px-0.5 pb-0.5 text-[13px] font-medium text-white leading-snug line-clamp-2">
                 {isEn ? (GEAR_EN[key]?.[0] ?? gear[key][0]) : gear[key][0]}
@@ -2172,7 +2149,7 @@ function ReplacementStep({
   onTemplates: () => void;
   onFree: () => void;
 }) {
-  const { conflicts, changes, issue } = evaluated;
+  const { pendingConflicts: conflicts, changes, issue } = evaluated;
   const known = conflicts.filter((c) => !c.unknown);
   const grouped = known.filter((c, i) => known.findIndex((x) => x.id === c.id) === i);
   const hasUnknown = conflicts.some((c) => c.unknown);
@@ -2301,14 +2278,10 @@ function SummaryStep({
 }) {
   const { m, language } = useI18n();
   const isEn = language === 'en';
-  const { conflicts } = evaluated;
+  const { pendingConflicts: conflicts } = evaluated;
   const rawProblem = weekProblem(d);
   const problem = translateIssue(rawProblem, isEn);
-  const effectivePlace = d.place === places[2] && d.studio === 'Nein' ? places[1] : d.place;
-  const devices = requiredStudioGear(
-    buildTemplatePlan(guidedTemplate(d.frequency, d.goal, effectivePlace)),
-  );
-  const openDevices = devices.filter((k) => !d.available[k]);
+  const devices = requiredStudioGear(guidedBasePlan(d));
   const proposed = d.frequency > 0 ? examples[Math.min(6, d.frequency - 1)] : undefined;
   const expIdx = (practice as readonly string[]).indexOf(d.experience);
   const expShort = isEn
@@ -2323,12 +2296,12 @@ function SummaryStep({
     },
     {
       title: isEn ? 'Per week' : 'Pro Woche',
-      info: d.frequency === 6 ? '6+' : d.frequency ? `${d.frequency}×` : isEn ? 'Open' : 'Offen',
+      info: d.frequency ? `${d.frequency}×` : isEn ? 'Open' : 'Offen',
       onClick: onEditWeek,
     },
     {
       title: isEn ? 'Days' : 'Tage',
-      info: formatDayList(d.days, isEn) || (isEn ? 'Open' : 'Offen'),
+      info: formatDayList(evaluated.plan.days, isEn) || (isEn ? 'Open' : 'Offen'),
       onClick: onEditWeek,
     },
     {
@@ -2355,20 +2328,12 @@ function SummaryStep({
     },
   ];
 
-  if (!rawProblem && devices.length > 0) {
+  if (!rawProblem && isHomeTraining(d)) {
+    summaryRows.push({ title: isEn ? 'Equipment' : 'Ausstattung', info: d.kit.length ? `${d.kit.length} ${isEn ? 'selected' : 'ausgewählt'}` : isEn ? 'Bodyweight' : 'Körpergewicht', onClick: onEditWeek });
+  } else if (!rawProblem && devices.length > 0) {
     summaryRows.push({
       title: isEn ? 'Equipment' : 'Ausstattung',
-      info: openDevices.length
-        ? isEn
-          ? `${openDevices.length} open`
-          : `${openDevices.length} offen`
-        : conflicts.some((c) => !c.unknown)
-          ? isEn
-            ? 'Swap needed'
-            : 'Anpassung nötig'
-          : isEn
-            ? `${devices.length} checked`
-            : `${devices.length} Geräte geprüft`,
+      info: isEn ? `${devices.length} stations` : `${devices.length} Stationen`,
       onClick: onEditGear,
     });
   }
@@ -2407,7 +2372,7 @@ function SummaryStep({
           onClick={() => { haptics.detent(); patch({ days: [...proposed] }); }}
           className="w-full h-11 rounded-full border border-white/[0.12] bg-white/[0.06] text-[14px] font-semibold text-white"
         >
-          Vorschlag bestätigen · {dayText(proposed)}
+          {isEn ? `Use ${formatDayList(proposed, true)}` : `Vorschlag bestätigen · ${dayText(proposed)}`}
         </button>
       )}
 
@@ -2417,11 +2382,7 @@ function SummaryStep({
         </p>
       ) : !d.experience ? (
         <p className="rounded-2xl border border-white/[0.08] bg-white/[0.04] px-3.5 py-2.5 text-[13px] text-status-warn/90">
-          Wähle unter „Erfahrung“, wie du zuletzt trainiert hast.
-        </p>
-      ) : openDevices.length > 0 ? (
-        <p className="rounded-2xl border border-white/[0.08] bg-white/[0.04] px-3.5 py-2.5 text-[13px] text-status-warn/90">
-          Noch offen: {openDevices.map((k) => gear[k][0]).join(', ')}
+          {isEn ? 'Choose your training experience.' : 'Wähle unter „Erfahrung“, wie du zuletzt trainiert hast.'}
         </p>
       ) : (
         conflicts.length > 0 && (
@@ -2433,7 +2394,7 @@ function SummaryStep({
 
       <button
         type="button"
-        disabled={Boolean(rawProblem) || !d.days.length || !d.experience || openDevices.length > 0}
+        disabled={Boolean(rawProblem) || !d.experience}
         onClick={onContinue}
         className="w-full h-[52px] rounded-full bg-white text-black text-[16px] font-semibold disabled:opacity-35 active:scale-[0.985] transition"
       >
@@ -2584,9 +2545,10 @@ function ResultStep({
   stone,
   hasExistingData,
   saving,
-  patch,
   onOpenLook,
   onApply,
+  onAlternative,
+  onRestoreRecommendation,
   onEdit,
   onSummary,
   onTemplates,
@@ -2600,9 +2562,10 @@ function ResultStep({
   hasExistingData: boolean;
   saving: boolean;
   equipmentText: string;
-  patch: (u: Partial<OnboardingDraft>) => void;
   onOpenLook: () => void;
   onApply: () => void;
+  onAlternative: (key: TemplateKey) => void;
+  onRestoreRecommendation?: () => void;
   onEdit: () => void;
   onSummary: () => void;
   onTemplates: () => void;
@@ -2612,16 +2575,22 @@ function ResultStep({
 }) {
   const { language } = useI18n();
   const isEn = language === 'en';
-  const { plan, issue: rawIssue, ready, conflicts, changes, caution, fallback, recommended, resolvedKind } = evaluated;
+  const { plan, issue: rawIssue, ready, pendingConflicts: conflicts, changes, caution, recommended, resolvedKind, recommendationSource, curatedAlternatives } = evaluated;
   const issue = translateIssue(rawIssue, isEn);
   const guided = d.kind === 'guided';
   const free = d.kind === 'free';
   const unit = plan.units[0];
-  const upcomingDates = upcomingPreviewDates(plan.days, plan.days.length);
-  const equipmentItems = equipmentItemsForPlan(plan);
+  const sessionMinutes = plan.units.map((entry) => entry.estimatedMinutes);
+  const shortest = Math.min(...sessionMinutes);
+  const longest = Math.max(...sessionMinutes);
+  const timeRange = shortest === longest ? String(shortest) : `${shortest}–${longest}`;
+  const upcomingDates = upcomingPreviewDates(plan.days, plan.days.length, isEn ? 'en-US' : 'de-DE');
+  const equipmentItems = equipmentItemsForPlan(plan).map((label) => isEn ? (EQUIPMENT_LABELS_EN[label] ?? label) : label);
+  const goalIndex = (goals as readonly string[]).indexOf(d.goal);
+  const goalShort = (isEn ? ['Strength & fitness', 'Muscle growth', 'V-taper', 'Glute focus'] : ['Kraft & Fitness', 'Muskelaufbau', 'V-Form', 'Gesäßfokus'])[goalIndex];
   const displayPlanName =
     isEn && resolvedKind !== 'free' && !d.names.plan
-      ? (TEMPLATES_EN[resolvedKind]?.[0] ?? plan.name)
+      ? (TEMPLATES_EN[resolvedKind]?.[0] ?? localizeTemplateText(plan.name, 'en'))
       : plan.name;
 
   return (
@@ -2630,9 +2599,9 @@ function ResultStep({
         <div className="text-[11px] font-semibold uppercase tracking-wider text-white/65">
           {guided
             ? recommended
-              ? isEn
-                ? 'Recommended for you'
-                : 'Deine Empfehlung'
+              ? recommendationSource === 'synthesized'
+                ? isEn ? 'Tailored to your week' : 'Auf deine Tage abgestimmt'
+                : isEn ? 'Recommended for you' : 'Deine Empfehlung'
               : isEn
                 ? 'Personal draft'
                 : 'Persönlicher Entwurf'
@@ -2650,7 +2619,7 @@ function ResultStep({
         </h1>
         <p className="text-[14px] text-ink-secondary">
           {plan.days.length}× {isEn ? 'per week' : 'pro Woche'} ·{' '}
-          {d.kind === 'split'
+          {guided ? `~${timeRange} ${isEn ? 'min' : 'Min.'}` : d.kind === 'split'
             ? isEn
               ? '~45–85 min'
               : 'ca. 45–85 Min.'
@@ -2660,27 +2629,21 @@ function ResultStep({
         </p>
       </div>
 
+      {guided && !rawIssue && (
+        <p className="text-[13px] leading-relaxed text-ink-secondary px-1">
+          {isEn
+            ? `${plan.units.length} days · ${isHomeTraining(d) ? 'Home' : 'Gym'} · ${goalShort}`
+            : `${plan.units.length} Tage · ${isHomeTraining(d) ? 'Zuhause' : 'Studio'} · ${goalShort}`}
+        </p>
+      )}
+      {guided && isHomeTraining(d) && !d.kit.some((key) => ['dumbbells', 'bands', 'pullup', 'barbell'].includes(key)) && (
+        <p className="text-[12px] text-ink-secondary px-1">{isEn ? 'Back exercises use unloaded movements. A band or pull-up bar expands your pulling options.' : 'Rückenübungen erfolgen ohne Zusatzlast. Ein Band oder eine Klimmzugstange erweitert deine Zugmöglichkeiten.'}</p>
+      )}
+
       {issue && (
         <p className="rounded-2xl border border-status-warn/25 bg-status-warn/10 px-3.5 py-2.5 text-[13px] text-status-warn">
           {issue}
         </p>
-      )}
-
-      {fallback && (
-        <div className="apple-surface rounded-[20px] p-4 space-y-2.5">
-          <h3 className="text-[15px] font-semibold text-white">Basis statt Aufbau</h3>
-          <p className="text-[13px] text-ink-secondary">
-            Für Aufbau brauchst du bis zu {d.frequency === 2 ? 55 : 50} Minuten. Mit der Basis
-            schaffst du alle fünf Übungen in 25–45 Minuten.
-          </p>
-          <button
-            type="button"
-            onClick={() => { haptics.detent(); patch({ basis: !d.basis }); }}
-            className="w-full h-10 rounded-full border border-white/[0.12] bg-white/[0.06] text-[13px] font-semibold text-white"
-          >
-            {d.basis ? 'Basis bestätigt ✓' : 'Basis verwenden'}
-          </button>
-        </div>
       )}
 
       {conflicts.length > 0 && (
@@ -2716,19 +2679,19 @@ function ResultStep({
       )}
 
       {changes.length > 0 && (
-        <section className="apple-surface rounded-[20px] p-4 space-y-2">
-          <h3 className="text-[13px] font-semibold text-white">Deine Anpassungen</h3>
-          {changes.map((c) => (
-            <div key={c.key} className="text-[13px]">
-              <strong className="text-white">
-                {c.key} · {exercise(c.to).name}
-              </strong>
-              <span className="block text-[12px] text-ink-secondary">
-                Statt {exercise(c.from).name}. {focusNotes[c.to] ?? ''}
-              </span>
-            </div>
-          ))}
-        </section>
+        <MotionDetails className="apple-surface rounded-[20px]" summaryClassName="w-full px-4 py-3 flex items-center justify-between gap-2 cursor-pointer list-none" summary={<>
+          <span className="text-[13px] font-semibold text-white">{changes.length} {isEn ? (changes.length === 1 ? 'exercise adjustment' : 'exercise adjustments') : (changes.length === 1 ? 'Übungsanpassung' : 'Übungsanpassungen')}</span>
+          <ChevronDown className="h-4 w-4 text-ink-tertiary motion-details-chevron" />
+        </>}>
+          <div className="px-4 pb-4 space-y-2">
+            {changes.map((c) => (
+              <div key={c.key} className="text-[13px]">
+                <strong className="text-white">{describeExerciseLocalized(d, c.to, isEn).name}</strong>
+                <span className="block text-[12px] text-ink-secondary">{isEn ? 'Instead of' : 'Statt'} {describeExerciseLocalized(d, c.from, isEn).name}</span>
+              </div>
+            ))}
+          </div>
+        </MotionDetails>
       )}
 
       {upcomingDates.length > 0 && (
@@ -2769,25 +2732,6 @@ function ResultStep({
         </div>
       )}
 
-      {guided && !rawIssue && !caution && (
-        <p className="text-[13px] leading-relaxed text-ink-secondary px-1">
-          {isEn
-            ? d.experience === practice[2]
-              ? plan.level === 'Aufbau'
-                ? 'You train consistently and have room for extra sets focused on muscle growth.'
-                : 'You train consistently. Two focused sets per exercise distribute volume evenly across your week.'
-              : 'You start with moderate volume so you can dial in clean form and working weights.'
-            : d.experience === practice[2]
-              ? plan.level === 'Aufbau'
-                ? 'Du trainierst regelmäßig und hast Zeit für zusätzliche Sätze zum Muskelaufbau.'
-                : 'Du trainierst regelmäßig. Mit zwei Sätzen pro Übung verteilst du das Training ausgewogen auf deine Studiotage.'
-              : 'Du beginnst mit moderatem Umfang und hast Ruhe, die Geräte und dein Startgewicht sauber zu finden.'}{' '}
-          {isEn
-            ? `${totalSetsOf(unit)} working sets per workout.`
-            : `Pro Einheit sind es ${totalSetsOf(unit)} Arbeitssätze.`}
-        </p>
-      )}
-
       <section className="space-y-2">
         <h3 className="text-[12px] font-semibold uppercase tracking-wider text-white/65 px-1">
           {isEn ? 'Workouts' : 'Trainingseinheiten'}
@@ -2821,6 +2765,29 @@ function ResultStep({
           ))}
         </div>
       </section>
+
+      {onRestoreRecommendation && (
+        <button type="button" onClick={onRestoreRecommendation} className="flex items-center gap-1.5 text-[13px] font-medium px-1 text-ink-secondary active:text-white">
+          <ChevronLeft className="h-4 w-4" />{isEn ? 'Back to your recommendation' : 'Zurück zu deiner Empfehlung'}
+        </button>
+      )}
+
+      {curatedAlternatives.length > 0 && (
+        <section className="space-y-2">
+          <h3 className="text-[12px] font-semibold uppercase tracking-wider text-white/65 px-1">{isEn ? 'Other proven plans' : 'Bewährte Alternativen'}</h3>
+          <div className="apple-surface rounded-[20px] divide-y divide-white/[0.06]">
+            {curatedAlternatives.map((key) => (
+              <button key={key} type="button" onClick={() => onAlternative(key)} className="w-full flex items-center justify-between gap-3 px-4 py-3 text-left active:bg-white/[0.05] transition">
+                <span className="min-w-0">
+                  <span className="block text-[14px] font-semibold text-white">{isEn ? TEMPLATES_EN[key][0] : templates[key][0]}</span>
+                  <span className="block text-[12px] text-ink-secondary">{buildTemplatePlan(key).units.length} {isEn ? 'days · Proven template' : 'Tage · Bewährte Vorlage'}</span>
+                </span>
+                <ChevronRight className="h-4 w-4 text-ink-tertiary shrink-0" />
+              </button>
+            ))}
+          </div>
+        </section>
+      )}
 
       {!free && (
         <MotionDetails
@@ -2936,37 +2903,9 @@ const MUSCLE_FILTER_CHIPS: Array<{ id: string; label: string }> = [
   { id: 'home', label: 'Zuhause' },
 ];
 
-const HOME_EXERCISE_IDS = new Set([
-  'glute_bridge_floor',
-  'single_leg_glute_bridge',
-  'dead_bug',
-  'db_floor_press',
-  'db_bent_over_row',
-  'bulgarian_split_squat',
-  'push_up',
-  'plank',
-  'goblet_squat',
-  'db_rdl',
-  'db_lunges',
-  'one_arm_db_row',
-  'db_lateral_raise',
-  'db_hammer_curl',
-  'arnold_press',
-  'step_up_db',
-  'reverse_crunch',
-  'chest_fly_db',
-  'flat_db_press',
-  'db_incline_press',
-  'seated_db_shoulder_press',
-  'incline_db_curl',
-  'incline_db_lateral_raise',
-  'incline_skullcrusher',
-  'shrugs_db',
-]);
-
 function matchesMuscleFilter(id: string, primaryMuscle: MuscleGroup | undefined, filter: string): boolean {
   if (filter === 'all') return true;
-  if (filter === 'home') return HOME_EXERCISE_IDS.has(id);
+  if (filter === 'home') return isHomeExercise(id);
   if (!primaryMuscle) return false;
   switch (filter) {
     case 'chest':
@@ -3503,7 +3442,8 @@ function EditorStep({
 
 function MachineDiagram({ id, compact = false }: { id: string; compact?: boolean }) {
   const src = strengthImage(id);
-  const label = gear[id]?.[0] ?? 'Gerät';
+  const en = useI18n().language === 'en';
+  const label = (en ? GEAR_EN[id]?.[0] : gear[id]?.[0]) ?? (en ? 'Station' : 'Gerät');
   return (
     <div
       className={`rounded-2xl bg-white/[0.035] border border-white/[0.07] overflow-hidden flex items-center justify-center ${
@@ -3516,7 +3456,7 @@ function MachineDiagram({ id, compact = false }: { id: string; compact?: boolean
           alt={label}
           loading="lazy"
           decoding="async"
-          className="h-full w-full object-contain p-2 select-none"
+          className={`h-full w-full object-contain p-2 select-none ${compact ? 'pt-4' : ''}`}
         />
       ) : (
         <div
@@ -3526,7 +3466,7 @@ function MachineDiagram({ id, compact = false }: { id: string; compact?: boolean
           <Layers className={compact ? 'h-6 w-6' : 'h-8 w-8'} strokeWidth={1.5} />
           {!compact && (
             <span className="text-[11px] font-medium tracking-wide uppercase text-white/40">
-              Vorschau folgt
+              {en ? 'Preview coming soon' : 'Vorschau folgt'}
             </span>
           )}
         </div>
@@ -3552,8 +3492,7 @@ function DeviceDetailSheet({
   const info = gear[id];
   if (!info) return null;
 
-  const effectivePlace = d.place === places[2] && d.studio === 'Nein' ? places[1] : d.place;
-  const templatePlan = buildTemplatePlan(guidedTemplate(d.frequency, d.goal, effectivePlace));
+  const templatePlan = guidedBasePlan(d);
   const matchingSlots = templatePlan.units
     .flatMap((u) => u.slots)
     .filter((s) => machine(s.primaryExerciseId) === id);
@@ -3569,7 +3508,7 @@ function DeviceDetailSheet({
       ),
     ),
   ].filter((altId) => {
-    if (!allowedExercise(d, altId) || machine(altId) === id) return false;
+    if (!allowedExercise(d, altId) || !equipmentFits(d, altId) || machine(altId) === id) return false;
     // Prevent creating duplicate primary exercises inside the same workout unit
     return !templatePlan.units.some((u) => {
       const unitContainsDevice = u.slots.some((s) => machine(s.primaryExerciseId) === id);
@@ -3726,9 +3665,11 @@ function SwapAlternativeSheet({
 }) {
   const [mode, setMode] = useState<'list' | 'custom'>('list');
   const [query, setQuery] = useState('');
-  const { plan, changes, conflicts } = evaluateDraft(d);
-  const slotItem = plan.units.flatMap((u) => u.slots).find((s) => s.slotId === slotId);
+  const { plan, changes, pendingConflicts: conflicts } = evaluateDraft(d);
+  const activeUnit = plan.units.find((unit) => unit.slots.some((slot) => slot.slotId === slotId));
+  const slotItem = activeUnit?.slots.find((slot) => slot.slotId === slotId);
   if (!slotItem) return null;
+  const otherPrimaryIds = new Set(activeUnit?.slots.filter((slot) => slot.slotId !== slotId).map((slot) => slot.primaryExerciseId));
 
   const isGuided = d.kind === 'guided';
   const original = changes.find((c) => c.key === slotId)?.from ?? slotItem.primaryExerciseId;
@@ -3738,8 +3679,7 @@ function SwapAlternativeSheet({
       : (alternatives[original] ?? [])
   ).filter((a) =>
     isGuided
-      ? allowedExercise(d, a) &&
-        !['Fehlt', 'Passt für mich nicht'].includes(d.available[machine(a)])
+      ? usableExercise(d, a) && !otherPrimaryIds.has(a)
       : a !== original && catalog.has(a),
   );
 
@@ -3752,6 +3692,7 @@ function SwapAlternativeSheet({
     .filter(
       ([id, e]) =>
         id !== original &&
+        (!isGuided || (usableExercise(d, id) && !otherPrimaryIds.has(id))) &&
         !recommended.includes(id) &&
         `${e.name} ${e.muscle}`.toLowerCase().includes(q),
     )
@@ -4127,6 +4068,7 @@ function CatalogPickerSheet({
                 ['dumbbell', 'Kurzhantel'],
                 ['cable', 'Kabel'],
                 ['bodyweight', 'Körpergewicht'],
+                ['band', 'Widerstandsband'],
               ] as Array<['all' | EquipmentCategory, string]>
             ).map(([cat, lbl]) => {
               const active = equipFilter === cat;

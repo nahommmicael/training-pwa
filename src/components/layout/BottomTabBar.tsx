@@ -16,7 +16,8 @@ export const BottomTabBar: React.FC<BottomTabBarProps> = ({
   hasActiveWorkout,
   onChange,
 }) => {
-  const { m } = useI18n();
+  const { m, language } = useI18n();
+  const label = language === 'en' ? 'Main navigation' : 'Hauptbereiche';
   const tabs: Array<{
     id: AppTab;
     label: string;
@@ -38,14 +39,15 @@ export const BottomTabBar: React.FC<BottomTabBarProps> = ({
 
   return (
     <nav
-      aria-label="Hauptbereiche"
+      aria-label={label}
       className="fixed left-0 right-0 bottom-[max(12px,var(--safe-bottom))] z-30 flex justify-center px-3 pointer-events-none"
       style={{ touchAction: 'manipulation' }}
     >
       <SlidingSegmentedControl
+        allowDrag={false}
         index={activeIndex}
         count={3}
-        label="Hauptbereiche"
+        label={label}
         role="tablist"
         className="relative pointer-events-auto grid w-full max-w-[356px] grid-cols-3 rounded-full border border-white/[0.10] bg-[rgba(18,20,26,0.84)] p-1 backdrop-blur-[22px] shadow-[0_12px_32px_rgba(0,0,0,0.52),inset_0_1px_0_rgba(255,255,255,0.08)]"
         pillClassName="absolute top-1 bottom-1 left-1 w-[calc((100%-8px)/3)] rounded-full"

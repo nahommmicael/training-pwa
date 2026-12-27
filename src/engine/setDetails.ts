@@ -1,4 +1,4 @@
-import type { LoggedExerciseEntry, LoggedSet, RirFeedback, SetDetails, SetType } from '../types/training';
+import type { EquipmentCategory, Exercise, LoggedExerciseEntry, LoggedSet, RirFeedback, SetDetails, SetType } from '../types/training';
 
 export const isWorking = (set: SetDetails) => set.setType !== 'warmup' && !set.isWarmup;
 export const typeOfSet = (set: SetDetails): SetType => isWorking(set) ? set.setType ?? 'normal' : 'warmup';
@@ -23,4 +23,13 @@ export function setCaption(set: SetDetails, en: boolean) {
   const labels = en ? { normal: '', warmup: 'Warm-up', drop: 'Drop', failure: 'Failure' }
     : { normal: '', warmup: 'Aufwärmen', drop: 'Drop', failure: 'Versagen' };
   return [labels[typeOfSet(set)], typeof set.rir === 'number' ? 'RIR ' + set.rir : ''].filter(Boolean).join(' · ');
+}
+
+export const commitOnRirTap = (type: SetType, rir: number | null) => type === 'normal' && rir !== null;
+
+export function quickExerciseLoad(filter: EquipmentCategory | 'all', bodyweight: boolean):
+    Pick<Exercise, 'equipment' | 'stepKg' | 'weightUnit'> {
+  const equipment = bodyweight ? 'bodyweight' : filter === 'all' ? undefined : filter;
+  if (equipment === 'dumbbell') return { equipment, stepKg: 1, weightUnit: 'per_hand' };
+  return { equipment, stepKg: 2.5, weightUnit: bodyweight ? 'bodyweight_plus' : 'total' };
 }

@@ -35,16 +35,22 @@ describe('gym core persistence', () => {
     const active = workout([set('w', { setType: 'warmup', weightKg: 160 }),
       set('d', { setType: 'drop', rir: 2, feedback: 'too_easy' }),
       set('f', { setType: 'failure', rir: 0, weightKg: 40 })]);
-    active.exercises[0].checkedWarmups = { 0: { weightKg: 100, reps: 8, setType: 'warmup' } };
+    active.exercises[0].checkedWarmups = {
+      2: { weightKg: 110, reps: 5, setType: 'warmup' },
+      0: { weightKg: 100, reps: 8, setType: 'warmup' },
+    };
     await db.activeWorkout.put(active);
     const { log, prs } = await finishActiveWorkout({ ...common, previousLogs: [prior.log], active: (await db.activeWorkout.get('current'))! });
     const saved = (await db.workoutLogs.get(log.id))!;
     expect(saved).toMatchObject({ totalVolumeKg: 900, totalSets: 2, plannedSets: 2, isPartial: false });
     expect(prs).toEqual([]);
     expect(saved.entries[0].bestE1Rm).toBe(calculateE1Rm(50, 10));
-    expect(saved.entries[0].sets.map(s => s.setType)).toEqual(['warmup', 'warmup', 'drop', 'failure']);
-    expect(saved.entries[0].sets[2]).toMatchObject({ rir: 2, feedback: 'too_easy' });
-    expect(saved.entries[0].sets[3].rir).toBe(0);
+    expect(saved.entries[0].sets.map(s => s.setType)).toEqual(['warmup', 'warmup', 'warmup', 'drop', 'failure']);
+    // Checked warmups persist in deterministic index order (0 before 2)
+    expect(saved.entries[0].sets[0].weightKg).toBe(100);
+    expect(saved.entries[0].sets[1].weightKg).toBe(110);
+    expect(saved.entries[0].sets[3]).toMatchObject({ rir: 2, feedback: 'too_easy' });
+    expect(saved.entries[0].sets[4].rir).toBe(0);
     expect(workoutShareAtlas(saved, catalog).total).toBe(2);
     const history = getHistoryForExercise(bench.id, [saved]);
     expect(history[0].sets).toHaveLength(2);

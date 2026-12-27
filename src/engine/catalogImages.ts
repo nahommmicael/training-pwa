@@ -35,7 +35,7 @@ const groups: Record<string, string[]> = {
   glute_hyperextension: ['glute_hyperextension', 'back_extension_lower_back'],
   preacher_bench: ['preacher_curl', 'db_preacher_curl'],
   power_tower: ['pull_up_free', 'chin_up_free', 'dip_free', 'hanging_leg_raise', 'captain_chair_leg_raise', 'inverted_row'],
-  bodyweight_mat: ['push_up', 'plank', 'side_plank', 'ab_wheel_rollout', 'reverse_crunch', 'glute_bridge_floor', 'single_leg_glute_bridge', 'dead_bug', 'bodyweight_calf_raise'],
+  bodyweight_mat: ['bw_squat', 'bw_reverse_lunge', 'pike_push_up', 'hamstring_walkout', 'prone_w_raise', 'prone_pulldown', 'band_seated_row', 'band_pull_apart', 'push_up', 'plank', 'side_plank', 'ab_wheel_rollout', 'reverse_crunch', 'glute_bridge_floor', 'single_leg_glute_bridge', 'dead_bug', 'bodyweight_calf_raise'],
   dumbbells: ['db_rdl', 'goblet_squat', 'bulgarian_split_squat', 'one_arm_db_row', 'seated_db_shoulder_press', 'db_lateral_raise', 'db_hammer_curl', 'db_lunges', 'db_reverse_lunges', 'step_up_db', 'arnold_press', 'shrugs_db', 'db_bent_over_row', 'db_curl_standing', 'db_triceps_overhead', 'db_rear_delt_fly', 'kettlebell_swing', 'db_concentration_curl', 'wrist_curl_db'],
   incline_bench_db: ['db_incline_press', 'incline_db_lateral_raise', 'incline_skullcrusher', 'incline_db_curl', 'chest_supported_db_row', 'incline_db_fly', 'db_incline_bench'],
   flat_bench_db: ['flat_db_press', 'db_floor_press', 'chest_fly_db', 'bench_dips', 'db_pullover'],

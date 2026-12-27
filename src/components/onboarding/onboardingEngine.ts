@@ -1,4 +1,4 @@
-import { SEED_EXERCISES, SEED_TEMPLATES } from '../../db/seedPlanV2';
+import { SEED_EXERCISES, SEED_TEMPLATES, beginnerAlternatives, homeExerciseAlternatives } from '../../db/seedPlanV2';
 import {
   inferExerciseEquipment,
   MUSCLE_LABELS,
@@ -10,6 +10,7 @@ import {
   type WeightUnit,
 } from '../../types/training';
 import { estimateWorkoutMinutes } from '../../engine/workoutActions';
+import { equipmentFits, exactTemplate, fatigueOrder, isHomeTraining, matchingExercises, movementPattern, nearestTemplates, synthesizePlan } from './coachPlan';
 
 const SEED_EXERCISES_MAP = new Map<string, Exercise>(
   SEED_EXERCISES.map((ex) => [ex.id, ex]),
@@ -82,6 +83,7 @@ export const templates = {
 } as const;
 
 export type TemplateKey = keyof typeof templates;
+export type ResolvedPlanKind = TemplateKey | 'coach' | 'free';
 export const templateKeys = Object.keys(templates) as TemplateKey[];
 
 export type Level = 'Einstieg' | 'Basis' | 'Aufbau';
@@ -100,6 +102,8 @@ export const totalSetsOf = (u: OnboardingUnit) => u.slots.reduce((sum, s) => sum
 export const splitGear = 'Maschinen, Kabelzug mit Griffen, Schrägbank, Kurzhanteln, Scott-Bank und Beinhebestation';
 
 export const alternatives: Record<string, string[]> = {
+  ...beginnerAlternatives,
+  ...homeExerciseAlternatives,
   leg_press_mid: ['hack_squat'],
   hack_squat: ['leg_press_mid'],
   leg_press_high: ['leg_press_mid'],
@@ -373,53 +377,19 @@ export function scalePlanToDuration(plan: OnboardingPlan, duration: number): Onb
   if (!duration || duration >= 90) return plan;
   const units = plan.units.map((u) => ({ ...u, slots: u.slots.map((s) => ({ ...s })) }));
 
-  const isIsolation = (id: string): boolean => {
-    const ex = SEED_EXERCISES_MAP.get(id);
-    if (!ex) return false;
-    const prim = ex.primaryMuscle;
-    return ['side_delts', 'rear_delts', 'biceps', 'triceps', 'calves', 'abs', 'forearms'].includes(prim);
-  };
-
-  let changed = true;
-  let guard = 0;
-  while (changed && guard++ < 30) {
-    const allFit = units.every(
-      (u) => estimateWorkoutMinutes(u.slots, 'normal', SEED_EXERCISES_MAP) <= duration,
-    );
-    if (allFit) break;
-    changed = false;
-
-    for (const u of units) {
-      if (estimateWorkoutMinutes(u.slots, 'normal', SEED_EXERCISES_MAP) <= duration) continue;
-
-      // 1) Isolationen zuerst: Satz entfernen, dann Übung entfernen.
-      const isolationSlots = u.slots
-        .map((s, i) => ({ s, i, isolation: isIsolation(s.primaryExerciseId) }))
-        .filter((x) => x.isolation);
-      const reduceable = isolationSlots.find((x) => x.s.targetSets > 1);
-      if (reduceable) {
-        reduceable.s.targetSets -= 1;
-        changed = true;
-        continue;
-      }
-      const removable = isolationSlots.find(() => u.slots.length > 2);
-      if (removable) {
-        u.slots.splice(removable.i, 1);
-        changed = true;
-        continue;
-      }
-
-      // 2) Sekundäre Grundübungen: Satz reduzieren; als letztes Übung entfernen.
-      const compound = u.slots.find((s) => s.targetSets > 1);
-      if (compound) {
-        compound.targetSets -= 1;
-        changed = true;
-        continue;
-      }
-      if (u.slots.length > 1) {
-        u.slots.pop();
-        changed = true;
-      }
+  for (const u of units) {
+    const exceedsBudget = () => estimateWorkoutMinutes(u.slots, 'normal', SEED_EXERCISES_MAP) > duration;
+    const accessory = (slot: Slot) => fatigueOrder(slot.primaryExerciseId) > 0;
+    while (exceedsBudget()) {
+      const reducible = [...u.slots].reverse().find((slot) => accessory(slot) && slot.targetSets > 1)
+        ?? [...u.slots].reverse().find((slot) => !accessory(slot) && slot.targetSets > 2);
+      if (reducible) { reducible.targetSets--; continue; }
+      const secondaryAccessory = u.slots.findIndex((slot, index) => accessory(slot) && index >= 3 && u.slots.length > 4);
+      if (secondaryAccessory >= 0) { u.slots.splice(secondaryAccessory, 1); continue; }
+      const remaining = [...u.slots].reverse().find((slot) => slot.targetSets > 1);
+      if (remaining) { remaining.targetSets--; continue; }
+      if (u.slots.length <= 1) break;
+      u.slots.pop();
     }
   }
 
@@ -437,6 +407,9 @@ export const gearGroupLabels = ['Beine', 'Oberkörper', 'Ergänzende Übungen'] 
 export const machine = (id: string) => (id === 'leg_press_high' ? 'leg_press_mid' : id);
 
 export const gear: Record<string, [string, number, string]> = {
+  captain_chair_leg_raise: ['Beinhebestation', 2, 'Unterarmstützen mit Rückenpolster für Beinheben.'],
+  assisted_pullup: ['Klimmzughilfe', 1, 'Ein Gegengewicht hilft dir beim Hochziehen.'],
+  assisted_dips: ['Dip-Hilfe', 1, 'Ein Gegengewicht hilft dir beim Hochdrücken.'],
   leg_press_mid: ['Beinpresse', 0, 'Du sitzt mit dem Rücken am Polster und drückst eine große Fußplatte weg.'],
   seated_leg_curl: ['Beinbeuger im Sitzen', 0, 'Ein Polster hält die Oberschenkel. Mit den Fersen ziehst du eine Rolle unter den Sitz.'],
   horizontal_chest_press: ['Brustpresse', 1, 'Du sitzt aufrecht und drückst zwei Griffe auf Brusthöhe gerade nach vorn.'],
@@ -520,6 +493,8 @@ export type OnboardingDraft = {
   exercises: string[]; // legacy, für Abwärtskompatibilität
   customUnits: CustomUnitDraft[];
   autoScaledForTime?: boolean;
+  /** Explicit choice of a curated alternative from the guided recommendation. */
+  preferredTemplate?: TemplateKey;
   /** Optional planned indoor-gym cardio blocks keyed by onboarding unit code */
   cardioByUnit?: Record<string, PlannedCardioBlock[]>;
   /** "Bevorzugt frei": JS getDay() (0 = So .. 6 = Sa) */
@@ -623,6 +598,9 @@ const EQUIPMENT_BY_EXERCISE: Record<string, string> = {
   ab_wheel_rollout: 'Ab-Wheel / Matte',
   cable_pallof_press: 'Kabelzug',
   side_plank: 'Matte / Körpergewicht',
+  bw_squat: 'Körpergewicht', bw_reverse_lunge: 'Körpergewicht', pike_push_up: 'Körpergewicht',
+  hamstring_walkout: 'Matte / Körpergewicht', prone_w_raise: 'Matte / Körpergewicht',
+  prone_pulldown: 'Matte / Körpergewicht', band_seated_row: 'Widerstandsband', band_pull_apart: 'Widerstandsband',
 };
 
 /** Bereinigte, deduplizierte Geräteliste (Geräte statt Übungsnamen). */
@@ -673,12 +651,16 @@ export function defaultSlotForExercise(
 }
 
 export function allowedExercise(d: OnboardingDraft, id: string): boolean {
-  return !d.avoid.includes(id) && !d.movements.includes(family(id)) &&
-    (id !== 'leg_press_calf_raise' || d.available.leg_press_mid === 'Vorhanden');
+  return !d.avoid.includes(id) && !d.movements.includes(family(id));
 }
 
 export function usableExercise(d: OnboardingDraft, id: string): boolean {
-  return allowedExercise(d, id) && d.available[machine(id)] === 'Vorhanden';
+  if (!allowedExercise(d, id)) return false;
+  if (d.kind !== 'guided') return true;
+  const custom = d.custom[id];
+  if (!custom) return equipmentFits(d, id);
+  if (!isHomeTraining(d)) return !['Fehlt', 'Passt für mich nicht'].includes(d.available[custom.gear]);
+  return custom.gear === 'body' || custom.gear === 'mat' || (!custom.gear && (custom.measure === 'reps' || custom.measure === 'time')) || d.kit.includes(custom.gear);
 }
 
 export function describeExercise(d: OnboardingDraft, id: string) {
@@ -710,7 +692,7 @@ export function studioOptOutAvailable(plan: OnboardingPlan): Record<string, Equi
 
 export function recoveryNotice(
   days: number[],
-  kind: OnboardingDraft['kind'],
+  kind: OnboardingDraft['kind'] | 'coach',
 ): { title: string; body: string; manual: boolean } | null {
   const sorted = [...days].sort((a, b) => a - b);
   let run = 1;
@@ -725,7 +707,7 @@ export function recoveryNotice(
   }
 
   // Guided: erst ab >= 5 Folgetagen pauschal warnen (4× OK/UK ist Standard).
-  if (kind === 'guided' && maxRun < 5) return null;
+  if (maxRun < 2 || (kind === 'guided' && maxRun < 5)) return null;
 
   const triple = maxRun >= 3;
   if (
@@ -733,7 +715,8 @@ export function recoveryNotice(
     kind === 'upper_lower' ||
     kind === 'glute_four' ||
     kind === 'ppl_ul' ||
-    kind === 'ppl'
+    kind === 'ppl' ||
+    kind === 'coach'
   ) {
     return {
       title: 'Training an Folgetagen',
@@ -759,20 +742,16 @@ export function recoveryNotice(
 
 export function weekProblem(d: OnboardingDraft): string {
   if (!(places as readonly string[]).includes(d.place)) return 'Wähle deinen Trainingsort.';
-  const isHome = d.place === places[1] || (d.place === places[2] && d.studio === 'Nein');
   if (d.place === places[2] && d.studio !== 'Ja' && d.studio !== 'Nein') return 'Bestätige bitte die Termine im Studio.';
   if (!d.frequency) return 'Wie oft möchtest du trainieren?';
-  if (isHome) {
-    if (d.frequency !== 3) return 'Für Zuhause-Vorlagen empfehlen wir aktuell 3 Tage. Alternativ kannst du einen eigenen Plan erstellen.';
-  } else if (![2, 3, 4, 5, 6].includes(d.frequency)) {
-    return 'Wir können derzeit zwei bis sechs Studiotage empfehlen.';
-  }
+  if (![2, 3, 4, 5, 6].includes(d.frequency)) return 'Wähle zwei bis sechs Trainingstage.';
   if (d.days.some((n, i) => !Number.isInteger(n) || n < 0 || n > 6 || (i > 0 && n <= d.days[i - 1]))) return 'Angaben prüfen';
   if (d.days.length && d.days.length !== d.frequency) return `Wähle genau ${d.frequency} Tage oder lass die Auswahl offen.`;
   if (!(minutes as readonly number[]).includes(d.duration)) return 'Wähle deine Zeit pro Einheit.';
   return '';
 }
 
+/** Legacy curated-library lookup. The guided recommendation itself is resolved by evaluateDraft. */
 export function guidedTemplate(frequency: number, goal: string, place?: string): TemplateKey {
   if (place === places[1]) {
     return goal === goals[3] ? 'home_glute_core' : 'home_full_body';
@@ -788,15 +767,40 @@ export function guidedTemplate(frequency: number, goal: string, place?: string):
   return 'two';
 }
 
+function guidedLevel(d: OnboardingDraft): Level {
+  if (d.experience !== practice[2]) return 'Einstieg';
+  return d.goal !== goals[0] && d.duration >= 50 ? 'Aufbau' : 'Basis';
+}
+
+function baseRecommendation(d: OnboardingDraft) {
+  const level = guidedLevel(d);
+  const preferred = d.preferredTemplate;
+  const curated = preferred && templates[preferred] && buildTemplatePlan(preferred).units.length === d.frequency &&
+    preferred.startsWith('home_') === isHomeTraining(d) ? preferred : exactTemplate(d);
+  if (curated) return { plan: buildTemplatePlan(curated, level), kind: curated };
+  const days = d.days.length ? d.days : examples[Math.max(0, Math.min(6, d.frequency - 1))];
+  return { plan: synthesizePlan({ ...d, days }, level, (id) => usableExercise(d, id)), kind: 'coach' as const };
+}
+
+/** Original recommendation used by the equipment checklist, including stations opted out later. */
+export function guidedBasePlan(d: OnboardingDraft): OnboardingPlan {
+  return baseRecommendation({ ...d, available: {}, swaps: {} }).plan;
+}
+
+export function chooseGuidedAlternative(d: OnboardingDraft, key: TemplateKey): OnboardingDraft {
+  const plan = buildTemplatePlan(key);
+  return { ...d, preferredTemplate: key, frequency: plan.units.length,
+    days: d.days.length === plan.units.length ? [...d.days] : [...plan.days], swaps: {}, names: {}, shortCodes: {}, cardioByUnit: {} };
+}
+
+type EquipmentConflict = { key: string; id: string; options: string[]; unknown: boolean; resolved?: boolean };
+
 export function evaluateDraft(d: OnboardingDraft) {
   const guided = d.kind === 'guided';
-  const build = guided && d.experience === practice[2] && d.goal !== goals[0];
-  const fallback = build && d.duration < (d.frequency >= 3 ? 50 : 55);
-  const level: Level = guided && d.experience !== practice[2] ? 'Einstieg' : build && !fallback ? 'Aufbau' : 'Basis';
-  const effectivePlace = d.place === places[2] && d.studio === 'Nein' ? places[1] : d.place;
-  const resolvedKind: TemplateKey | 'free' =
-    d.kind === 'guided' ? guidedTemplate(d.frequency, d.goal, effectivePlace) : d.kind;
-
+  const fallback = false; // Short sessions automatically receive a scaled prescription.
+  const level: Level = guided ? guidedLevel(d) : 'Basis';
+  const selected = guided ? baseRecommendation(d) : undefined;
+  let resolvedKind: ResolvedPlanKind = selected?.kind ?? (d.kind === 'guided' ? 'coach' : d.kind);
   let plan: OnboardingPlan;
   if (resolvedKind === 'free') {
     const units: OnboardingUnit[] = (d.customUnits.length ? d.customUnits : [
@@ -833,39 +837,29 @@ export function evaluateDraft(d: OnboardingDraft) {
     });
     plan = { name: d.names.plan ?? '', days: [...d.days], level: 'Eigener Plan', units };
   } else {
-    plan = buildTemplatePlan(resolvedKind, level);
+    plan = selected?.plan ?? buildTemplatePlan(resolvedKind as TemplateKey, level);
   }
 
-  plan.days = [...d.days];
+  plan.days = guided && !d.days.length && d.frequency >= 2 && d.frequency <= 6 ? [...examples[d.frequency - 1]] : [...d.days];
   plan.name = d.names.plan ?? plan.name;
 
   let issue = guided ? weekProblem(d) : '';
   if (guided && (!(practice as readonly string[]).includes(d.experience) || !(goals as readonly string[]).includes(d.goal))) issue ||= 'Prüfe deine Erfahrung und dein Ziel.';
-  if (!d.days.length || d.days.length !== d.frequency) issue ||= 'Bestätige die Trainingstage deiner Woche.';
+  if (!plan.days.length || plan.days.length !== d.frequency) issue ||= 'Bestätige die Trainingstage deiner Woche.';
   if (resolvedKind !== 'free' && plan.units.length !== d.frequency) issue ||= 'Die Häufigkeit passt nicht zur Vorlage.';
   if (!plan.name.trim()) issue ||= 'Gib deinem Plan einen Namen.';
-  if (!plan.units.every((u) => u.slots.length > 0)) issue ||= 'Füge jeder Einheit mindestens eine Übung hinzu.';
 
   const changes: { key: string; from: string; to: string }[] = [];
-  const conflicts: { key: string; id: string; options: string[]; unknown: boolean }[] = [];
-
-  // Studio-Opt-Out: Standard-Geräte sind vorhanden, Nutzer tippt nur Fehlendes ab.
-  if (
-    guided &&
-    (d.place === places[0] || (d.place === places[2] && d.studio === 'Ja')) &&
-    Object.keys(d.available).length === 0
-  ) {
-    d.available = studioOptOutAvailable(plan);
-  }
-
+  const conflicts: EquipmentConflict[] = [];
   for (const u of plan.units) {
     if (u.name && resolvedKind === 'free') u.name = d.names[u.code] ?? u.name;
     if (d.cardioByUnit?.[u.code]?.length) {
       u.cardioBlocks = d.cardioByUnit[u.code].map((b) => ({
-        ...b,
-        intervals: b.intervals ? { ...b.intervals } : undefined,
+        ...b, intervals: b.intervals ? { ...b.intervals } : undefined,
       }));
     }
+    const used = new Set<string>();
+    const slots: Slot[] = [];
     for (const slot of u.slots) {
       const { slotId: key, primaryExerciseId: id, alternativeExerciseIds: alts } = slot;
       const swap = d.swaps[key];
@@ -874,27 +868,65 @@ export function evaluateDraft(d: OnboardingDraft) {
           changes.push({ key, from: id, to: swap });
           slot.primaryExerciseId = swap;
         }
+        slots.push(slot);
         continue;
       }
-      if (!Object.hasOwn(gear, machine(id))) continue;
-      const status = d.available[machine(id)];
-      // „Unsicher“ = bewusst behalten → erzeugt keinen Konflikt und blockiert nie.
-      if (status === 'Unsicher') continue;
-      const unknown = !status;
-      const options = alts.filter((a) => allowedExercise(d, a) && !['Fehlt', 'Passt für mich nicht'].includes(d.available[machine(a)]));
-      if (!unknown && options.includes(swap) && usableExercise(d, swap)) {
-        changes.push({ key, from: id, to: swap });
-        slot.primaryExerciseId = swap;
-      } else if (!usableExercise(d, id)) {
-        conflicts.push({ key, id, options, unknown });
+      const reserved = new Set(u.slots.filter((other) => other.slotId !== key && usableExercise(d, other.primaryExerciseId)).map((other) => other.primaryExerciseId));
+      const pattern = movementPattern(id);
+      const options = [...new Set([...alts, ...matchingExercises(pattern, id)])].filter((candidate) =>
+        candidate !== id && !used.has(candidate) && !reserved.has(candidate) && usableExercise(d, candidate));
+      // Preserve the movement and fatigue profile before taking a less equivalent fallback.
+      const swapPenalty = (candidate: string) => Number(fatigueOrder(candidate) !== fatigueOrder(id)) * 2 + Number(movementPattern(candidate) !== pattern);
+      options.sort((a, b) => swapPenalty(a) - swapPenalty(b));
+      const primaryUsable = usableExercise(d, id) && !used.has(id);
+      const manualSwap = swap && swap !== id && !used.has(swap) && !reserved.has(swap) && usableExercise(d, swap) ? swap : undefined;
+      const replacement = manualSwap ?? (primaryUsable ? id : options[0]);
+      if (!replacement) continue;
+      if (replacement !== id) {
+        changes.push({ key, from: id, to: replacement });
+        // Keep the equipment adjustment available for review without blocking adoption.
+        if (!primaryUsable && !isHomeTraining(d) && ['Fehlt', 'Passt für mich nicht'].includes(d.available[machine(id)])) {
+          conflicts.push({ key, id, options, unknown: false, resolved: true });
+        }
+        const timed = SEED_EXERCISES_MAP.get(replacement)?.isTimeBased ?? (d.custom[replacement]?.measure === 'time');
+        if (Boolean(timed) !== Boolean(SEED_EXERCISES_MAP.get(id)?.isTimeBased)) {
+          slot.minReps = timed ? 25 : 10;
+          slot.maxReps = timed ? 50 : 15;
+        }
+        if (fatigueOrder(replacement) > 0) {
+          slot.warmupEnabled = false;
+          slot.restSeconds = Math.min(90, slot.restSeconds);
+        }
       }
+      slot.primaryExerciseId = replacement;
+      slot.alternativeExerciseIds = [...new Set([id, ...options])].filter((candidate) => candidate !== replacement && !reserved.has(candidate) && usableExercise(d, candidate));
+      slots.push(slot);
+      used.add(replacement);
     }
     if (guided) {
-      const est = estimateDuration(u.slots, level === 'Einstieg');
+      for (const slot of slots) slot.alternativeExerciseIds = slot.alternativeExerciseIds.filter((id) => !used.has(id));
+      u.slots = changes.some((change) => slots.some((slot) => slot.slotId === change.key))
+        ? slots.sort((a, b) => fatigueOrder(a.primaryExerciseId) - fatigueOrder(b.primaryExerciseId)) : slots;
+      const est = estimateDuration(u.slots);
       u.time = est.text;
       u.estimatedMinutes = est.mid;
     }
   }
+  if (guided && plan.units.some((u) => !u.slots.length)) {
+    // Extensive exclusions can make a curated unit unusable. Rebuild the requested split with feasible movements.
+    const days = d.days.length ? d.days : examples[Math.max(0, Math.min(6, d.frequency - 1))];
+    plan = synthesizePlan({ ...d, days }, level, (id) => usableExercise(d, id));
+    plan.name = d.names.plan ?? plan.name;
+    for (const u of plan.units) {
+      const est = estimateDuration(u.slots);
+      u.estimatedMinutes = est.mid;
+      u.time = est.text;
+    }
+    resolvedKind = 'coach';
+    changes.length = 0;
+    conflicts.length = 0;
+  }
+  if (plan.units.some((u) => !u.slots.length)) issue ||= 'Füge jeder Einheit mindestens eine Übung hinzu.';
 
   // Zeit-Auto-Skalierung statt Blocker.
   let autoScaledForTime = false;
@@ -906,15 +938,18 @@ export function evaluateDraft(d: OnboardingDraft) {
     }
   }
 
-  const caution = recoveryNotice(d.days, resolvedKind);
-  const ready = !issue && !conflicts.length && (!fallback || d.basis);
+  const caution = recoveryNotice(plan.days, resolvedKind === 'coach' && d.frequency <= 3 ? 'three' : resolvedKind);
+  const pendingConflicts = conflicts.filter((conflict) => !conflict.resolved);
+  const ready = !issue && !pendingConflicts.length;
   return {
-    plan, resolvedKind, issue, conflicts, changes, ready, fallback, caution, autoScaledForTime,
+    plan, resolvedKind, issue, conflicts, pendingConflicts, changes, ready, fallback, caution, autoScaledForTime,
+    recommendationSource: guided ? (resolvedKind === 'coach' ? 'synthesized' as const : 'curated' as const) : undefined,
+    curatedAlternatives: guided && resolvedKind === 'coach' ? nearestTemplates(d) : [],
     recommended: guided && ready, // informative Hinweise setzen `recommended` nicht mehr auf false.
   };
 }
 
-export function upcomingPreviewDates(days: number[], count: number): string[] {
+export function upcomingPreviewDates(days: number[], count: number, locale = 'de-DE'): string[] {
   if (!days.length) return [];
   const out: string[] = [];
   const cursor = new Date();
@@ -923,7 +958,7 @@ export function upcomingPreviewDates(days: number[], count: number): string[] {
     const d = new Date(cursor);
     d.setDate(cursor.getDate() + i);
     const monIdx = (d.getDay() + 6) % 7;
-    if (days.includes(monIdx)) out.push(d.toLocaleDateString('de-DE', { weekday: 'short', day: 'numeric', month: 'short' }));
+    if (days.includes(monIdx)) out.push(d.toLocaleDateString(locale, { weekday: 'short', day: 'numeric', month: 'short' }));
   }
   return out;
 }

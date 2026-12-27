@@ -1,3 +1,4 @@
+import { useTabValue } from '../../engine/navigation';
 import { commitWorkoutCsv } from '../../db/csvImport';
 import { PrivacySettings } from '../Privacy';
 import { CsvReview } from '../CsvReview';
@@ -192,7 +193,7 @@ export const PlanAndDataView: React.FC<PlanAndDataViewProps> = ({
     [templates],
   );
 
-  const [expandedId, setExpandedId] = useState<string>('torso_a');
+  const [expandedId, setExpandedId] = useTabValue<string>('expandedId', 'torso_a');
   const [editingSlot, setEditingSlot] = useState<{
     template: WorkoutTemplate;
     slot: TemplateSlot;
@@ -207,7 +208,7 @@ export const PlanAndDataView: React.FC<PlanAndDataViewProps> = ({
   } | null>(null);
 
   const [exerciseHubOpen, setExerciseHubOpen] = useState(false);
-  const [exerciseHubTab, setExerciseHubTab] = useState<'catalog' | 'custom'>('catalog');
+  const [exerciseHubTab, setExerciseHubTab] = useTabValue<'catalog' | 'custom'>('exerciseHubTab', 'catalog');
   const [exerciseHubLockedTplId, setExerciseHubLockedTplId] = useState<string | null>(null);
   const [newExName, setNewExName] = useState('');
   const [newExMuscle, setNewExMuscle] = useState<MuscleGroup>('chest_upper');
@@ -220,7 +221,7 @@ export const PlanAndDataView: React.FC<PlanAndDataViewProps> = ({
   const [newExMoreOpen, setNewExMoreOpen] = useState(false);
   const [newExTargetTplId, setNewExTargetTplId] = useState<string>('');
   const [addSlotQuery, setAddSlotQuery] = useState('');
-  const [addSlotEquipFilter, setAddSlotEquipFilter] = useState<'all' | EquipmentCategory>('all');
+  const [addSlotEquipFilter, setAddSlotEquipFilter] = useTabValue<'all' | EquipmentCategory>('addSlotEquipFilter', 'all');
   const [pendingDeleteCustom, setPendingDeleteCustom] = useState<{
     ex: Exercise;
     usage: CustomExerciseUsage;
@@ -373,7 +374,7 @@ export const PlanAndDataView: React.FC<PlanAndDataViewProps> = ({
   const [csvPreview, setCsvPreview] = useState<CsvImportPreview | null>(null);
   const [csvOverrides, setCsvOverrides] = useState<Record<string, string | null>>({});
   const [csvImporting, setCsvImporting] = useState(false);
-  const [section, setSection] = useState<'plan' | 'settings'>('plan');
+  const [section, setSection] = useTabValue<'plan' | 'settings'>('section', 'plan');
   const sortable = useSortableRows();
 
   const openSlotEditor = (template: WorkoutTemplate, slot: TemplateSlot) => {
@@ -990,8 +991,8 @@ export const PlanAndDataView: React.FC<PlanAndDataViewProps> = ({
               </p>
               <p className="text-[12px] leading-snug text-ink-secondary">
                 {language === 'en'
-                  ? 'Plan finder, 10 templates, or custom split · your workout history & weights stay intact'
-                  : 'Plan-Finder, 10 Vorlagen oder eigener Split · Verlauf, Rekorde & Gewichte bleiben erhalten'}
+                  ? 'Plan finder for 2–6 days, 10 templates, or custom split · history, records & weights carry over'
+                  : 'Plan-Finder für 2–6 Tage, 10 Vorlagen oder eigener Split · Verlauf, Rekorde & Gewichte bleiben erhalten'}
               </p>
             </div>
           </div>
@@ -2244,6 +2245,7 @@ export const PlanAndDataView: React.FC<PlanAndDataViewProps> = ({
                         ['dumbbell', language === 'en' ? 'Dumbbell' : 'Kurzhantel'],
                         ['cable', language === 'en' ? 'Cable' : 'Kabel'],
                         ['bodyweight', language === 'en' ? 'Bodyweight' : 'Körpergewicht'],
+                        ['band', language === 'en' ? 'Band' : 'Widerstandsband'],
                       ] as Array<['all' | EquipmentCategory, string]>
                     ).map(([cat, lbl]) => {
                       const activeCat = addSlotEquipFilter === cat;
@@ -2503,6 +2505,7 @@ export const PlanAndDataView: React.FC<PlanAndDataViewProps> = ({
                           ['dumbbell', language === 'en' ? 'Dumbbell' : 'Kurzhantel'],
                           ['cable', language === 'en' ? 'Cable' : 'Kabel'],
                           ['bodyweight', language === 'en' ? 'Bodyweight' : 'Körpergewicht'],
+                          ['band', language === 'en' ? 'Band' : 'Widerstandsband'],
                         ] as Array<[EquipmentCategory, string]>
                       ).map(([eq, lbl]) => {
                         const activeEq = newExEquipment === eq;

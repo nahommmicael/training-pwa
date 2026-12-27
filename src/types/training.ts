@@ -39,13 +39,14 @@ export type MuscleGroup =
   | 'abs';
 
 export type WeightUnit = 'total' | 'per_hand' | 'bodyweight_plus' | 'assisted';
-export type EquipmentCategory = 'machine' | 'barbell' | 'dumbbell' | 'cable' | 'bodyweight';
+export type EquipmentCategory = 'machine' | 'barbell' | 'dumbbell' | 'cable' | 'bodyweight' | 'band';
 
 export function inferExerciseEquipment(
   ex: Pick<Exercise, 'id' | 'name' | 'weightUnit' | 'equipment'>,
 ): EquipmentCategory {
   if (ex.equipment) return ex.equipment;
   const hay = `${ex.id} ${ex.name}`.toLowerCase();
+  if (hay.includes('band_seated') || hay.includes('band_pull') || hay.includes('widerstandsband') || hay.includes('resistance band')) return 'band';
   // Kabel-Keywords VOR per_hand prüfen (fixt cable_fly_mid, low_to_high_cable_fly)
   if (
     hay.includes('kabel') || hay.includes('cable') || hay.includes('latzug') ||
@@ -71,6 +72,7 @@ const EQUIPMENT_SEARCH_ALIASES: Record<EquipmentCategory, string[]> = {
   barbell: ['langhantel', 'lh', 'sz', 'ez', 'barbell', 'stange'],
   dumbbell: ['kurzhantel', 'kh', 'dumbbell', 'db'],
   cable: ['kabel', 'kabelzug', 'seil', 'cable', 'latzug', 'pulldown'],
+  band: ['widerstandsband', 'widerstandsbänder', 'resistance band', 'band'],
   bodyweight: ['körpergewicht', 'eigengewicht', 'bodyweight', 'bw', 'frei'],
 };
 
@@ -415,6 +417,7 @@ export interface TrainingPlan {
     | 'home_glute_core'
     | 'ppl'
     | 'ppl_ul'
+    | 'coach'
     | 'custom';
   sourceTemplateVersion?: number;
   splitRule: 'torso_limbs_standard' | 'free';

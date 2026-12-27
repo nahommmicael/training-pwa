@@ -76,8 +76,9 @@ export function OnboardingCsvImport({ previewMode, onKeepOpen, onComplete, onCon
       </button>
       <ModalSheet open={open} title={en ? 'Import workout history' : 'Trainingsverlauf importieren'} onClose={() => { if (!busy) setOpen(false); }}
         footer={imported !== undefined ? <div className="space-y-2">
-          <button type="button" className="w-full min-h-12 rounded-full bg-[var(--app-action)] text-black font-semibold" onClick={onComplete}>{en ? 'Open app' : 'Zur App'}</button>
-          <button type="button" className="w-full min-h-11 text-ink-secondary font-medium" onClick={() => { setOpen(false); onContinue(); }}>{en ? 'Choose a plan' : 'Plan wählen'}</button>
+          <button type="button" className="w-full min-h-12 rounded-full bg-[var(--app-action)] text-black font-semibold" onClick={() => { setOpen(false); onContinue(); }}>{en ? 'Choose a plan' : 'Plan wählen'}</button>
+          <button type="button" className="w-full min-h-11 text-white/85 font-medium text-sm" onClick={onComplete}>{en ? 'Open app with default plan' : 'Direkt zur App (Standardplan)'}</button>
+          <p className="text-center text-xs text-ink-secondary">{en ? 'You can change plans later.' : 'Du kannst den Plan später wechseln.'}</p>
         </div> : preview && <button type="button" disabled={busy || !preview.newWorkoutCount || (preview.requiresUnit && !unit)} className="w-full min-h-12 rounded-full bg-[var(--app-action)] text-black font-semibold disabled:opacity-40" onClick={() => void commit()}>{en ? 'Import workouts' : 'Trainings importieren'}</button>}>
         <div className="space-y-3 pb-2">
           {busy && <p role="status" className="text-[13px] text-ink-secondary">{en ? 'Processing CSV…' : 'CSV wird verarbeitet…'}</p>}

@@ -131,3 +131,10 @@ export function balance(summary: Summary) {
 
   return { push, pull, pushPull, pushPct, pullPct, upper, lower, upperLower, upperPct, lowerPct };
 }
+
+// Adjacent narrow targets, excluding regions already grouped by emphasis.
+export const atlasNeighbors: Partial<Record<Region, Region[]>> = {
+  quads: ['adductors'], hamstrings: ['adductors'],
+  upper_back: ['traps'], chest: ['front_delts'],
+  forearms: ['biceps', 'triceps'],
+};

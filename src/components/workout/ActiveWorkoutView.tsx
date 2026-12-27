@@ -1,6 +1,8 @@
+import { beginnerAlternatives } from '../../db/seedPlanV2';
+import { stepDumbbell } from '../../engine/progression';
 import { PlateSheet, SetOptions } from './SetTools';
 import { plateBase } from '../../engine/plates';
-import { feedbackOf, isWorking, typeOfSet } from '../../engine/setDetails';
+import { feedbackOf, isWorking, quickExerciseLoad, typeOfSet } from '../../engine/setDetails';
 import { displayStepKg } from '../../engine/weightUnits';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
@@ -376,7 +378,8 @@ export const ActiveWorkoutView: React.FC<ActiveWorkoutViewProps> = ({
         ...exercise,
         sets: exercise.sets.map(set => set.id !== setId ? set : {
           ...set,
-          [field]: clampSetValue(field, set[field] + delta),
+          [field]: clampSetValue(field, field === 'weightKg' && currentExercise.weightUnit === 'per_hand'
+            ? stepDumbbell(set.weightKg, delta > 0 ? 1 : -1) : set[field] + delta),
         }),
       }),
     }));
@@ -453,13 +456,14 @@ export const ActiveWorkoutView: React.FC<ActiveWorkoutViewProps> = ({
     }
   };
 
+  const loadDelta = (kg: number, direction: 1 | -1) => currentExercise.weightUnit === 'per_hand'
+    ? stepDumbbell(kg, direction) - kg
+    : direction * currentExercise.stepKg * (currentExercise.weightUnit === 'assisted' ? -1 : 1);
+
   const markTooEasyAndBumpNext = async (completedSetId: string) => {
     haptics.progressionApplied('up');
     unlockAudio();
-    const delta =
-      currentExercise.weightUnit === 'assisted'
-        ? -currentExercise.stepKg
-        : currentExercise.stepKg;
+
     await updateActive((prev) => {
       const nextExercises = prev.exercises.map((exState, idx) => {
         if (idx !== currentIdx) return exState;
@@ -468,7 +472,7 @@ export const ActiveWorkoutView: React.FC<ActiveWorkoutViewProps> = ({
           sets: applyFollowSetAdjustment({
             sets: exState.sets,
             completedSetId,
-            deltaKg: delta,
+            deltaKg: loadDelta(exState.sets.find(s => s.id === completedSetId)?.weightKg ?? 0, 1),
             rir: 'too_easy',
           }),
         };
@@ -484,10 +488,7 @@ export const ActiveWorkoutView: React.FC<ActiveWorkoutViewProps> = ({
   ) => {
     haptics.progressionApplied('down');
     unlockAudio();
-    const dropDelta =
-      currentExercise.weightUnit === 'assisted'
-        ? currentExercise.stepKg
-        : -currentExercise.stepKg;
+
 
     await updateActive((prev) => {
       const nextExercises = prev.exercises.map((exState, idx) => {
@@ -496,7 +497,7 @@ export const ActiveWorkoutView: React.FC<ActiveWorkoutViewProps> = ({
           ? applyFollowSetAdjustment({
               sets: exState.sets,
               completedSetId,
-              deltaKg: dropDelta,
+              deltaKg: loadDelta(exState.sets.find(s => s.id === completedSetId)?.weightKg ?? 0, -1),
               rir: 'limit',
             })
           : exState.sets.map((s) =>
@@ -525,10 +526,7 @@ export const ActiveWorkoutView: React.FC<ActiveWorkoutViewProps> = ({
   const reduceFollowingSetsWeight = async (completedSetId: string) => {
     haptics.progressionApplied('down');
     unlockAudio();
-    const dropDelta =
-      currentExercise.weightUnit === 'assisted'
-        ? currentExercise.stepKg
-        : -currentExercise.stepKg;
+
 
     await updateActive((prev) => ({
       ...prev,
@@ -539,7 +537,7 @@ export const ActiveWorkoutView: React.FC<ActiveWorkoutViewProps> = ({
           sets: applyFollowSetAdjustment({
             sets: exState.sets,
             completedSetId,
-            deltaKg: dropDelta,
+            deltaKg: loadDelta(exState.sets.find(s => s.id === completedSetId)?.weightKg ?? 0, -1),
             rir: 'limit',
           }),
         };
@@ -742,7 +740,8 @@ export const ActiveWorkoutView: React.FC<ActiveWorkoutViewProps> = ({
       : null;
 
   const swapCandidates = useMemo(() => {
-    const preconfiguredIds = currentSlot?.alternativeExerciseIds ?? [];
+    const preconfiguredIds = [...(currentSlot?.alternativeExerciseIds ?? []),
+      ...(beginnerAlternatives[currentExercise.id] ?? [])];
     const primaryAndAlts = new Set([
       ...(currentSlot ? [currentSlot.primaryExerciseId] : []),
       ...preconfiguredIds,
@@ -919,13 +918,7 @@ export const ActiveWorkoutView: React.FC<ActiveWorkoutViewProps> = ({
       name: cleanName,
       primaryMuscle: quickCreateMuscle,
       secondaryMuscles: [],
-      equipment: quickCreateBodyweight
-        ? 'bodyweight'
-        : equipFilter !== 'all'
-          ? equipFilter
-          : undefined,
-      stepKg: 2.5,
-      weightUnit: quickCreateBodyweight ? 'bodyweight_plus' : 'total',
+      ...quickExerciseLoad(equipFilter, quickCreateBodyweight),
       isUnilateral: false,
       setup: {},
       cues: [],
@@ -1224,12 +1217,23 @@ export const ActiveWorkoutView: React.FC<ActiveWorkoutViewProps> = ({
       </section>
 
       {/* Collapsible Warm-up Card */}
-      {warmups.length > 0 && !currentItem.warmupDismissed && (
+      {warmups.length > 0 && !currentItem.warmupDismissed && (() => {
+        const checkedWarmupCount = warmups.filter((w) => !!currentItem.checkedWarmups?.[w.index]).length;
+        return (
         <section className="apple-surface rounded-[22px] px-4 py-3">
-          <div className="flex items-center justify-between">
-            <span className="text-[13px] font-semibold text-ink-secondary">
-              {m.workout.warmupTitle}
-            </span>
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2 min-w-0">
+              <span className="text-[13px] font-semibold text-ink-secondary">
+                {m.workout.warmupTitle}
+              </span>
+              {checkedWarmupCount > 0 && (
+                <span className="inline-flex items-center gap-1 rounded-full bg-accent-green/12 px-2 py-0.5 text-[10.5px] font-medium text-accent-green tabular-nums">
+                  <Check className="h-3 w-3 shrink-0" aria-hidden="true" />
+                  {checkedWarmupCount}/{warmups.length}{' '}
+                  {language === 'en' ? 'logged' : 'gespeichert'}
+                </span>
+              )}
+            </div>
             <button
               type="button"
               onClick={() =>
@@ -1240,7 +1244,7 @@ export const ActiveWorkoutView: React.FC<ActiveWorkoutViewProps> = ({
                   ),
                 }))
               }
-              className="text-[12px] font-medium text-ink-secondary"
+              className="text-[12px] font-medium text-ink-secondary shrink-0"
             >
               {m.common.hide}
             </button>
@@ -1277,22 +1281,26 @@ export const ActiveWorkoutView: React.FC<ActiveWorkoutViewProps> = ({
                       return { ...item, checkedWarmups };
                     }) }));
                   }}
-                  className={`rounded-xl px-3 py-2 border flex items-center justify-between text-left transition-colors ${
+                  className={`rounded-xl px-3 py-2 border flex items-center justify-between gap-2 text-left transition-colors ${
                     checked
                       ? 'bg-[#122618]/90 border-accent-green/25 text-accent-green'
                       : 'bg-white/[0.04] border-white/[0.07] text-white'
                   }`}
                 >
-                  <span className="text-[13px] font-medium tabular-nums">
+                  <span className="text-[13px] font-medium tabular-nums truncate">
                     {formatWeight(w.weightKg)} {wuUnit} × {w.reps}
                   </span>
-                  <span className="text-[11px] opacity-75">{wuLabel}</span>
+                  <span className="inline-flex items-center gap-1 text-[11px] opacity-80 shrink-0">
+                    {checked && <Check className="h-3 w-3 shrink-0" aria-hidden="true" />}
+                    {wuLabel}
+                  </span>
                 </button>
               );
             })}
           </div>
         </section>
-      )}
+        );
+      })()}
 
       {/* Working Sets (Active Set Focus + Ghost-Pacer + Tactile Bump + Ripple) */}
       <section className="space-y-2.5">
@@ -1306,23 +1314,15 @@ export const ActiveWorkoutView: React.FC<ActiveWorkoutViewProps> = ({
             set.completed &&
             justCompletedSetId === set.id &&
             isWorking(set) && feedbackOf(set) === 'optimal';
+          const lowerLoad = set.weightKg + loadDelta(set.weightKg, -1);
           const missedMinReps =
             isWorking(set) && set.completed &&
             justCompletedSetId === set.id &&
             set.reps > 0 &&
             set.reps < currentItem.minReps &&
             hasFollowingOpenSet &&
-            (isAssisted || set.weightKg >= currentExercise.stepKg);
-          const reducedNextWeight = Math.max(
-            0,
-            Math.round(
-              (set.weightKg +
-                (isAssisted
-                  ? currentExercise.stepKg
-                  : -currentExercise.stepKg)) *
-                100,
-            ) / 100,
-          );
+            (isAssisted || (lowerLoad < set.weightKg && lowerLoad >= 0));
+          const reducedNextWeight = Math.max(0, Math.round(lowerLoad * 100) / 100);
 
           const prevSet = isWorking(set) ? lastSessionSets[currentItem.sets.slice(0, idx).filter(isWorking).length] : undefined;
 
@@ -1396,15 +1396,48 @@ export const ActiveWorkoutView: React.FC<ActiveWorkoutViewProps> = ({
 
                 <div className="flex items-center justify-between gap-2 mb-2.5">
                   <div className="flex items-center gap-1.5 min-w-0 flex-wrap">
-                    <button type="button" aria-haspopup="dialog"
-                      aria-label={`${m.workout.setLabel} ${idx + 1} · ${language === 'en' ? 'Set type and RIR' : 'Satztyp und RIR'}`}
-                      onClick={() => setTool({ kind: 'type', id: set.id })}
-                      className="inline-flex min-h-11 min-w-11 -my-1 items-center gap-1.5 rounded-xl bg-white/[0.065] justify-center px-2 text-[13px] font-semibold tabular-nums active:bg-white/15">
-                      <span style={{color: isActiveFocus ? 'var(--app-action)' : undefined}}>
-                        {{ normal: idx + 1, warmup: 'W', drop: 'D', failure: 'F' }[typeOfSet(set)]}
-                      </span>
-                      {typeof set.rir === 'number' && <span className="text-[11px] text-white/70">RIR {set.rir}</span>}
-                    </button>
+                    {(() => {
+                      const setKind = typeOfSet(set);
+                      const workingNumber = currentItem.sets
+                        .slice(0, idx)
+                        .filter(isWorking).length + 1;
+                      const badgeLabel = {
+                        normal: String(workingNumber),
+                        warmup: 'W',
+                        drop: 'D',
+                        failure: 'F',
+                      }[setKind];
+                      const badgeTone =
+                        setKind === 'warmup'
+                          ? 'bg-status-warn/10 border-status-warn/30 text-status-warn'
+                          : setKind === 'failure'
+                            ? 'bg-accent-red/12 border-accent-red/30 text-accent-red'
+                            : setKind === 'drop'
+                              ? 'bg-white/[0.09] border-white/[0.18] text-white'
+                              : isActiveFocus
+                                ? 'bg-[rgba(var(--app-action-rgb,126,178,232),0.10)] border-[rgba(var(--app-action-rgb,126,178,232),0.36)] text-[var(--app-action,#7eb2e8)]'
+                                : 'bg-white/[0.06] border-white/[0.12] text-white/90';
+                      return (
+                        <button
+                          type="button"
+                          aria-haspopup="dialog"
+                          aria-label={`${m.workout.setLabel} ${workingNumber} · ${language === 'en' ? 'Set type and RIR' : 'Satztyp und RIR'}`}
+                          onClick={() => setTool({ kind: 'type', id: set.id })}
+                          className={`inline-flex min-h-11 min-w-11 -my-1 items-center justify-center gap-1 rounded-xl border px-2.5 text-[13px] font-semibold tabular-nums transition-colors active:bg-white/15 ${badgeTone}`}
+                        >
+                          <span>{badgeLabel}</span>
+                          {typeof set.rir === 'number' && (
+                            <span className="text-[11px] font-medium text-white/75">
+                              · RIR {set.rir}
+                            </span>
+                          )}
+                          <ChevronDown
+                            className="h-3 w-3 shrink-0 opacity-60"
+                            aria-hidden="true"
+                          />
+                        </button>
+                      );
+                    })()}
                     {plateBase(currentExercise, massUnit) !== undefined && !set.completed && (
                       <button type="button" className="h-11 w-11 -my-1 grid place-items-center text-white/65 active:text-white"
                         aria-label={language === 'en' ? 'Plate calculator' : 'Scheibenrechner'}
@@ -1673,11 +1706,11 @@ export const ActiveWorkoutView: React.FC<ActiveWorkoutViewProps> = ({
                     <span className="text-[11px] opacity-75 whitespace-nowrap tabular-nums">
                       {hasFollowingOpenSet
                         ? `${isAssisted
-                            ? `-${formatWeight(currentExercise.stepKg)}`
-                            : `+${formatWeight(currentExercise.stepKg)}`} ${massUnit}`
+                            ? `-${formatWeight(Math.abs(loadDelta(set.weightKg, 1)))}`
+                            : `+${formatWeight(Math.abs(loadDelta(set.weightKg, 1)))}`} ${massUnit}`
                         : language === 'en'
-                          ? `next time ${isAssisted ? '-' : '+'}${formatWeight(currentExercise.stepKg)} ${massUnit}`
-                          : `nächstes Mal ${isAssisted ? '-' : '+'}${formatWeight(currentExercise.stepKg)} ${massUnit}`}
+                          ? `next time ${isAssisted ? '-' : '+'}${formatWeight(Math.abs(loadDelta(set.weightKg, 1)))} ${massUnit}`
+                          : `nächstes Mal ${isAssisted ? '-' : '+'}${formatWeight(Math.abs(loadDelta(set.weightKg, 1)))} ${massUnit}`}
                     </span>
                   </button>
                   <button
@@ -1918,7 +1951,7 @@ export const ActiveWorkoutView: React.FC<ActiveWorkoutViewProps> = ({
       {toolSet && tool?.kind === 'type' && <SetOptions set={toolSet} onClose={() => setTool(undefined)}
         save={(setType, rir) => updateSet(toolSet.id, { setType, rir, isWarmup: setType === 'warmup',
           feedback: toolSet.feedback ?? (typeof toolSet.rir === 'string' ? toolSet.rir : 'optimal') })} />}
-      {toolSet && tool?.kind === 'plates' && <PlateSheet exercise={currentExercise} set={toolSet}
+      {toolSet && tool?.kind === 'plates' && <PlateSheet female={bodyForm ? bodyForm === 'female' : female} exercise={currentExercise} set={toolSet}
         onClose={() => setTool(undefined)} apply={async (base, weightKg) => {
           await saveExerciseSetup(currentExercise.id, { plateBase: { ...currentExercise.setup.plateBase, [massUnit]: base } });
           await updateSet(toolSet.id, { weightKg });
@@ -2261,6 +2294,7 @@ export const ActiveWorkoutView: React.FC<ActiveWorkoutViewProps> = ({
                     ['dumbbell', language === 'en' ? 'Dumbbell' : 'Kurzhantel'],
                     ['cable', language === 'en' ? 'Cable' : 'Kabel'],
                     ['bodyweight', language === 'en' ? 'Bodyweight' : 'Körpergewicht'],
+                    ['band', language === 'en' ? 'Band' : 'Widerstandsband'],
                   ] as Array<['all' | EquipmentCategory, string]>
                 ).map(([cat, lbl]) => {
                   const activeCat = equipFilter === cat;
@@ -2545,7 +2579,7 @@ export const ActiveWorkoutView: React.FC<ActiveWorkoutViewProps> = ({
         allowDecimal={padState?.field === 'weight'}
         quickAdds={
           padState?.field === 'weight'
-            ? [1.25, currentExercise.stepKg, 5].filter(
+            ? (currentExercise.weightUnit === 'per_hand' ? [1, 2, 4] : [1.25, currentExercise.stepKg, 5]).filter(
                 (v, i, arr) => arr.indexOf(v) === i,
               )
             : [1, 2, 5]

@@ -15,7 +15,7 @@ import {
   type BodyForm,
   type MeasureType,
   type OnboardingDraft,
-  type TemplateKey,
+  type ResolvedPlanKind,
 } from '../components/onboarding/onboardingEngine';
 
 export function shouldShowInitialOnboarding(params: {
@@ -32,7 +32,7 @@ export function shouldShowInitialOnboarding(params: {
 }
 
 function mapSourceTemplateKey(
-  kind: TemplateKey | 'free',
+  kind: ResolvedPlanKind,
 ): NonNullable<TrainingPlan['sourceTemplateKey']> {
   switch (kind) {
     case 'split':
@@ -55,6 +55,8 @@ function mapSourceTemplateKey(
       return 'ppl';
     case 'ppl_ul':
       return 'ppl_ul';
+    case 'coach':
+      return 'coach';
     case 'free':
     default:
       return 'custom';
@@ -65,6 +67,34 @@ function mapBodyForm(form: BodyForm | string): NonNullable<LocalProfile['bodyFor
   if (form === 'Männlich') return 'male';
   if (form === 'Weiblich') return 'female';
   return 'neutral';
+}
+
+function syncAtlasForm(id: string, form: LocalProfile['bodyForm']) {
+  try {
+    const key = 'progress-options:' + id;
+    const prefs = JSON.parse(localStorage.getItem(key) ?? '{}');
+    if (form === 'neutral') delete prefs.female;
+    else prefs.female = form === 'female';
+    localStorage.setItem(key, JSON.stringify(prefs));
+  } catch { /* The profile remains authoritative. */ }
+}
+
+// Calibration must survive leaving via CSV without creating or replacing a plan.
+export async function persistCalibration(form: BodyForm) {
+  const bodyForm = mapBodyForm(form);
+  const id = await db.transaction('rw', db.profiles, db.settings, async () => {
+    const settings = await db.settings.get('app') ?? DEFAULT_SETTINGS;
+    const profile = settings.activeProfileId ? await db.profiles.get(settings.activeProfileId)
+      : await db.profiles.toCollection().first();
+    const id = profile?.id ?? settings.activeProfileId ?? 'profile_default';
+    if (profile) await db.profiles.update(id, { bodyForm });
+    else await db.profiles.put({ id, name: 'OMUS', bodyForm, createdAt: Date.now(),
+      auth: { mode: 'local', provider: 'local' }, workoutsSinceBackup: 0,
+      excludedExerciseIds: [], excludedMovements: [] });
+    if (settings.activeProfileId !== id) await db.settings.put({ ...settings, activeProfileId: id });
+    return id;
+  });
+  syncAtlasForm(id, bodyForm);
 }
 
 function mapMeasureToWeightUnit(measure: MeasureType): WeightUnit {
@@ -82,7 +112,7 @@ export function buildWorkoutTemplatesFromOnboarding(
   draft: OnboardingDraft,
 ): {
   templates: WorkoutTemplate[];
-  resolvedKind: TemplateKey | 'free';
+  resolvedKind: ResolvedPlanKind;
   planName: string;
   trainingWeekdays: number[];
 } {
@@ -295,16 +325,7 @@ export async function commitOnboardingPlan(draft: OnboardingDraft): Promise<{
     },
   );
 
-  // Sync 3D muscle atlas body-form preference if explicitly selected
-  if (bodyForm === 'male' || bodyForm === 'female') {
-    try {
-      const storageKey = `progress-options:${savedProfileId}`;
-      const prev = JSON.parse(localStorage.getItem(storageKey) ?? '{}') as Record<string, unknown>;
-      localStorage.setItem(storageKey, JSON.stringify({ ...prev, female: bodyForm === 'female' }));
-    } catch {
-      /* ignore */
-    }
-  }
+  syncAtlasForm(savedProfileId, bodyForm);
 
   return {
     profileId: savedProfileId,

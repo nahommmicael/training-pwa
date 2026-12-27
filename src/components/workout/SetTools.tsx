@@ -3,7 +3,7 @@ import { ModalSheet } from '../ui/ModalSheet';
 import { NumberPadSheet } from '../ui/NumberPadSheet';
 import { useI18n } from '../../i18n';
 import { haptics } from '../../engine/haptics';
-import { typeOfSet } from '../../engine/setDetails';
+import { commitOnRirTap, typeOfSet } from '../../engine/setDetails';
 import { barOptions, calculatePlates, plateBase } from '../../engine/plates';
 import { toCanonicalWeight, toDisplayWeight } from '../../engine/weightUnits';
 import type { ActiveSet, Exercise, SetType } from '../../types/training';
@@ -18,6 +18,11 @@ export function SetOptions({ set, onClose, save }: {
   const en = useI18n().language === 'en';
   const [kind, setKind] = useState(typeOfSet(set));
   const [rir, setRir] = useState(typeof set.rir === 'number' ? set.rir : null);
+  const commit = async (value: number | null) => {
+    await save(kind, kind === 'failure' ? 0 : kind === 'warmup' ? null : value);
+    haptics.stoneClick();
+    onClose();
+  };
   const names = en ? ['Working set', 'Warm-up', 'Drop set', 'Failure'] : ['Arbeitssatz', 'Aufwärmen', 'Dropsatz', 'Muskelversagen'];
   return <ModalSheet open title={en ? 'Set type' : 'Satztyp'} onClose={onClose}>
     <div className="space-y-5 pb-2">
@@ -33,23 +38,21 @@ export function SetOptions({ set, onClose, save }: {
           <div className="grid grid-cols-6 gap-1">
             {[null,0,1,2,3,4].map(n => <button key={String(n)} type="button" aria-pressed={rir === n}
               aria-label={n == null ? (en ? 'No RIR' : 'Ohne RIR') : 'RIR ' + n}
-              className={chip(rir === n)} onClick={() => { haptics.detent(); setRir(n); }}>{n ?? '–'}</button>)}
+              className={chip(rir === n)} onClick={() => { if (commitOnRirTap(kind, n)) void commit(n); else { haptics.detent(); setRir(n); } }}>{n ?? '–'}</button>)}
           </div>
         </div>}
-      <button type="button" className={action} onClick={async () => {
-        await save(kind, kind === 'failure' ? 0 : kind === 'warmup' ? null : rir);
-        haptics.stoneClick(); onClose();
-      }}>{en ? 'Save' : 'Speichern'}</button>
+      <button type="button" className={action} onClick={() => void commit(rir)}>{en ? 'Save' : 'Speichern'}</button>
     </div>
   </ModalSheet>;
 }
 
-export function PlateSheet({ exercise, set, onClose, apply }: {
+export function PlateSheet({ exercise, set, onClose, apply, female }: {
+  female: boolean;
   exercise: Exercise; set: ActiveSet; onClose: () => void; apply: (base: number, kg: number) => Promise<void>;
 }) {
   const { language, massUnit: unit, numberText } = useI18n();
   const en = language === 'en';
-  const [base, setBase] = useState(plateBase(exercise, unit) ?? 0);
+  const [base, setBase] = useState(plateBase(exercise, unit, female) ?? 0);
   const [target, setTarget] = useState(set.weightKg);
   const [edit, setEdit] = useState<'base' | 'target'>();
   const { perSide, total, exact } = calculatePlates(target, base, unit);

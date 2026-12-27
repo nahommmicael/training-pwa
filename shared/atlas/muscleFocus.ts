@@ -460,5 +460,7 @@ export function equipmentLabel(eq: EquipmentCategory | 'all', lang: 'de' | 'en' 
       return isEn ? 'Cable' : 'Kabel';
     case 'bodyweight':
       return isEn ? 'Bodyweight' : 'Körpergewicht';
+    case 'band':
+      return isEn ? 'Band' : 'Widerstandsband';
   }
 }

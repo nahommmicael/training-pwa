@@ -1,3 +1,4 @@
+import { useTabValue } from '../../engine/navigation';
 import { isWorking, setCaption } from '../../engine/setDetails';
 import type { LoggedSet } from '../../types/training';
 import { useWeightData } from '../WeightProvider';
@@ -163,8 +164,8 @@ export const ProgressView: React.FC<ProgressViewProps> = ({
     () => profileRows(allMetrics, profile, includeLegacy),
     [allMetrics, profile, includeLegacy],
   );
-  const [segment, setSegment] = useState<Segment>('overview');
-  const [historyPeriod, setHistoryPeriod] = useState<7 | 28 | 90 | 'all'>('all');
+  const [segment, setSegment] = useTabValue<Segment>('segment', 'overview');
+  const [historyPeriod, setHistoryPeriod] = useTabValue<7 | 28 | 90 | 'all'>('historyPeriod', 'all');
   const [localDemoMode, setLocalDemoMode] = useState<DemoProfileKind>('real');
   const demoMode = PREVIEW_SANDBOX_ENABLED ? controlledDemoMode ?? localDemoMode : 'real';
   const setDemoMode = onChangeDemoMode ?? setLocalDemoMode;
@@ -194,20 +195,20 @@ export const ProgressView: React.FC<ProgressViewProps> = ({
     () => [...templates].sort((a, b) => a.order - b.order),
     [templates],
   );
-  const [dayFilter, setDayFilter] = useState<string>(() => sortedTemplates[0]?.id ?? 'all');
+  const [dayFilter, setDayFilter] = useTabValue<string>('dayFilter', sortedTemplates[0]?.id ?? 'all');
   useEffect(() => {
     if (!sortedTemplates.some((t) => t.id === dayFilter) && dayFilter !== 'all') {
       setDayFilter(sortedTemplates[0]?.id ?? 'all');
     }
   }, [sortedTemplates, dayFilter]);
-  const [selectedExerciseId, setSelectedExerciseId] = useState<string>('incline_chest_press');
-  const [pendingFocusExerciseId, setPendingFocusExerciseId] = useState<string | null>(null);
+  const [selectedExerciseId, setSelectedExerciseId] = useTabValue<string>('selectedExerciseId', 'incline_chest_press');
+  const [pendingFocusExerciseId, setPendingFocusExerciseId] = useTabValue<string | null>('pendingFocusExerciseId', null);
   const [highlightedExerciseId, setHighlightedExerciseId] = useState<string | null>(null);
   const exerciseRowRefs = useRef<Map<string, HTMLDivElement>>(new Map());
   const highlightTimerRef = useRef<number | null>(null);
   const [historySheetExerciseId, setHistorySheetExerciseId] = useState<string | null>(null);
   const [historySheetLimit, setHistorySheetLimit] = useState<number>(HISTORY_SHEET_CHUNK_SIZE);
-  const [strengthQuery, setStrengthQuery] = useState('');
+  const [strengthQuery, setStrengthQuery] = useTabValue<string>('strengthQuery', '');
   const [deleteId, confirmDelete] = useState<string>();
   const [selectedLog, setSelectedLog] = useState<WorkoutLog | null>(null);
   const [metricPad, setMetricPad] = useState<'weight' | 'waist' | null>(null);
@@ -222,12 +223,10 @@ export const ProgressView: React.FC<ProgressViewProps> = ({
 
   const segmentIndex = SEGMENTS.findIndex(([id]) => id === segment);
 
-  const userBw = useMemo(
-    () => getLatestUserBodyweightKg(activeMetrics, calibrationBodyForm),
-    [activeMetrics, calibrationBodyForm],
-  );
-
   const weights = useWeightData(activeMetrics, isPreviewReadOnly);
+  const userBw = weights.latest && weights.latest.weightKg > 35
+    ? weights.latest.weightKg
+    : getLatestUserBodyweightKg(activeMetrics, calibrationBodyForm);
   const weightStats = useMemo(() => calculateRolling7DayWeight(weights.chart), [weights.chart]);
   const waistStats = useMemo(() => calculateWaistDelta(activeMetrics), [activeMetrics]);
   const muscleRankings = useMemo(
@@ -627,6 +626,13 @@ export const ProgressView: React.FC<ProgressViewProps> = ({
       {/* SEGMENT 1: OVERVIEW */}
       {segment === 'strength' && (
         <div className="space-y-4 animate-view-in">
+          {!isPreviewReadOnly && !weights.latest && (
+            <button type="button" className="min-h-11 w-full flex items-center justify-between gap-2 text-[13px] text-ink-secondary tabular-nums"
+              onClick={() => setMetricPad('weight')}>
+              <span>{isEn ? 'Reference weight' : 'Richtwert'} · {formatWeight(userBw)} {massUnit}</span>
+              <span className="text-[var(--app-action)]">{isEn ? 'Add weight' : 'Gewicht eintragen'} ›</span>
+            </button>
+          )}
           {/* Kompakte Kraft-Übersicht */}
           {muscleRankings.ratedGroupsCount > 0 && (
             <section className="apple-surface rounded-[24px] p-4 space-y-3">
@@ -1387,7 +1393,7 @@ export const ProgressView: React.FC<ProgressViewProps> = ({
         unitLabel={metricPad === 'weight' ? 'kg' : 'cm'}
         initialValue={
           metricPad === 'weight'
-            ? (weightStats.latestRawKg ?? 80)
+            ? (weightStats.latestRawKg ?? userBw)
             : (waistStats.latestWaistCm ?? 85)
         }
         quickAdds={metricPad === 'weight' ? [0.1, 0.5, 1] : [0.5, 1, 2]}

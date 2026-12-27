@@ -1,3 +1,4 @@
+import { useTabValue } from '../../engine/navigation';
 import { isWorking } from '../../engine/setDetails';
 import { useWeightData } from '../WeightProvider';
 import { saveBodyMetric } from '../../db/saveBodyMetric';
@@ -150,11 +151,11 @@ export const HomeView: React.FC<HomeViewProps> = ({
   );
 
   const [forcePullForward, setForcePullForward] = useState(false);
-  const [sessionMode, setSessionMode] = useState<SessionMode>(chooseLowSleep ? 'low_sleep' : 'normal');
+  const [sessionMode, setSessionMode] = useTabValue<SessionMode>('sessionMode', chooseLowSleep ? 'low_sleep' : 'normal');
   useEffect(() => {
     if (chooseLowSleep) { setSessionMode('low_sleep'); onLowSleepConsumed?.(); }
   }, [chooseLowSleep, onLowSleepConsumed]);
-  const [comebackEnabled, setComebackEnabled] = useState<boolean | null>(null);
+  const [comebackEnabled, setComebackEnabled] = useTabValue<boolean | null>('comebackEnabled', null);
   const [pickerOpen, setPickerOpen] = useState(false);
   const [weekPlannerOpen, setWeekPlannerOpen] = useState(false);
   const [cardioLogOpen, setCardioLogOpen] = useState(false);
@@ -203,7 +204,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
     forcedTrainingDates: AppSettings['forcedTrainingDates'];
     label?: string;
   } | null>(null);
-  const [exercisePreviewExpanded, setExercisePreviewExpanded] = useState(false);
+  const [exercisePreviewExpanded, setExercisePreviewExpanded] = useTabValue<boolean>('exercisePreviewExpanded', false);
 
   const [now, setNow] = useState(() => new Date());
   useEffect(() => {
@@ -1197,6 +1198,8 @@ export const HomeView: React.FC<HomeViewProps> = ({
               {m.home.express}
             </button>
           </SlidingSegmentedControl>
+
+          {sessionMode === 'low_sleep' && <p className="text-[13px] leading-snug text-ink-secondary">{m.home.lowSleepHint}</p>}
 
           {/* Optional Comeback Mode (>= 10 days break) */}
           {comebackInfo.isComeback && (

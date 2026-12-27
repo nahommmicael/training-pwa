@@ -22,6 +22,7 @@ interface Props {
   pillStyle?: CSSProperties;
   label?: string;
   role?: 'group' | 'tablist';
+  allowDrag?: boolean;
 }
 
 export function SlidingSegmentedControl({
@@ -33,6 +34,7 @@ export function SlidingSegmentedControl({
   pillStyle,
   label,
   role = 'group',
+  allowDrag = true,
 }: Props) {
   const initialIndex = useRef(index);
   const root = useRef<HTMLDivElement>(null);
@@ -71,7 +73,7 @@ export function SlidingSegmentedControl({
     return Array.from(root.current?.querySelectorAll<HTMLButtonElement>(':scope > button') ?? []);
   }
   function down(e: PointerEvent<HTMLDivElement>) {
-    if (!e.isPrimary || e.button !== 0) return;
+    if (!allowDrag || !e.isPrimary || e.button !== 0) return;
     suppressClick.current = false;
     if (reducedMotion()) return;
     const selected = buttons()[index];

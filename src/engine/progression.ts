@@ -34,6 +34,16 @@ export function roundToStep(value: number, step: number): number {
   return Math.round(value * inv) / inv;
 }
 
+export function roundDumbbell(kg: number) {
+  return Math.max(1, roundToStep(kg, kg <= 10 ? 1 : 2));
+}
+
+// Step to the next actual rack position even from a manually entered off-grid load.
+export function stepDumbbell(kg: number, direction: 1 | -1) {
+  if (direction > 0) return kg < 10 ? Math.floor(kg) + 1 : (Math.floor(kg / 2) + 1) * 2;
+  return Math.max(1, kg <= 10 ? Math.ceil(kg) - 1 : (Math.ceil(kg / 2) - 1) * 2);
+}
+
 export function formatWeight(kg: number, unit: MassUnit = 'kg', lang: 'de' | 'en' = 'de'): string {
   return formatDisplayWeight(kg, unit, lang);
 }
@@ -172,7 +182,7 @@ export function calibrateStartWeight(params: {
   } = params;
 
   if (defaultStartKg === undefined || !Number.isFinite(defaultStartKg) || defaultStartKg <= 0) {
-    return 0;
+    return weightUnit === 'per_hand' ? 1 : 0;
   }
 
   const profile = resolveCalibrationProfile({ bodyForm, female });
@@ -197,6 +207,7 @@ export function calibrateStartWeight(params: {
   // Gentle bodyweight scaling anchored at 80 kg = 1.0x, plus profile-calibrated baseline.
   const bwFactor = 0.5 + 0.5 * (safeBw / 80);
   const factor = bwFactor * sexFactor(primaryMuscle, female, profile);
+  if (weightUnit === 'per_hand') return roundDumbbell(defaultStartKg * factor);
   const scaled = roundToStep(defaultStartKg * factor, stepKg);
   return Math.max(stepKg, Number.isFinite(scaled) ? scaled : stepKg);
 }
@@ -284,7 +295,9 @@ export function computeProgressionTarget(params: {
     displayUnit = 'kg',
   } = params;
   const isEn = lang === 'en';
-  const historyNewestFirst = history.map(workingEntry).filter(e => e.sets.length);
+  const sessions = history.map(workingEntry).filter(e => e.sets.some(set => set.reps > 0));
+  const regular = sessions.filter(entry => !entry.lowSleepMode);
+  const historyNewestFirst = regular.length ? regular : sessions;
   const weightText = (kg: number) => formatWeight(kg, displayUnit, lang);
   const profile = resolveCalibrationProfile({ bodyForm, female });
   const refBw = getReferenceBodyweightKg(profile);
@@ -502,12 +515,15 @@ export function computeProgressionTarget(params: {
   }
 
   // STANDARD & BODYWEIGHT_PLUS — Dynamic Double Progression
-  const topWeight = Math.max(...validHistory.map((s) => s.weightKg));
+  const rawTop = Math.max(...validHistory.map((s) => s.weightKg));
+  const topWeight = weightUnit === 'per_hand' ? roundDumbbell(rawTop) : rawTop;
   const lastSummary = `${validHistory
     .map((s) => `${weightText(s.weightKg)}×${s.reps}`)
     .join(' · ')}`;
 
-  const isLargeJump = topWeight > 0 && stepKg / topWeight > 0.15;
+  const nextWeight = weightUnit === 'per_hand' ? stepDumbbell(topWeight, 1) : roundToStep(topWeight + stepKg, stepKg);
+  const increment = nextWeight - topWeight;
+  const isLargeJump = topWeight > 0 && increment / topWeight > 0.15;
   const unlockThreshold = isLargeJump ? maxReps + 2 : maxReps;
 
   const topSet = validHistory[0];
@@ -515,8 +531,6 @@ export function computeProgressionTarget(params: {
   const hasLimit = validHistory.some((s) => feedbackOf(s) === 'limit');
   const topHitUnlock = topSet.reps >= unlockThreshold;
   const othersStayInRange = otherSets.every((s) => s.reps >= minReps);
-
-  const nextWeight = roundToStep(topWeight + stepKg, stepKg);
 
   // 1) A limit set -> consolidate, never increase.
   if (hasLimit) {
@@ -539,7 +553,7 @@ export function computeProgressionTarget(params: {
       status: 'increase_weight',
       suggestedWeightKg: nextWeight,
       suggestedReps: minReps,
-      badgeText: `+${weightText(stepKg)} ${displayUnit}`,
+      badgeText: `+${weightText(increment)} ${displayUnit}`,
       headline: isEn
         ? `Target today: ${weightText(nextWeight)}${unitSuffix} × ${minReps}–${maxReps}`
         : `Ziel heute: ${weightText(nextWeight)}${unitSuffix} × ${minReps}–${maxReps}`,
@@ -557,8 +571,8 @@ export function computeProgressionTarget(params: {
       suggestedReps: maxReps + 1,
       badgeText: isEn ? 'Jump guard' : 'Sprung-Schutz',
       headline: isEn
-        ? `Hit ${maxReps + 1}–${maxReps + 2} reps first before +${weightText(stepKg)} ${displayUnit}`
-        : `Erst ${maxReps + 1}–${maxReps + 2} Wdh. sichern vor +${weightText(stepKg)} ${displayUnit}`,
+        ? `Hit ${maxReps + 1}–${maxReps + 2} reps first before +${weightText(increment)} ${displayUnit}`
+        : `Erst ${maxReps + 1}–${maxReps + 2} Wdh. sichern vor +${weightText(increment)} ${displayUnit}`,
       lastSummary,
       isPlateau,
       isLargeJump,

@@ -134,6 +134,14 @@ export const EXERCISE_NAMES: Partial<Record<AppLanguage, Record<string, string>>
     ab_wheel_rollout: 'Ab Wheel Rollout',
     cable_pallof_press: 'Cable Pallof Press (Anti-Rotation)',
     side_plank: 'Side Plank',
+    bw_squat: 'Bodyweight Squat',
+    bw_reverse_lunge: 'Bodyweight Reverse Lunge',
+    pike_push_up: 'Pike Push-Up',
+    hamstring_walkout: 'Hamstring Walkout',
+    prone_w_raise: 'Prone W Raise',
+    prone_pulldown: 'Prone Pulldown',
+    band_seated_row: 'Seated Resistance Band Row',
+    band_pull_apart: 'Band Pull-Apart',
   },
 };
 
@@ -143,6 +151,14 @@ export const EXERCISE_NAMES: Partial<Record<AppLanguage, Record<string, string>>
  */
 export const TEMPLATE_LABELS: Partial<Record<AppLanguage, Record<string, string>>> = {
   en: {
+    'Ganzkörper A/B': 'Full Body A/B',
+    'Ganzkörper A/B/C': 'Full Body A/B/C',
+    'Unterkörper · Oberkörper · Ganzkörper': 'Lower · Upper · Full Body',
+    'Oberkörper / Unterkörper · Glutes': 'Upper / Lower · Glutes',
+    'Oberkörper / Unterkörper A/B': 'Upper / Lower A/B',
+    'Unterkörper / Oberkörper · Glutes': 'Lower / Upper · Glutes',
+    'Oberkörper / Unterkörper · Push / Pull / Legs': 'Upper / Lower · Push / Pull / Legs',
+    'Unterkörper C': 'Lower Body C',
     'Ganzkörper A': 'Full Body A',
     'Ganzkörper B': 'Full Body B',
     'Ganzkörper C': 'Full Body C',

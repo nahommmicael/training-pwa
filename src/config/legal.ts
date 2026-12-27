@@ -1,7 +1,7 @@
 import { CONSENT_VERSION } from '../engine/privacy';
 
 // RELEASE BLOCKER: replace both translations, remove inapplicable optional details,
-// publish the reviewed policy and supply its public URL in App Store Connect.
+// publish the reviewed policy and supply its public URLs below and in App Store Connect.
 // Bump CONSENT_VERSION when processing purposes or scope change.
 export const operator = {
   name: { de: '[Vollständiger Name / Firma und Rechtsform]', en: '[Full legal name and legal form]' },
@@ -13,6 +13,17 @@ export const operator = {
     en: '[If applicable: representative, register and number, VAT/business ID, regulator, professional details, data protection officer]',
   },
 };
+
+/**
+ * Central public URLs for App Store Connect, Settings, and Paywall (Apple Guideline 3.1.2).
+ * RELEASE BLOCKER: replace every placeholder with the final HTTPS URL before submission.
+ */
+export const LEGAL_URLS = {
+  privacy: '[https://omus.example/privacy]',
+  terms: '[https://omus.example/terms]',
+  imprint: '[https://omus.example/imprint]',
+  support: '[https://omus.example/support]',
+} as const;
 
 export function legalDocuments(lang: 'de' | 'en') {
   const en = lang === 'en';

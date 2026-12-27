@@ -129,3 +129,17 @@ Aktive und protokollierte Sätze nutzen `setType` (Standard `normal`), numerisch
 Beim Tausch bewahrt `swapRemaining` abgeschlossene Sätze unter einer eigenen Slot-ID. Die Ersatzübung behält die ursprüngliche Plan-Slot-ID. `saveExerciseSetup` schreibt Notizen, Geräteeinstellungen und das je Einheit gewählte Leergewicht atomar in Übung und Profilpräferenz. Der v2-Export berücksichtigt auch ältere Änderungen direkt an Übungen. Beim Import vor dem ersten Seeding wendet `seedDatabase` die wiederhergestellten Präferenzen auf den Katalog an.
 
 `plates.ts` rechnet mit symmetrischen Standardscheibenpaaren in kg oder lbs ohne Inventarlimit. Bei gleichem Abstand wird die niedrigere Last vorgeschlagen.
+
+### Kalibrierung, Progression und Navigation
+
+- `persistCalibration` sichert das Körpermodell vor dem CSV-Einstieg unabhängig vom Plan und synchronisiert die profilbezogene Atlas-Präferenz. Die Vorschau schreibt keine Kalibrierung.
+- Die Progression bevorzugt reguläre Arbeitssätze vor reduzierten Tagen. Kurzhanteln folgen bis 10 kg dem 1-kg-Raster und danach dem 2-kg-Raster.
+- `TabMemory` hält nur Auswahlwerte und Scrollpositionen pro aktivem Profil im RAM. Ein gezielter Übungssprung hat Vorrang. Beim Tabwechsel wird der Atlas ausgehängt. Nur explizite Zurück-Buttons mit `data-edge-back` aktivieren die iOS-Randgeste außerhalb von Dialogen.
+
+### Lokale Plan-Empfehlung
+
+Onboarding und Plan-Finder verwenden dieselbe reine Evaluierung in `src/components/onboarding/onboardingEngine.ts`. Die zehn kuratierten Vorlagen bleiben als feste Basis erhalten, wenn Ort, Frequenz und Ziel passen. Bereits vorhandene Slots werden bei Bedarf über Equipment-kompatible Bewegungsalternativen angepasst und mit dem bestehenden Zeitmodell auf die gewählte Dauer gekürzt. Fehlende Einzelgeräte werden automatisch ersetzt, freie Vorlagenwahl und explizite Übungstausche bleiben möglich.
+
+`coachPlan.ts` schließt die übrigen Kombinationen mit fest definierten Splits für zwei bis sechs Einheiten, priorisierten Bewegungsmustern und rotationsfähigen Rankings. Die Auswahl berücksichtigt Equipment-Anforderungen pro Übung, bereits verwendete Übungen, direkt aufeinanderfolgende axiale Belastung und die Unter-/Oberkörper-Priorität. Satzumfang, Wiederholungen und Pausen hängen von Erfahrung, Ziel, Belastung und Zeitbudget ab. Die Engine liefert zusätzlich bis zu zwei nach Ort, Ziel und Frequenz bewertete kuratierte Alternativen. Diese können im selben Plan-Finder mit weiterhin gültigen Equipment-Angaben übernommen werden.
+
+Für Zuhause werden Kurzhanteln, Bänder, Bank, Klimmzugstange, Langhantel und Rack unabhängig erfasst. Im Studio gibt es Ausstattungsgruppen und den bestehenden Geräte-Opt-out. Körpergewichtstraining ist immer verfügbar; ohne geeignete Zugmöglichkeit sind Rückenübungen unbeladen. Bandübungen erfassen im bestehenden Gewichtsmodell den nominalen Herstellerwiderstand. Übernommene Coach-Pläne speichern `sourceTemplateKey: 'coach'`, die bestehenden Vorlagen behalten ihre Quellschlüssel. Die Matrix prüft die Kombinationen aller Ausstattungsgruppen mit Frequenz, Ziel, Erfahrung und Dauer sowie Einzelgeräte-Opt-outs und die Übernahme alternativer Vorlagen.
