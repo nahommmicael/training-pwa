@@ -1,3 +1,5 @@
+import { usePro } from '../../engine/storekit/ProProvider';
+import { ProBadge } from '../ui/OMUSProPaywall';
 import { ShareCardSheet } from '../ui/ShareCardSheet';
 import { workoutShareAtlas } from '../../engine/shareCards';
 import type { StoneTheme } from '../ui/StoneAppBackground';
@@ -51,7 +53,10 @@ export const WorkoutSummaryModal: React.FC<WorkoutSummaryModalProps> = ({
   onClose, female, stone, exercises,
 }) => {
   const { m, language, locale, massUnit, weightText: formatWeight, displayWeight } = useI18n();
+  const pro = usePro();
   const [shareOpen, setShareOpen] = useState(false);
+  const showingShare = shareOpen && pro.isPro;
+  useEffect(() => { if (!pro.isPro) setShareOpen(false); }, [pro.isPro]);
   const [ringCount, setRingCount] = useState(0);
 
   useEffect(() => {
@@ -87,7 +92,7 @@ export const WorkoutSummaryModal: React.FC<WorkoutSummaryModalProps> = ({
   const atlas = workoutShareAtlas(log, exercises);
   return (<>
     <ModalSheet
-      open={Boolean(summary) && !shareOpen}
+      open={Boolean(summary) && !showingShare && pro.destination === null}
       onClose={onClose}
       title={m.summary.title}
       subtitle={localizeTemplateText(log.templateTitle, language)}
@@ -313,8 +318,8 @@ export const WorkoutSummaryModal: React.FC<WorkoutSummaryModalProps> = ({
           </div>
         )}
 
-        <button type="button" onClick={() => setShareOpen(true)} className="w-full min-h-12 rounded-full bg-white/[0.065] border border-white/[0.09] text-white text-[15px] font-semibold flex items-center justify-center gap-2">
-          <Share2 size={17} />{language === 'en' ? 'Share workout' : 'Training teilen'}
+        <button type="button" onClick={() => pro.isPro ? setShareOpen(true) : pro.openPaywall('share')} className="w-full min-h-12 rounded-full bg-white/[0.065] border border-white/[0.09] text-white text-[15px] font-semibold flex items-center justify-center gap-2">
+          <Share2 size={17} />{language === 'en' ? 'Share workout' : 'Training teilen'} {!pro.isPro && <ProBadge />}
         </button>
         <button
           type="button"
@@ -325,7 +330,7 @@ export const WorkoutSummaryModal: React.FC<WorkoutSummaryModalProps> = ({
         </button>
       </div>
     </ModalSheet>
-    {shareOpen && <ShareCardSheet open onClose={() => setShareOpen(false)} data={{
+    {showingShare && <ShareCardSheet open onClose={() => setShareOpen(false)} data={{
       title: localizeTemplateText(log.templateTitle, language),
       subtitle: new Date(log.finishedAt).toLocaleDateString(locale, { dateStyle: 'long' }),
       stats: [{ label: language === 'en' ? 'Duration' : 'Dauer', value: `${minutes} min` },

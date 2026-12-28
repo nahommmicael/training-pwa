@@ -1,6 +1,7 @@
 import SwiftUI
 import UIKit
 import WebKit
+import StoreKit
 import Capacitor
 
 /// Thin WKNavigationDelegate proxy around Capacitor's built-in WebViewDelegationHandler.
@@ -49,6 +50,7 @@ final class NotificationAccessPlugin: CAPPlugin, CAPBridgedPlugin {
     let identifier = "NotificationAccessPlugin"
     let jsName = "NotificationAccess"
     let pluginMethods: [CAPPluginMethod] = [
+        CAPPluginMethod(name: "trialReminderDate", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "openSettings", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "getAppState", returnType: CAPPluginReturnPromise)
     ]
@@ -76,6 +78,23 @@ final class NotificationAccessPlugin: CAPPlugin, CAPBridgedPlugin {
         }
     }
 
+    // Use the verified transaction date even after a delayed approval or a restore.
+    @objc func trialReminderDate(_ call: CAPPluginCall) {
+        Task {
+            for await result in StoreKit.Transaction.currentEntitlements {
+                guard case .verified(let transaction) = result,
+                      transaction.productID == "com.nahommmicael.training.pro.yearly",
+                      transaction.offerType == .introductory, transaction.revocationDate == nil,
+                      !transaction.isUpgraded, let end = transaction.expirationDate,
+                      abs(end.timeIntervalSince(transaction.purchaseDate) - 7 * 86400) < 7200 else { continue }
+                let reminder = end.addingTimeInterval(-2 * 86400)
+                call.resolve(["at": reminder.timeIntervalSince1970 * 1000])
+                return
+            }
+            call.resolve(["at": 0])
+        }
+    }
+
     @objc func openSettings(_ call: CAPPluginCall) {
         DispatchQueue.main.async {
             guard let url = URL(string: UIApplication.openNotificationSettingsURLString) else {
@@ -86,8 +105,28 @@ final class NotificationAccessPlugin: CAPPlugin, CAPBridgedPlugin {
     }
 }
 
+private let launchColor = UIColor(red: 8.0 / 255, green: 8.0 / 255, blue: 8.0 / 255, alpha: 1)
+
+/// Keeps the native launch artwork in place until the React tree has painted.
+@objc(OMUSLaunchPlugin)
+final class OMUSLaunchPlugin: CAPPlugin, CAPBridgedPlugin {
+    let identifier = "OMUSLaunchPlugin"
+    let jsName = "OMUSLaunch"
+    let pluginMethods: [CAPPluginMethod] = [CAPPluginMethod(name: "hide", returnType: CAPPluginReturnPromise)]
+    var onReady: (() -> Void)?
+
+    @objc func hide(_ call: CAPPluginCall) {
+        DispatchQueue.main.async {
+            self.onReady?()
+            call.resolve()
+        }
+    }
+}
+
 private final class BouncingBridgeViewController: CAPBridgeViewController {
     private var navigationProxy: ResilientNavigationProxy?
+    private var launchOverlay: UIView?
+    private var launchRetry: DispatchWorkItem?
 
     override func capacitorDidLoad() {
         super.capacitorDidLoad()
@@ -95,6 +134,12 @@ private final class BouncingBridgeViewController: CAPBridgeViewController {
         bridge?.registerPluginInstance(HealthWeightPlugin())
         bridge?.registerPluginInstance(RestChimePlugin())
         bridge?.registerPluginInstance(NotificationAccessPlugin())
+        bridge?.registerPluginInstance(StoreKitPlugin())
+        bridge?.registerPluginInstance(AppIconPlugin())
+        let launch = OMUSLaunchPlugin()
+        launch.onReady = { [weak self] in self?.hideLaunchOverlay() }
+        bridge?.registerPluginInstance(launch)
+        installLaunchOverlay()
         bridge?.registerPluginInstance(WorkoutLiveActivityPlugin())
         bridge?.registerPluginInstance(TextureHapticsPlugin())
         bridge?.registerPluginInstance(ShareCardPlugin())
@@ -114,12 +159,63 @@ private final class BouncingBridgeViewController: CAPBridgeViewController {
     }
 
     deinit {
+        launchRetry?.cancel()
         NotificationCenter.default.removeObserver(self, name: UIApplication.didBecomeActiveNotification, object: nil)
     }
 
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
         enableNativeBounce()
+    }
+
+    private func installLaunchOverlay() {
+        guard let webView else { return }
+        webView.isOpaque = false
+        webView.backgroundColor = launchColor
+        webView.scrollView.backgroundColor = launchColor
+        webView.underPageBackgroundColor = launchColor
+
+        let overlay = UIView(frame: webView.bounds)
+        overlay.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        overlay.backgroundColor = launchColor
+        webView.addSubview(overlay)
+        launchOverlay = overlay
+        scheduleLaunchRetry()
+    }
+
+    private func scheduleLaunchRetry() {
+        launchRetry?.cancel()
+        let retry = DispatchWorkItem { [weak self] in
+            guard let self, let overlay = self.launchOverlay else { return }
+            let button = UIButton(type: .system)
+            let german = Locale.preferredLanguages.first?.hasPrefix("de") == true
+            button.setTitle(german ? "Erneut versuchen" : "Try again", for: .normal)
+            button.setTitleColor(.white, for: .normal)
+            button.titleLabel?.font = .preferredFont(forTextStyle: .headline)
+            button.translatesAutoresizingMaskIntoConstraints = false
+            button.addTarget(self, action: #selector(self.retryLaunch(_:)), for: .touchUpInside)
+            overlay.addSubview(button)
+            NSLayoutConstraint.activate([
+                button.centerXAnchor.constraint(equalTo: overlay.centerXAnchor),
+                button.topAnchor.constraint(equalTo: overlay.centerYAnchor, constant: 100),
+                button.heightAnchor.constraint(greaterThanOrEqualToConstant: 44)
+            ])
+        }
+        launchRetry = retry
+        DispatchQueue.main.asyncAfter(deadline: .now() + 15, execute: retry)
+    }
+
+    @objc private func retryLaunch(_ sender: UIButton) {
+        sender.removeFromSuperview()
+        webView?.reload()
+        scheduleLaunchRetry()
+    }
+
+    private func hideLaunchOverlay() {
+        launchRetry?.cancel()
+        guard let overlay = launchOverlay else { return }
+        launchOverlay = nil
+        overlay.removeFromSuperview()
     }
 
     private func installCrashRecoveryProxy() {

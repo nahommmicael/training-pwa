@@ -121,7 +121,7 @@ body,
 #root {
   height: 100%;
   overflow: hidden;
-  background-color: #000000;
+  background-color: #080808;
   color: #ffffff;
   overscroll-behavior-y: none;
   -webkit-tap-highlight-color: transparent;
@@ -821,4 +821,20 @@ button {
   :where(input, textarea):is([class*="text-[13px]"], [class*="text-[14px]"], [class*="text-[15px]"], .text-sm) {
     font-size: 16px;
   }
+}
+
+@keyframes omus-reveal {
+  from { opacity: 1 }
+  to { opacity: 0 }
+}
+@keyframes omus-lettering {
+  from { opacity: 0 }
+  to { opacity: 1; text-shadow: 0 0 16px rgba(255,255,255,.24) }
+}
+.omus-launch { animation: omus-reveal 250ms 470ms ease-in-out forwards }
+.omus-launch span { animation: omus-lettering 250ms ease-out both }
+.omus-handoff { animation: omus-reveal 270ms ease-in-out forwards }
+@media (prefers-reduced-motion: reduce) {
+  .omus-launch { animation: omus-reveal 100ms 60ms linear forwards }
+  .omus-launch span, .omus-handoff { animation: none }
 }

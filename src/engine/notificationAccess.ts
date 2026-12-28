@@ -1,3 +1,4 @@
+import { LocalNotifications } from '@capacitor/local-notifications';
 import { registerPlugin, type PluginListenerHandle } from '@capacitor/core';
 import { isNativeIos } from './nativeBridge';
 
@@ -7,6 +8,7 @@ export interface AppForegroundState {
 }
 
 interface NotificationAccessPlugin {
+  trialReminderDate(): Promise<{ at: number }>;
   openSettings(): Promise<{ opened: boolean }>;
   getAppState(): Promise<AppForegroundState>;
   addListener(event: 'appStateChange', listener: (state: AppForegroundState) => void): Promise<PluginListenerHandle>;
@@ -78,4 +80,24 @@ export function readNotificationAskStage(): NotificationAskStage {
 
 export function saveNotificationAskStage(stage: NotificationAskStage): void {
   try { localStorage.setItem(ASK_KEY, stage); } catch { /* keep the in-memory stage */ }
+}
+
+
+const trialReminderId = 31001;
+let reminderQueue = Promise.resolve();
+export function syncTrialReminder(en: boolean, annual: boolean) {
+  if (!isNativeIos()) return;
+  reminderQueue = reminderQueue.then(async () => {
+    const { at } = annual ? await native.trialReminderDate() : { at: 0 };
+    if (at <= Date.now() || (await LocalNotifications.checkPermissions()).display !== 'granted') {
+      await LocalNotifications.cancel({ notifications: [{ id: trialReminderId }] });
+      return;
+    }
+    await LocalNotifications.schedule({ notifications: [{
+      id: trialReminderId, title: 'OMUS Pro',
+      body: en ? 'Your trial ends in two days. Review your subscription in your Apple Account.' :
+        'Dein Testzeitraum endet in zwei Tagen. Prüfe dein Abo in deinem Apple Account.',
+      schedule: { at: new Date(at) },
+    }] });
+  }).catch(() => { /* Notification availability never determines access. */ });
 }

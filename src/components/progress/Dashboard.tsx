@@ -1,3 +1,5 @@
+import { usePro, PRO_DEBUG_ENABLED } from '../../engine/storekit/ProProvider';
+import { ProBadge } from '../ui/OMUSProPaywall';
 import { useTabValue } from '../../engine/navigation';
 import { useWeightData } from '../WeightProvider';
 import { saveBodyMetric } from '../../db/saveBodyMetric';
@@ -425,10 +427,13 @@ export default function Dashboard({
   }, []);
 
   const [atlasList, setAtlasList] = useTabValue<boolean>('atlasList', false);
-  const [atlasMode, setAtlasMode] = useTabValue<'volume' | 'recovery'>('atlasMode', forcedAtlasMode ?? 'volume');
+  const pro = usePro();
+  const [requestedAtlasMode, setAtlasMode] = useTabValue<'volume' | 'recovery'>('atlasMode', forcedAtlasMode ?? 'volume');
   useEffect(() => {
     if (forcedAtlasMode) setAtlasMode(forcedAtlasMode);
   }, [forcedAtlasMode]);
+  const canViewRecovery = pro.isPro || (PRO_DEBUG_ENABLED && pro.override === 'auto' && forcedAtlasMode === 'recovery');
+  const atlasMode = canViewRecovery ? requestedAtlasMode : 'volume';
   const isFemale = forcedFemale ?? female ?? options.female ?? false;
   const atlasContextValue = useMemo(
     () => ({
@@ -586,6 +591,8 @@ export default function Dashboard({
   const weekSets = weeks[0]?.sets ?? 0;
   const goalReached = goal > 0 && completedThisWeek >= goal;
   const [shareOpen, setShareOpen] = useState(false);
+  const openShare = () => pro.isPro ? setShareOpen(true) : pro.openPaywall('share');
+  useEffect(() => { if (!pro.isPro) setShareOpen(false); }, [pro.isPro]);
   const [factStep, setFactStep] = useState(0);
   const insights = useMemo(
     () =>
@@ -879,11 +886,12 @@ export default function Dashboard({
                     style={{ color: tierMeta.color }}
                     onClick={() => {
                       hapticSelection();
-                      setShareOpen(true);
+                      openShare();
                     }}
                   >
                     <Share2 size={13} aria-hidden="true" />
                     <span>{isEn ? 'Share milestone' : 'Meilenstein teilen'}</span>
+                    {!pro.isPro && <ProBadge />}
                     <ChevronRight size={13} aria-hidden="true" />
                   </button>
                 </div>
@@ -908,7 +916,7 @@ export default function Dashboard({
             key={mKey}
             type="button"
             aria-pressed={atlasMode === mKey}
-            onClick={() => setAtlasMode(mKey)}
+            onClick={() => mKey === 'recovery' && !canViewRecovery ? pro.openPaywall('recovery') : setAtlasMode(mKey)}
           >
             {mKey === 'volume'
               ? isEn
@@ -917,6 +925,7 @@ export default function Dashboard({
               : isEn
                 ? 'Recovery'
                 : 'Erholung'}
+            {mKey === 'recovery' && !canViewRecovery && <span className="ml-1"><ProBadge /></span>}
           </button>
         ))}
       </div>
@@ -956,7 +965,7 @@ export default function Dashboard({
         previewMode={healthPreviewMode} onChooseLowSleep={onChooseLowSleep} />
 
       {/* Symmetry check card (28-tage fractional balance) */}
-      <section className="panel apple-surface symmetry-card">
+      {pro.isPro ? <section className="panel apple-surface symmetry-card">
         <div className="symmetry-header">
           <div>
             <h2>{isEn ? 'Symmetry check' : 'Symmetrie-Check'}</h2>
@@ -1027,7 +1036,10 @@ export default function Dashboard({
               : 'Beinbeuger deutlich stärker belastet als Beinvorderseite.'}
           </small>
         )}
-      </section>
+      </section> : <section className="panel apple-surface symmetry-card">
+        <div className="symmetry-header"><div><h2>{isEn ? 'Symmetry check' : 'Symmetrie-Check'}</h2><small>{isEn ? 'Compare push, pull and leg volume' : 'Druck-, Zug- und Beinvolumen vergleichen'}</small></div><ProBadge /></div>
+        <button type="button" className="text min-h-11 flex items-center justify-between w-full" onClick={() => pro.openPaywall('symmetry')}>{isEn ? 'Explore analysis' : 'Analyse entdecken'} <ChevronRight size={16} /></button>
+      </section>}
 
       {/* Quiet Cardio Summary Card (separate from strength volume & symmetry) */}
       {cardioSummary.totalMinutes > 0 && (
@@ -1302,7 +1314,7 @@ export default function Dashboard({
       <section className="panel apple-surface milestone-card">
         <div className="between">
           <h2>{isEn ? 'Since day one' : 'Seit Tag 1'}</h2>
-          <button type="button" className="text" aria-label={isEn ? 'Share progress' : 'Fortschritt teilen'} onClick={() => setShareOpen(true)}><Share2 size={16}/> {isEn ? 'Share' : 'Teilen'}</button>
+          <button type="button" className="text" aria-label={isEn ? 'Share progress' : 'Fortschritt teilen'} onClick={openShare}><Share2 size={16}/> {isEn ? 'Share' : 'Teilen'} {!pro.isPro && <ProBadge />}</button>
         </div>
         <div className="milestone-metrics">
           <div><small>{isEn ? 'Workouts' : 'Einheiten gesamt'}</small><strong>{milestones.totalWorkouts}</strong></div>
@@ -1314,7 +1326,7 @@ export default function Dashboard({
         {recompInsight && <div className="milestone-note"><small>{isEn ? 'Body trend' : 'Körperentwicklung'}</small><p className="text-[13px] text-white">{recompInsight.title}</p><small>{recompInsight.detail}</small></div>}
       </section>
 
-      {shareOpen && (() => {
+      {pro.isPro && shareOpen && (() => {
         const shareSets = recent.reduce((sum, item) => sum + item.log.totalSets, 0);
         const totalKg = recent.reduce((sum, item) => sum + Math.max(0, item.log.totalVolumeKg || 0), 0);
         const shareVolume = Math.round(displayWeight(totalKg));
@@ -1342,7 +1354,7 @@ export default function Dashboard({
         );
       })()}
 
-      {sheet === 'symmetry' && (
+      {pro.isPro && sheet === 'symmetry' && (
         <Sheet title={isEn ? 'Symmetry check' : 'Symmetrie-Check'} onClose={close}>
           <p className="text-[14px] leading-relaxed text-ink-secondary pb-3">
             {isEn

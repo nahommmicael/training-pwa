@@ -1,3 +1,5 @@
+import { hasAccess } from '../../engine/releaseAccess';
+import { usePro } from '../../engine/storekit/ProProvider';
 import { useTabValue } from '../../engine/navigation';
 import { isWorking, setCaption } from '../../engine/setDetails';
 import type { LoggedSet } from '../../types/training';
@@ -162,7 +164,9 @@ export const ProgressView: React.FC<ProgressViewProps> = ({
     () => profileRows(allMetrics, profile, includeLegacy),
     [allMetrics, profile, includeLegacy],
   );
-  const [segment, setSegment] = useTabValue<Segment>('segment', 'overview');
+  const pro = usePro();
+  const [requestedSegment, setSegment] = useTabValue<Segment>('segment', 'overview');
+  const segment = hasAccess(pro.isPro, 'analysis') ? requestedSegment : 'history';
   const [historyPeriod, setHistoryPeriod] = useTabValue<7 | 28 | 90 | 'all'>('historyPeriod', 'all');
   const [localDemoMode, setLocalDemoMode] = useState<DemoProfileKind>('real');
   const demoMode = PREVIEW_SANDBOX_ENABLED ? controlledDemoMode ?? localDemoMode : 'real';
@@ -454,7 +458,7 @@ export const ProgressView: React.FC<ProgressViewProps> = ({
   };
 
   const handleEditLoggedSet = async (val: number) => {
-    if (isPreviewReadOnly || !editSetState) return;
+    if (!pro.isPro || isPreviewReadOnly || !editSetState) return;
     const targetLog = logs.find((l) => l.id === editSetState.logId);
     if (!targetLog) return;
 
@@ -507,7 +511,7 @@ export const ProgressView: React.FC<ProgressViewProps> = ({
   };
 
   const handleDeleteLog = async (logId: string) => {
-    if (isPreviewReadOnly) return;
+    if (isPreviewReadOnly || !hasAccess(pro.isPro, 'delete')) return;
     await db.workoutLogs.delete(logId);
     setSelectedLog(null);
   };
@@ -556,7 +560,7 @@ export const ProgressView: React.FC<ProgressViewProps> = ({
             key={id}
             type="button"
             aria-pressed={segment === id}
-            onClick={() => setSegment(id)}
+            onClick={() => hasAccess(pro.isPro, id === 'history' ? 'history' : 'analysis') ? setSegment(id) : pro.openPaywall()}
             className={`relative z-10 min-h-11 rounded-full text-[13px] font-semibold transition-colors ${
               segment === id ? 'text-white' : 'text-ink-secondary'
             }`}
@@ -1057,7 +1061,7 @@ export const ProgressView: React.FC<ProgressViewProps> = ({
 
       {/* Dedicated Exercise Long-Term History Sheet */}
       <ModalSheet
-        open={historySheetExercise !== undefined}
+        open={pro.isPro && historySheetExercise !== undefined}
         onClose={() => setHistorySheetExerciseId(null)}
         title={
           historySheetExercise
@@ -1204,7 +1208,7 @@ export const ProgressView: React.FC<ProgressViewProps> = ({
                   ? isEn
                     ? 'Preview mode'
                     : 'Vorschau-Modus'
-                  : isEn
+                  : !pro.isPro ? (isEn ? 'Read only' : 'Lesemodus') : isEn
                     ? 'Tap to edit'
                     : 'Tippen zum Bearbeiten'
               }`
@@ -1263,7 +1267,7 @@ export const ProgressView: React.FC<ProgressViewProps> = ({
                       <div className="flex items-center gap-2">
                         <button
                           type="button"
-                          disabled={isPreviewReadOnly}
+                          disabled={!pro.isPro || isPreviewReadOnly}
                           onClick={() => {
                             if (isPreviewReadOnly) return;
                             setEditSetState({
@@ -1282,7 +1286,7 @@ export const ProgressView: React.FC<ProgressViewProps> = ({
                         <span className="text-ink-tertiary">×</span>
                         <button
                           type="button"
-                          disabled={isPreviewReadOnly}
+                          disabled={!pro.isPro || isPreviewReadOnly}
                           onClick={() => {
                             if (isPreviewReadOnly) return;
                             setEditSetState({
@@ -1372,7 +1376,7 @@ export const ProgressView: React.FC<ProgressViewProps> = ({
       </ModalSheet>
 
       <NumberPadSheet
-        open={metricPad !== null}
+        open={pro.isPro && metricPad !== null}
         title={
           metricPad === 'weight'
             ? isEn
@@ -1396,7 +1400,7 @@ export const ProgressView: React.FC<ProgressViewProps> = ({
       />
 
       <NumberPadSheet
-        open={editSetState !== null}
+        open={pro.isPro && editSetState !== null}
         title={editSetState?.title ?? ''}
         unitLabel={editSetState?.field === 'weight' ? 'kg' : m.common.repsShort}
         initialValue={editSetState?.value ?? 0}

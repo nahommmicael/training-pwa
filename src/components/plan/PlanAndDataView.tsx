@@ -1,3 +1,7 @@
+import { hasAccess } from '../../engine/releaseAccess';
+import { usePro } from '../../engine/storekit/ProProvider';
+import { AppIconPicker } from '../ui/AppIconPicker';
+import { OMUSProSettings, OMUSProDebug } from '../ui/OMUSProPaywall';
 import { useTabValue } from '../../engine/navigation';
 import { commitWorkoutCsv } from '../../db/csvImport';
 import { PrivacySettings } from '../Privacy';
@@ -378,7 +382,9 @@ export const PlanAndDataView: React.FC<PlanAndDataViewProps> = ({
   const [csvPreview, setCsvPreview] = useState<CsvImportPreview | null>(null);
   const [csvOverrides, setCsvOverrides] = useState<Record<string, string | null>>({});
   const [csvImporting, setCsvImporting] = useState(false);
-  const [section, setSection] = useTabValue<'plan' | 'settings'>('section', 'plan');
+  const pro = usePro();
+  const [requestedSection, setSection] = useTabValue<'plan' | 'settings'>('section', 'plan');
+  const section = hasAccess(pro.isPro, 'plans') ? requestedSection : 'settings';
   const sortable = useSortableRows();
 
   const openSlotEditor = (template: WorkoutTemplate, slot: TemplateSlot) => {
@@ -610,6 +616,7 @@ export const PlanAndDataView: React.FC<PlanAndDataViewProps> = ({
   };
 
   const handleBackupImport = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    if (!pro.isPro) return pro.openPaywall();
     const file = e.target.files?.[0];
     if (!file) return;
     try {
@@ -701,6 +708,7 @@ export const PlanAndDataView: React.FC<PlanAndDataViewProps> = ({
   };
 
   const handleConfirmCsvImport = async () => {
+    if (!pro.isPro) return pro.openPaywall();
     if (!csvPreview || csvImporting || (csvPreview.requiresUnit && !csvUnit)) return;
     setCsvImporting(true);
     try {
@@ -725,6 +733,7 @@ export const PlanAndDataView: React.FC<PlanAndDataViewProps> = ({
   };
 
   const handleResetPlanOnly = async () => {
+    if (!pro.isPro) return pro.openPaywall();
     await db.transaction(
       'rw',
       [db.templates, db.exercises, db.settings, db.profiles, db.plans],
@@ -772,7 +781,7 @@ export const PlanAndDataView: React.FC<PlanAndDataViewProps> = ({
           type="button"
           role="tab"
           aria-selected={section === 'plan'}
-          onClick={() => setSection('plan')}
+          onClick={() => pro.isPro ? setSection('plan') : pro.openPaywall()}
           className="relative z-10 min-h-11 rounded-full text-[13px] font-semibold transition-colors"
           style={{ color: section === 'plan' ? '#0b0c0f' : 'rgba(255, 255, 255, 0.72)' }}
         >
@@ -979,7 +988,7 @@ export const PlanAndDataView: React.FC<PlanAndDataViewProps> = ({
       {onOpenOnboarding && (
         <button
           type="button"
-          onClick={onOpenOnboarding}
+          onClick={() => pro.isPro ? onOpenOnboarding() : pro.openPaywall()}
           className="apple-surface w-full rounded-[24px] p-4 flex items-center justify-between gap-3.5 text-left active:scale-[0.99] transition-transform cascade-3"
         >
           <div className="flex items-center gap-3.5 min-w-0">
@@ -1010,6 +1019,10 @@ export const PlanAndDataView: React.FC<PlanAndDataViewProps> = ({
       {section === 'settings' && (
       <>
       {onOpenLook && <StoneLookRow stone={stone} onOpen={onOpenLook} />}
+
+      <OMUSProSettings lang={language} />
+      <AppIconPicker en={language === 'en'} />
+      {import.meta.env.DEV && !PREVIEW_SANDBOX_ENABLED && <OMUSProDebug lang={language} />}
 
       {/* Audio, Language & Backup Settings */}
       <section className="apple-surface rounded-[24px] p-4 space-y-3 cascade-3">
@@ -1196,6 +1209,7 @@ export const PlanAndDataView: React.FC<PlanAndDataViewProps> = ({
               }
             >
               <div className="px-3 pb-3 pt-1 space-y-3 border-t border-white/[0.06]">
+                <OMUSProDebug lang={language} />
                 {onChangeDevPrestigeTier && (
                   <div className="space-y-1.5">
                     <div className="flex items-center justify-between">
@@ -1700,7 +1714,7 @@ export const PlanAndDataView: React.FC<PlanAndDataViewProps> = ({
 
           <button
             type="button"
-            onClick={() => fileInputRef.current?.click()}
+            onClick={() => hasAccess(pro.isPro, 'import') ? fileInputRef.current?.click() : pro.openPaywall()}
             className="h-12 rounded-full bg-white/[0.09] text-[14px] font-medium text-white flex items-center justify-center gap-2 active:bg-white/[0.15]"
           >
             <Upload className="h-4 w-4" />
@@ -1740,7 +1754,7 @@ export const PlanAndDataView: React.FC<PlanAndDataViewProps> = ({
           <div className="grid grid-cols-2 gap-2">
             <button
               type="button"
-              onClick={() => csvFileInputRef.current?.click()}
+              onClick={() => hasAccess(pro.isPro, 'import') ? csvFileInputRef.current?.click() : pro.openPaywall()}
               className="h-10 rounded-full bg-white/[0.09] text-[13px] font-semibold text-white flex items-center justify-center gap-1.5 active:bg-white/[0.15]"
             >
               <Upload className="h-3.5 w-3.5" />
@@ -1768,7 +1782,7 @@ export const PlanAndDataView: React.FC<PlanAndDataViewProps> = ({
           <div className="space-y-1.5 pt-1">
             <button
               type="button"
-              onClick={onOpenOnboarding}
+              onClick={() => pro.isPro ? onOpenOnboarding() : pro.openPaywall()}
               className="w-full h-11 rounded-full bg-white/[0.08] border border-white/[0.09] text-[13px] font-semibold text-white flex items-center justify-center gap-2 active:scale-[0.985] transition"
             >
               <Compass className="h-4 w-4" style={{ color: 'var(--app-action)' }} />
@@ -1782,7 +1796,7 @@ export const PlanAndDataView: React.FC<PlanAndDataViewProps> = ({
 
         <button
           type="button"
-          onClick={() => setResetConfirmOpen(true)}
+          onClick={() => pro.isPro ? setResetConfirmOpen(true) : pro.openPaywall()}
           className="w-full h-11 rounded-full bg-black/35 text-[13px] font-medium text-ink-secondary flex items-center justify-center gap-1.5"
         >
           <RotateCcw className="h-3.5 w-3.5" />
@@ -1919,6 +1933,7 @@ export const PlanAndDataView: React.FC<PlanAndDataViewProps> = ({
         </div>
       </ModalSheet>}
 
+      {pro.isPro && <>
       {/* Edit Template Slot Modal */}
       <ModalSheet
         open={editingSlot !== null && slotDraft !== null}
@@ -2899,6 +2914,7 @@ export const PlanAndDataView: React.FC<PlanAndDataViewProps> = ({
           </button>
         </div>
       </ModalSheet>
+      </>}
     </div>
   );
 };

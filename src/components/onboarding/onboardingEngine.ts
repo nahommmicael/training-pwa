@@ -977,8 +977,16 @@ export function createInitialDrafts(): DraftMap {
   };
 }
 
+let preparedDrafts: DraftMap | undefined;
+
+// Only prepare static defaults before consent. Saved personal drafts are merged after consent.
+export function prepareOnboarding() {
+  preparedDrafts ??= createInitialDrafts();
+}
+
 export function loadSavedDrafts(): DraftMap {
-  const base = createInitialDrafts();
+  const base = preparedDrafts ?? createInitialDrafts();
+  preparedDrafts = undefined;
   try {
     const raw = localStorage.getItem(DRAFT_STORAGE_KEY);
     if (!raw) return base;

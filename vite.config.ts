@@ -4,7 +4,8 @@ import { VitePWA } from 'vite-plugin-pwa';
 
 const base = process.env.VITE_BASE_PATH || '/';
 
-export default defineConfig({
+export default defineConfig(({ mode }) => ({
+  esbuild: { pure: mode === 'production' && process.env.VITE_ENABLE_SANDBOX !== 'true' ? ['console.log', 'console.debug', 'console.info'] : [] },
   base,
   plugins: [
     react(),
@@ -23,7 +24,7 @@ export default defineConfig({
         short_name: 'OMUS',
         description: 'Dein persönliches Offline-First Gym-Logbuch',
         theme_color: '#161618',
-        background_color: '#08090c',
+        background_color: '#080808',
         display: 'standalone',
         orientation: 'portrait',
         start_url: base,
@@ -45,4 +46,4 @@ export default defineConfig({
       },
     }),
   ],
-});
+}));

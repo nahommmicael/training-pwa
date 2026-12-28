@@ -21,9 +21,11 @@
 	<key>CFBundleVersion</key>
 	<string>$(CURRENT_PROJECT_VERSION)</string>
 	<key>NSHealthShareUsageDescription</key>
-	<string>OMUS liest dein Körpergewicht für den lokalen Gewichtsverlauf. OMUS reads your weight for your local weight history.</string>
+	<string>With your permission, OMUS reads your body weight from Apple Health for your local weight history.</string>
 	<key>NSHealthUpdateUsageDescription</key>
-	<string>OMUS kann manuelle Gewichtseinträge in Health sichern. OMUS can save manual weight entries to Health.</string>
+	<string>With your permission, OMUS saves your manual weight entries to Apple Health.</string>
+	<key>ITSAppUsesNonExemptEncryption</key>
+	<false/>
 	<key>NSSupportsLiveActivities</key>
 	<true/>
 	<key>LSRequiresIPhoneOS</key>

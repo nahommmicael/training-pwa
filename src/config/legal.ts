@@ -18,12 +18,28 @@ export const operator = {
  * Central public URLs for App Store Connect, Settings, and Paywall (Apple Guideline 3.1.2).
  * RELEASE BLOCKER: replace every placeholder with the final HTTPS URL before submission.
  */
+export const APPLE_STANDARD_EULA = 'https://www.apple.com/legal/internet-services/itunes/dev/stdeula/';
+
 export const LEGAL_URLS = {
-  privacy: '[https://omus.example/privacy]',
-  terms: '[https://omus.example/terms]',
-  imprint: '[https://omus.example/imprint]',
-  support: '[https://omus.example/support]',
+  privacy: import.meta.env.VITE_OMUS_PRIVACY_URL || '[https://omus.example/privacy]',
+  terms: import.meta.env.VITE_OMUS_TERMS_URL || APPLE_STANDARD_EULA,
+  imprint: import.meta.env.VITE_OMUS_IMPRINT_URL || '[https://omus.example/imprint]',
+  support: import.meta.env.VITE_OMUS_SUPPORT_URL || '[https://omus.example/support]',
 } as const;
+
+export function publicLegalUrl(input: string): string | undefined {
+  try {
+    const url = new URL(input);
+    if (url.protocol === 'https:' && url.hostname && !url.hostname.endsWith('.example') && url.hostname !== 'localhost' && !url.username && !url.password) return url.href;
+  } catch { /* The unconfigured placeholder is not a public URL. */ }
+  return undefined;
+}
+
+// A production purchase cannot be offered before the required public policy and operator information exist.
+const hasText = (value: string) => Boolean(value.trim()) && !value.includes('[');
+export const LEGAL_RELEASE_READY = Object.values(LEGAL_URLS).every(url => Boolean(publicLegalUrl(url))) &&
+  hasText(operator.email) && Object.values(operator.name).every(hasText) && Object.values(operator.address).every(hasText);
+
 
 export function legalDocuments(lang: 'de' | 'en') {
   const en = lang === 'en';
@@ -56,6 +72,9 @@ export function legalDocuments(lang: 'de' | 'en') {
         [en ? 'Consent' : 'Einwilligung', en
           ? 'Consent is voluntary (GDPR Art. 6(1)(a) and 9(2)(a)). OMUS stores your decision, version, language and time on this device. Withdraw at any time in settings. This stops further training analysis without affecting prior lawful processing. Without consent the log stays closed.'
           : 'Die Einwilligung ist freiwillig (Art. 6 Abs. 1 lit. a und Art. 9 Abs. 2 lit. a DSGVO). OMUS speichert Entscheidung, Version, Sprache und Zeitpunkt auf diesem Gerät. Du kannst jederzeit in den Einstellungen widerrufen. Das stoppt weitere Auswertungen. Die Rechtmäßigkeit der bisherigen Verarbeitung bleibt unberührt. Ohne Einwilligung bleibt das Tagebuch geschlossen.'],
+        ['App Store / StoreKit', en
+          ? 'Optional subscriptions are processed by Apple using your Apple Account. OMUS verifies the subscription on your device and stores the last verified access status and expiry locally. No payment details or purchase identifiers are sent to an OMUS server. Apple processes purchases and account information under its own privacy policy.'
+          : 'Optionale Abonnements werden von Apple über deinen Apple Account abgewickelt. OMUS prüft das Abo auf deinem Gerät und speichert den zuletzt bestätigten Zugangsstatus und dessen Ablauf lokal. Zahlungsdaten oder Kaufkennungen werden nicht an einen OMUS-Server gesendet. Apple verarbeitet Käufe und Kontodaten gemäß eigener Datenschutzrichtlinie.'],
         ['Apple Health', en
           ? 'Optional. With permission OMUS reads body weight and can write new manual weights. Readings are cached separately and excluded from OMUS exports and backups. Disconnecting or withdrawing clears this cache. Manage system permissions and existing Health entries in Apple Health.'
           : 'Optional. Mit Freigabe liest OMUS Körpergewicht und kann neue manuelle Einträge in Health speichern. Gelesene Werte liegen getrennt und bleiben außerhalb der OMUS-Exporte und Sicherungen. Trennen oder Widerrufen löscht diesen Zwischenspeicher. Systemrechte und vorhandene Health-Einträge verwaltest du in Apple Health.'],

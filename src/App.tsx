@@ -1,6 +1,9 @@
+import { hasAccess } from './engine/releaseAccess';
+import { ProProvider, usePro } from './engine/storekit/ProProvider';
+import { OMUSProPaywall } from './components/ui/OMUSProPaywall';
 import { TabContext, TabMemory, useTabScroll, useEdgeBack, onboardingLanding, type OnboardingMode } from './engine/navigation';
 import { resolveAtlasBodyForm } from '../shared/atlas/bodyModel';
-import { PrivacyGate, useConsentLanguage } from './components/Privacy';
+import { PrivacyGate, useBootReady, useConsentLanguage } from './components/Privacy';
 import { isWorking } from './engine/setDetails';
 import { WeightProvider } from './components/WeightProvider';
 import { initializeAppData, observeNativeBackup } from './db/nativeBackup';
@@ -97,6 +100,7 @@ const STONE_THEME_COLORS: Record<StoneTheme, string> = {
 };
 
 function AppInner() {
+  const { isPro, openPaywall, override: proOverride, setOverride: setProOverride } = usePro();
   const { syncNow } = useAuth();
   const [seeded, setSeeded] = useState(false);
   const [activeTab, setActiveTab] = useState<AppTab>('training');
@@ -167,7 +171,7 @@ function AppInner() {
 
   const hasAnyPreviewOverride =
     PREVIEW_SANDBOX_ENABLED &&
-    (devDemoMode !== 'real' ||
+    (proOverride !== 'auto' || devDemoMode !== 'real' ||
       devPrestigeTier !== null ||
       previewBodyModel !== 'auto' ||
       previewAtlasMode !== 'auto' ||
@@ -179,6 +183,7 @@ function AppInner() {
 
   const handleResetPreview = useCallback(() => {
     if (import.meta.env.VITE_ENABLE_SANDBOX !== 'true') return;
+    setProOverride('auto');
     setDevDemoMode('real');
     setDevPrestigeTierState(null);
     try {
@@ -200,7 +205,7 @@ function AppInner() {
     } catch {
       /* ignore */
     }
-  }, []);
+  }, [setProOverride]);
 
   const setDevVeinIntensity = useCallback((value: number) => {
     if (import.meta.env.VITE_ENABLE_SANDBOX !== 'true') return;
@@ -291,7 +296,7 @@ function AppInner() {
   const progressProfile =
     settings.activeProfileId ?? (profileIds?.length === 1 ? profileIds[0] : undefined);
   const hasActiveWorkout = Boolean(activeWorkout);
-  const isActiveWorkoutScreen = activeTab === 'training' && hasActiveWorkout && !workoutMinimized;
+  const isActiveWorkoutScreen = isPro && activeTab === 'training' && hasActiveWorkout && !workoutMinimized;
 
   const exercisesMap = useMemo(() => {
     const map = new Map<string, Exercise>();
@@ -432,7 +437,13 @@ function AppInner() {
       metricsCount: bodyMetrics.length,
       hasActiveWorkout,
     });
-  const showOnboarding = onboardingMode !== 'closed' || autoOnboarding;
+  const showOnboarding = (onboardingMode !== 'closed' && (onboardingMode !== 'manual' || isPro)) || autoOnboarding;
+  useEffect(() => {
+    if (!isPro && onboardingMode === 'manual') {
+      setOnboardingMode('closed');
+      openPaywall();
+    }
+  }, [isPro, onboardingMode, openPaywall]);
   useEffect(() => {
     if (autoOnboarding && onboardingMode === 'closed') setOnboardingMode('initial');
   }, [autoOnboarding, onboardingMode]);
@@ -754,17 +765,9 @@ function AppInner() {
     };
   }, [seeded, showOnboarding, activeTab, isActiveWorkoutScreen]);
 
-  if (!bootReady) {
-    return (
-      <div data-stone={stone} data-app-shell className="app-glass-context relative isolate h-[100dvh] bg-[#08090c] flex items-center justify-center text-white pt-safe pb-safe">
-        <StoneAppBackground visible stone={stone} />
-        <div role="status" className="relative z-10 text-center space-y-3">
-          <span className="text-[15px] tracking-[0.25em] font-medium">OMUS</span>
-          <p className="text-[13px] text-ink-secondary">{consentLanguage === 'en' ? 'Preparing your training' : 'Dein Training wird vorbereitet'}</p>
-        </div>
-      </div>
-    );
-  }
+  const markReady = useBootReady();
+  useEffect(() => { if (bootReady) markReady(); }, [bootReady, markReady]);
+  if (!bootReady) return <div className="h-[100dvh] bg-[#080808]" />;
 
   return (
     <I18nProvider language={settings.language} weightUnit={settings.weightUnit}>
@@ -801,7 +804,10 @@ function AppInner() {
             initialPreferredFreeWeekdays={settings.preferredFreeWeekdays}
             onComplete={() => {
               const landing = onboardingLanding(onboardingMode, activeTab, hasActiveWorkout, memory);
-              if (onboardingMode !== 'preview') setInitialOnboardingFinished(true);
+              if (onboardingMode !== 'preview') {
+                setInitialOnboardingFinished(true);
+                if (!isPro) openPaywall();
+              }
               setOnboardingMode('closed');
               if (landing.resetWorkoutView) {
                 setWorkoutMinimized(landing.minimizeWorkout);
@@ -814,7 +820,17 @@ function AppInner() {
           />
         ) : (
           <>
-            {activeTab === 'training' &&
+            {activeTab === 'training' && !hasAccess(isPro, 'training') && (
+              <main className="mx-auto max-w-md pt-safe px-5 pb-32">
+                <section className="apple-surface rounded-[24px] p-5 space-y-4 mt-6">
+                  <h1 className="text-2xl font-semibold">{settings.language === 'en' ? 'Read-only access' : 'Lesemodus'}</h1>
+                  <p className="text-sm text-ink-secondary">{settings.language === 'en' ? 'View your history or export your data in Settings. Training and plans require OMUS Pro.' : 'Deine Historie und der Datenexport in den Einstellungen sind verfügbar. Für Training und Pläne brauchst du OMUS Pro.'}</p>
+                  <button className="w-full min-h-12 bg-white text-black rounded-full font-semibold" onClick={() => openPaywall()}>{settings.language === 'en' ? 'Train with OMUS Pro' : 'Mit OMUS Pro trainieren'}</button>
+                  <button className="w-full min-h-11" onClick={() => setActiveTab('progress')}>{settings.language === 'en' ? 'Workout history' : 'Trainingshistorie'}</button>
+                </section>
+              </main>
+            )}
+            {activeTab === 'training' && hasAccess(isPro, 'training') &&
               (activeWorkout && !workoutMinimized ? (
                 <ActiveWorkoutView
                   active={activeWorkout}
@@ -975,7 +991,7 @@ function AppInner() {
       {!showOnboarding && (
         <>
           <FloatingRestTimer
-            timer={restTimer}
+            timer={isPro ? restTimer : null}
             notificationAccess={notificationAccess}
             soundEnabled={settings.soundEnabled}
             soundVolume={settings.soundVolume ?? 0.45}
@@ -1099,6 +1115,7 @@ function AppInner() {
       )}
       </div>
     </WeightProvider>
+    <OMUSProPaywall templates={templates} workouts={logs.length} />
     </TabContext.Provider>
     </I18nProvider>
   );
@@ -1107,9 +1124,11 @@ function AppInner() {
 export function App() {
   return (
     <PrivacyGate>
-      <AuthProvider>
-        <AppInner />
-      </AuthProvider>
+      <ProProvider>
+        <AuthProvider>
+          <AppInner />
+        </AuthProvider>
+      </ProProvider>
     </PrivacyGate>
   );
 }

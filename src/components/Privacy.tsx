@@ -1,3 +1,4 @@
+import { keepPrivacyVisible } from '../engine/releaseAccess';
 import { createContext, useContext, useEffect, useState, type ReactNode } from 'react';
 import { LocalNotifications } from '@capacitor/local-notifications';
 import { ChevronRight, HeartPulse, ShieldCheck } from 'lucide-react';
@@ -10,6 +11,8 @@ import { healthLink, useHealthControls } from './WeightProvider';
 import { ModalSheet } from './ui/ModalSheet';
 import { loadStoneTheme, StoneAppBackground } from './ui/StoneAppBackground';
 
+const BootContext = createContext<() => void>(() => {});
+export const useBootReady = () => useContext(BootContext);
 const ConsentContext = createContext<{ record: ConsentRecord; withdraw: (language: AppLanguage) => void } | null>(null);
 export const useConsentLanguage = () => useContext(ConsentContext)?.record.language;
 const action = 'min-h-11 text-[14px] font-medium text-[var(--app-action)] disabled:opacity-50';
@@ -49,6 +52,8 @@ function storedDecision() {
 
 // Mount data initialization, live queries and automatic imports only after explicit consent.
 export function PrivacyGate({ children }: { children: ReactNode }) {
+  const [transitioning, setTransitioning] = useState(false);
+  const [ready, setReady] = useState(false);
   const [record, setRecord] = useState(storedDecision);
   const [lang, setLang] = useState(record?.language ?? detectInitialLanguage());
   const [review, setReview] = useState(!record);
@@ -75,7 +80,8 @@ export function PrivacyGate({ children }: { children: ReactNode }) {
   }, []);
   useEffect(() => {
     if (record?.status === 'granted') return;
-    // Onboarding UI is part of the initial bundle. Warm the asynchronous renderer code only.
+    // Prepare the onboarding defaults and renderer while the gate is open.
+    void import('./onboarding/onboardingEngine').then(module => module.prepareOnboarding()).catch(() => {});
     void import('../../shared/atlas/atlasRenderer').catch(() => {});
   }, [record?.status]);
   useEffect(() => {
@@ -87,7 +93,10 @@ export function PrivacyGate({ children }: { children: ReactNode }) {
   function decide(status: ConsentStatus, language = lang) {
     setLang(language);
     try {
-      setRecord(saveConsent(localStorage, status, language));
+      const saved = saveConsent(localStorage, status, language);
+      setReady(false);
+      setTransitioning(status === 'granted');
+      setRecord(saved);
       setStorageError(false);
       setReview(false);
     } catch {
@@ -99,11 +108,21 @@ export function PrivacyGate({ children }: { children: ReactNode }) {
     }
   }
 
-  if (record?.status === 'granted') return <ConsentContext.Provider value={{ record,
-    withdraw: language => decide('withdrawn', language) }}>{children}</ConsentContext.Provider>;
+  const granted = record?.status === 'granted';
+  const keep = keepPrivacyVisible(granted, transitioning, ready);
+  useEffect(() => {
+    if (keep || !transitioning) return;
+    const id = setTimeout(() => setTransitioning(false), matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : 280);
+    return () => clearTimeout(id);
+  }, [keep, transitioning]);
 
-  return <I18nProvider language={lang}>
-    <main data-stone={stone} data-app-shell className="app-glass-context relative isolate h-[100dvh] overflow-y-auto no-scrollbar bg-[#08090c] text-white pt-safe pb-safe">
+  return <>
+    {granted && <BootContext.Provider value={() => setReady(true)}>
+      <ConsentContext.Provider value={{ record, withdraw: language => decide('withdrawn', language) }}>{children}</ConsentContext.Provider>
+    </BootContext.Provider>}
+    {(keep || transitioning) && <div className={`fixed inset-0 z-[60] ${granted ? 'pointer-events-none' : ''} ${!keep ? 'omus-handoff' : ''}`}>
+    <I18nProvider language={lang}>
+    <main data-stone={stone} data-app-shell className="app-glass-context relative isolate h-[100dvh] overflow-y-auto no-scrollbar bg-[#080808] text-white pt-safe pb-safe">
       <StoneAppBackground visible stone={stone} />
       <div className="relative z-10 mx-auto max-w-md px-5 py-5 space-y-4">
         <div className="flex items-center justify-between">
@@ -135,7 +154,8 @@ export function PrivacyGate({ children }: { children: ReactNode }) {
         <section className="apple-surface rounded-[22px] px-5 py-1"><LegalLinks /></section>
       </div>
     </main>
-  </I18nProvider>;
+  </I18nProvider></div>}
+  </>;
 }
 
 export function HealthControl({ onboarding = false }: { onboarding?: boolean }) {
