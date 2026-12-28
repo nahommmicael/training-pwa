@@ -767,7 +767,7 @@ function AreaDetails({
                           }}
                         >
                           <Plus size={14} aria-hidden="true" />
-                          <span>{inTemplates.length > 0 ? '' : isEn ? 'Plan' : 'Plan'}</span>
+                          {inTemplates.length === 0 && <span>{isEn ? 'Plan' : 'Plan'}</span>}
                         </button>
                       ) : null}
                     </div>

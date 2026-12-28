@@ -1083,10 +1083,6 @@
   align-items: stretch;
   gap: 8px;
 }
-.progress-modern .atlas-suggestion-row[data-in-plan='true'] {
-  background: rgba(var(--app-action-rgb, 126, 178, 232), 0.06);
-  border-color: rgba(var(--app-action-rgb, 126, 178, 232), 0.22);
-}
 .progress-modern .atlas-plan-badges {
   display: flex;
   flex-wrap: wrap;
