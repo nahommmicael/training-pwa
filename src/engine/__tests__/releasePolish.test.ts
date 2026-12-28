@@ -3,7 +3,7 @@ import { confirmedLog, swipeAxis, swipeOutcome } from '../../components/progress
 import { SEED_EXERCISES } from '../../db/seedPlanV2';
 import { evaluateStrengthLevel } from '../standards';
 import { strengthReference } from '../strengthReference';
-import { resolveOverride } from '../storekit/ProProvider';
+import { PRO_OVERRIDE_KEY, readStoredOverride, resolveOverride, writeStoredOverride } from '../storekit/ProProvider';
 import shader from '../../../shared/atlas/atlasRenderer.ts?raw';
 
 describe('history gesture', () => {
@@ -61,4 +61,24 @@ it('ignores forced Pro and Free outside debug builds', () => {
     expect(resolveOverride(false, mode)).toBe('auto');
     expect(resolveOverride(true, mode)).toBe(mode);
   }
+});
+
+it('persists and resets dev Pro override only in debug builds', () => {
+  const data = new Map<string, string>();
+  const storage = {
+    getItem: (key: string) => data.get(key) ?? null,
+    setItem: (key: string, value: string) => { data.set(key, value); },
+    removeItem: (key: string) => { data.delete(key); },
+  };
+  writeStoredOverride(true, storage, 'pro');
+  expect(data.get(PRO_OVERRIDE_KEY)).toBe('pro');
+  expect(readStoredOverride(true, storage)).toBe('pro');
+  expect(readStoredOverride(false, storage)).toBe('auto');
+
+  writeStoredOverride(false, storage, 'auto');
+  expect(data.get(PRO_OVERRIDE_KEY)).toBe('pro');
+
+  writeStoredOverride(true, storage, 'auto');
+  expect(data.has(PRO_OVERRIDE_KEY)).toBe(false);
+  expect(readStoredOverride(true, storage)).toBe('auto');
 });

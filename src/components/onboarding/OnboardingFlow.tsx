@@ -957,7 +957,7 @@ export const OnboardingFlow: React.FC<OnboardingFlowProps> = ({
 
         {/* ── 0. STYLE PICKER (FIRST IMPRESSION) ── */}
         {current.screen === 'style' && (
-          <div className="flex-1 flex flex-col justify-between gap-3.5 [@media(max-height:740px)]:gap-2.5 pt-1 pb-0">
+          <div className="flex-1 flex flex-col gap-3.5 [@media(max-height:740px)]:gap-2.5 pt-1 pb-0">
             <div className="space-y-1.5">
               <h1 className="text-[31px] [@media(max-height:700px)]:text-[27px] leading-[1.08] font-bold tracking-[-0.03em] text-white">
                 {m.onboarding.styleTitleTop}{' '}
@@ -969,7 +969,7 @@ export const OnboardingFlow: React.FC<OnboardingFlowProps> = ({
               </p>
             </div>
 
-            <div className="space-y-3.5 [@media(max-height:740px)]:space-y-2.5">
+            <div className="mt-[clamp(16px,5dvh,48px)] [@media(max-height:740px)]:mt-3 space-y-3.5 [@media(max-height:740px)]:space-y-2.5">
               <div className="grid grid-cols-2 gap-2.5" role="group" aria-label={m.onboarding.styleEyebrow}>
                 {STONE_ORDER.map((id) => {
                   const active = id === stone;
@@ -1069,7 +1069,7 @@ export const OnboardingFlow: React.FC<OnboardingFlowProps> = ({
               </section>
             </div>
 
-            <div className="space-y-1.5 pt-0.5">
+            <div className="mt-auto space-y-1.5 pt-0.5">
               <button
                 type="button"
                 disabled={saving} onClick={() => {

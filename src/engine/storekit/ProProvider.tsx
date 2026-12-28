@@ -9,9 +9,28 @@ import {
 } from './model';
 
 export const PRO_DEBUG_ENABLED = import.meta.env.DEV || PREVIEW_SANDBOX_ENABLED;
+export const PRO_OVERRIDE_KEY = 'omus-dev-pro-override-v1';
 
 export function resolveOverride(enabled: boolean, requested: ProOverride): ProOverride {
   return enabled ? requested : 'auto';
+}
+
+export function readStoredOverride(enabled: boolean, storage: Pick<Storage, 'getItem'>): ProOverride {
+  if (!enabled) return 'auto';
+  try {
+    const raw = storage.getItem(PRO_OVERRIDE_KEY);
+    return raw === 'pro' || raw === 'free' ? raw : 'auto';
+  } catch {
+    return 'auto';
+  }
+}
+
+export function writeStoredOverride(enabled: boolean, storage: Pick<Storage, 'setItem' | 'removeItem'>, next: ProOverride): void {
+  if (!enabled) return;
+  try {
+    if (next === 'auto') storage.removeItem(PRO_OVERRIDE_KEY);
+    else storage.setItem(PRO_OVERRIDE_KEY, next);
+  } catch { /* No persistent storage in some web previews. */ }
 }
 
 type Destination = ProFeature | 'overview';
@@ -57,7 +76,10 @@ export function ProProvider({ children, bridge: providedBridge }: { children: Re
     return { snapshot, source: snapshot ? 'cache' : bridge.available ? 'checking' : 'unavailable', now: Date.now() };
   });
   const [destination, setDestination] = useState<Destination | null>(null);
-  const [override, setOverrideState] = useState<ProOverride>('auto');
+  const [override, setOverrideState] = useState<ProOverride>(() => {
+    if (!PRO_DEBUG_ENABLED) return 'auto';
+    try { return readStoredOverride(PRO_DEBUG_ENABLED, localStorage); } catch { return 'auto'; }
+  });
   const [busy, setBusy] = useState(false);
   const latestRevision = useRef(-1);
   const refreshing = useRef<Promise<void>>();
@@ -139,7 +161,11 @@ export function ProProvider({ children, bridge: providedBridge }: { children: Re
   const manage = useCallback(async () => { const opened = await bridge.openManageSubscriptions(); if (opened) await refresh(); return opened; }, [bridge, refresh]);
   const openPaywall = useCallback((feature: Destination = 'overview') => setDestination(feature), []);
   const closePaywall = useCallback(() => setDestination(null), []);
-  const setOverride = useCallback((next: ProOverride) => { if (PRO_DEBUG_ENABLED) setOverrideState(next); }, []);
+  const setOverride = useCallback((next: ProOverride) => {
+    if (!PRO_DEBUG_ENABLED) return;
+    setOverrideState(next);
+    try { writeStoredOverride(PRO_DEBUG_ENABLED, localStorage, next); } catch { /* No persistent storage in some web previews. */ }
+  }, []);
   const status = effectiveEntitlement(state.snapshot, state.source, state.now);
   const activeOverride = resolveOverride(PRO_DEBUG_ENABLED, override);
   const isPro = activeOverride === 'pro' || (activeOverride === 'auto' && status === 'pro');

@@ -205,6 +205,9 @@ export function OMUSProPaywall({ templates, workouts }: { templates: WorkoutTemp
           <button type="button" className="min-h-11" onClick={() => { pro.setOverride('free'); close(); }}>
             {en ? 'Dev · Read only' : 'Dev · Lesemodus'}
           </button>
+          {pro.override !== 'auto' && <button type="button" className="min-h-11" onClick={() => { pro.setOverride('auto'); close(); }}>
+            {en ? 'Dev · Reset override' : 'Dev · Override zurücksetzen'}
+          </button>}
         </div>}
         {linkError && <p role="status" className="text-[12px] text-ink-secondary">{en ? 'The link could not be opened.' : 'Der Link konnte nicht geöffnet werden.'}</p>}
       </div>}

@@ -90,8 +90,9 @@ function ConsentGate({ children }: { children: ReactNode }) {
   useEffect(() => {
     const changed = (event: StorageEvent) => {
       if (event.key === CONSENT_KEY || event.key === null) {
-        setRecord(storedDecision());
-        setReview(false);
+        const next = storedDecision();
+        setRecord(next);
+        if (next?.status !== 'granted') setReview(false);
       }
     };
     window.addEventListener('storage', changed);
@@ -117,7 +118,7 @@ function ConsentGate({ children }: { children: ReactNode }) {
       setTransitioning(status === 'granted');
       setRecord(saved);
       setStorageError(false);
-      setReview(false);
+      if (status !== 'granted') setReview(false);
     } catch {
       // Fail closed on storage errors, even when replacing an older grant.
       try { localStorage.removeItem(CONSENT_KEY); } catch { /* Storage unavailable */ }
