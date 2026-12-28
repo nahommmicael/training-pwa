@@ -1,3 +1,4 @@
+import storeKitConfig from '../../../ios/App/OMUS.storekit?raw';
 import { describe, expect, it, vi } from 'vitest';
 import { createStoreKitBridge, webStoreKitBridge } from '../storekit/bridge';
 import {
@@ -10,11 +11,11 @@ const now = 1_800_000_000_000;
 const free: Entitlement = { status: 'free', checkedAt: now };
 const active: Entitlement = { status: 'pro', productId: OMUS_PRODUCT_IDS.yearly, checkedAt: now, accessUntil: now + 86_400_000, revision: 3 };
 const monthly: StoreProduct = {
-  id: OMUS_PRODUCT_IDS.monthly, displayName: 'OMUS Pro', displayPrice: '4,99 €', price: '4.99',
+  id: OMUS_PRODUCT_IDS.monthly, displayName: 'OMUS Pro', displayPrice: '9,99 €', price: '9.99',
   currencyCode: 'EUR', period: { unit: 'month', value: 1 },
 };
 const annual: StoreProduct = {
-  ...monthly, id: OMUS_PRODUCT_IDS.yearly, displayPrice: '39,99 €', price: '39.99', period: { unit: 'year', value: 1 },
+  ...monthly, id: OMUS_PRODUCT_IDS.yearly, displayPrice: '49,99 €', price: '49.99', period: { unit: 'year', value: 1 },
 };
 function memoryStorage() {
   const values = new Map<string, string>();
@@ -68,10 +69,24 @@ describe('OMUS Pro entitlement state', () => {
 });
 
 describe('StoreKit price and purchase presentation', () => {
+  it('matches the German StoreKit launch prices and annual trial', () => {
+    const config = JSON.parse(storeKitConfig);
+    expect(config.settings._storefront).toBe('DEU');
+    expect(config.subscriptionGroups[0].subscriptions).toEqual(expect.arrayContaining([
+      expect.objectContaining({
+        productID: monthly.id, recurringSubscriptionPeriod: 'P1M', displayPrice: monthly.price, introductoryOffer: null,
+      }),
+      expect.objectContaining({
+        productID: annual.id, recurringSubscriptionPeriod: 'P1Y', displayPrice: annual.price,
+        introductoryOffer: expect.objectContaining({ paymentMode: 'free', numberOfPeriods: 1, subscriptionPeriod: 'P1W' }),
+      }),
+    ]));
+  });
+
   it('uses the regular localized prices, with conservative comparable savings', () => {
-    expect(annualSavings(monthly, annual)).toBe(33);
+    expect(annualSavings(monthly, annual)).toBe(58);
     expect(annualSavings(monthly, { ...annual, currencyCode: 'USD' })).toBeUndefined();
-    expect(annualSavings(monthly, { ...annual, price: '59.88' })).toBeUndefined();
+    expect(annualSavings(monthly, { ...annual, price: '119.88' })).toBeUndefined();
     expect(annualSavings(monthly, { ...annual, period: { unit: 'month', value: 6 } })).toBeUndefined();
     expect(annualSavings(undefined, annual)).toBeUndefined();
     expect(periodLabel(annual.period, 'de')).toBe('1 Jahr');
@@ -79,9 +94,9 @@ describe('StoreKit price and purchase presentation', () => {
   });
 
   it('discloses eligible introduction duration and regular renewal price in both languages', () => {
-    const trial: StoreProduct = { ...monthly, introOffer: { mode: 'freeTrial', period: { unit: 'week', value: 1 }, periodCount: 1, displayPrice: '0,00 €' } };
-    expect(introTerms(trial, 'de')).toBe('1 Woche kostenlos, danach 4,99 € / 1 Monat');
-    expect(introTerms(trial, 'en')).toBe('1 week free, then 4,99 € / 1 month');
+    const trial: StoreProduct = { ...annual, introOffer: { mode: 'freeTrial', period: { unit: 'week', value: 1 }, periodCount: 1, displayPrice: '0,00 €' } };
+    expect(introTerms(trial, 'de')).toBe('1 Woche kostenlos, danach 49,99 € / 1 Jahr');
+    expect(introTerms(trial, 'en')).toBe('1 week free, then 49,99 € / 1 year');
     expect(introTerms({ ...trial, introOffer: { mode: 'payAsYouGo', period: monthly.period, periodCount: 3, displayPrice: '1,99 €' } }, 'de')).toContain('1,99 € / 1 Monat für 3 Monate');
     expect(introTerms(annual, 'en')).toBeUndefined();
   });

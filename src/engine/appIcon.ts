@@ -22,3 +22,43 @@ export async function setIcon(name: IconName | 'default') {
     return true;
   } catch { return false; }
 }
+
+type Theme = import('../components/ui/StoneAppBackground').StoneTheme;
+
+export function iconForTheme(theme: Theme): IconName {
+  return theme === 'graphite' ? 'graphit' : theme;
+}
+
+export function iconMismatch(theme: Theme, current?: IconName) {
+  return current !== undefined && current !== iconForTheme(theme);
+}
+
+// One explicit request per initial onboarding, consumed only after the plan screen settles.
+export const ICON_SETTLE_MS = 300;
+
+export function createIconOptIn(change = setIcon) {
+  let used = false;
+  let pendingAppIcon: IconName | undefined;
+  const visible = (theme: Theme, current?: IconName) => !used && iconMismatch(theme, current);
+
+  return {
+    visible,
+    queue(theme: Theme, current: IconName | undefined, enabled: boolean) {
+      pendingAppIcon = enabled && visible(theme, current) ? iconForTheme(theme) : undefined;
+    },
+    cancel() {
+      pendingAppIcon = undefined;
+    },
+    settle(planScreenVisible: boolean): (() => void) | undefined {
+      if (!planScreenVisible || !pendingAppIcon || used) return;
+      const timer = setTimeout(async () => {
+        if (!pendingAppIcon || used) return;
+        const target = pendingAppIcon;
+        pendingAppIcon = undefined;
+        used = true;
+        try { await change(target); } catch { /* Onboarding continues regardless. */ }
+      }, ICON_SETTLE_MS);
+      return () => clearTimeout(timer);
+    },
+  };
+}

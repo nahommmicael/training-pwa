@@ -138,3 +138,20 @@ export const atlasNeighbors: Partial<Record<Region, Region[]>> = {
   upper_back: ['traps'], chest: ['front_delts'],
   forearms: ['biceps', 'triceps'],
 };
+
+// Connected tap regions share one stable picker, including links reached in reverse.
+const clusterByRegion = new Map<Region, Region[]>();
+for (const source of Object.keys(atlasNeighbors) as Region[]) {
+  if (clusterByRegion.has(source)) continue;
+  const cluster = [source];
+  for (const id of cluster) {
+    for (const [from, to] of Object.entries(atlasNeighbors)) {
+      if (from !== id && !to.includes(id)) continue;
+      for (const member of [from as Region, ...to]) if (!cluster.includes(member)) cluster.push(member);
+    }
+  }
+  for (const id of cluster) clusterByRegion.set(id, cluster);
+}
+export function atlasCluster(id: Region): readonly Region[] {
+  return clusterByRegion.get(id) ?? [];
+}

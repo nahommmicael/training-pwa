@@ -12,12 +12,12 @@ import {
   type PlannedCardioBlock,
 } from './cardio';
 import {
-  calculateE1Rm,
+  hasCustomWeightStep, withSessionMode, calculateE1Rm,
   calculateEffectiveLoadKg,
   computeProgressionTarget,
   getReferenceBodyweightKg,
   resolveCalibrationProfile,
-  roundDumbbell, roundToStep,
+  roundWorkingWeight, nextWorkingWeight,
   type CalibrationProfile,
 } from './progression';
 import { advanceQueueAfterCompletion } from './schedule';
@@ -154,7 +154,9 @@ export function getHistoryForExercise(
       if (raw.exerciseId !== exerciseId) continue;
       const entry = workingEntry(raw);
       if (entry.sets.length > 0) {
-        results.push({ ...entry, lowSleepMode: log.lowSleepMode ?? entry.lowSleepMode, finishedAt: entry.finishedAt ?? log.finishedAt });
+        results.push({ ...withSessionMode(entry, log),
+          plannedWorkSets: entry.plannedWorkSets ?? (log.isPartial === false && (log.lowSleepMode || log.sessionMode === 'express')
+            ? entry.sets.length : undefined), finishedAt: entry.finishedAt ?? log.finishedAt });
       }
     }
   }
@@ -166,10 +168,12 @@ export function buildActiveSetsForExercise(params: {
   targetSets: number;
   minReps: number;
   maxReps: number;
+  nominalTargetSets?: number;
   historyNewestFirst: LoggedExerciseEntry[];
   userBodyweightKg?: number;
   female?: boolean;
   bodyForm?: CalibrationProfile;
+  displayUnit?: 'kg' | 'lbs';
   comebackMode?: boolean;
   startWeightOverrideKg?: number;
 }): ActiveSet[] {
@@ -192,10 +196,12 @@ export function buildActiveSetsForExercise(params: {
       : getReferenceBodyweightKg(calibrationProfile);
   const prog = computeProgressionTarget({
     historyNewestFirst,
-    targetSets,
+    targetSets: params.nominalTargetSets ?? targetSets,
     minReps,
     maxReps,
     stepKg: exercise.stepKg,
+    customWeightStep: hasCustomWeightStep(exercise),
+    displayUnit: params.displayUnit,
     weightUnit: exercise.weightUnit,
     defaultStartKg: exercise.defaultStartKg,
     userBodyweightKg: resolvedBw,
@@ -207,15 +213,11 @@ export function buildActiveSetsForExercise(params: {
 
   let startWeight = startWeightOverrideKg ?? prog.suggestedWeightKg;
   if (comebackMode && historyNewestFirst.length > 0) {
+    const custom = hasCustomWeightStep(exercise);
     if (exercise.weightUnit === 'assisted') {
-      startWeight = roundToStep(startWeight + exercise.stepKg, exercise.stepKg);
-    } else if (exercise.weightUnit === 'per_hand' && startWeight > 0) {
-      startWeight = roundDumbbell(startWeight * 0.9);
+      startWeight = nextWorkingWeight(startWeight, 1, exercise.weightUnit, exercise.stepKg, custom, params.displayUnit ?? 'kg');
     } else if (startWeight > 0) {
-      startWeight = Math.max(
-        exercise.stepKg,
-        roundToStep(startWeight * 0.9, exercise.stepKg),
-      );
+      startWeight = roundWorkingWeight(startWeight * 0.9, exercise.weightUnit, exercise.stepKg, custom, params.displayUnit);
     }
   }
 
@@ -235,6 +237,7 @@ export function buildActiveSetsForExercise(params: {
 export async function startWorkoutFromTemplate(params: {
   template: WorkoutTemplate;
   sessionMode?: SessionMode;
+  displayUnit?: 'kg' | 'lbs';
   comebackMode?: boolean;
   exercisesMap: Map<string, Exercise>;
   logs: WorkoutLog[];
@@ -274,6 +277,7 @@ export async function startWorkoutFromTemplate(params: {
       ? buildActiveSetsForExercise({
           exercise,
           targetSets: effectiveSets,
+          nominalTargetSets: slot.targetSets,
           minReps: slot.minReps,
           maxReps: slot.maxReps,
           historyNewestFirst,
@@ -281,6 +285,7 @@ export async function startWorkoutFromTemplate(params: {
           female,
           bodyForm: calibrationProfile,
           comebackMode,
+          displayUnit: params.displayUnit,
         })
       : Array.from({ length: effectiveSets }, (_, i) => ({
           id: `s_${Date.now()}_${i}`,
@@ -482,6 +487,7 @@ export async function finishActiveWorkout(params: {
       exerciseName,
       primaryMuscle,
       sets: loggedSets,
+      plannedWorkSets: item.targetSets,
       bestE1Rm: bestSetE1Rm,
       isPr,
       finishedAt,

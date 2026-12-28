@@ -1,3 +1,4 @@
+import { hasCustomWeightStep } from '../../engine/progression';
 import { hasAccess } from '../../engine/releaseAccess';
 import { usePro } from '../../engine/storekit/ProProvider';
 import { AppIconPicker } from '../ui/AppIconPicker';
@@ -211,6 +212,7 @@ export const PlanAndDataView: React.FC<PlanAndDataViewProps> = ({
     minReps: number;
     maxReps: number;
     restSeconds: number;
+    customWeightStep?: boolean;
     stepKg: number;
     primaryExerciseId: string;
   } | null>(null);
@@ -395,6 +397,7 @@ export const PlanAndDataView: React.FC<PlanAndDataViewProps> = ({
       minReps: slot.minReps,
       maxReps: slot.maxReps,
       restSeconds: slot.restSeconds,
+      customWeightStep: ex && hasCustomWeightStep(ex),
       stepKg: ex?.stepKg ?? 2.5,
       primaryExerciseId: slot.primaryExerciseId,
     });
@@ -424,8 +427,8 @@ export const PlanAndDataView: React.FC<PlanAndDataViewProps> = ({
       async () => {
         await db.templates.put(updatedTpl);
         await mirrorTemplateToActivePlan(updatedTpl);
-        if (ex && ex.stepKg !== slotDraft.stepKg) {
-          await db.exercises.put({ ...ex, stepKg: slotDraft.stepKg });
+        if (ex && (ex.stepKg !== slotDraft.stepKg || hasCustomWeightStep(ex) !== !!slotDraft.customWeightStep)) {
+          await db.exercises.put({ ...ex, customWeightStep: slotDraft.customWeightStep, stepKg: slotDraft.stepKg });
         }
       },
     );
@@ -1021,8 +1024,8 @@ export const PlanAndDataView: React.FC<PlanAndDataViewProps> = ({
       <OMUSProSettings lang={language} />
       <section className="apple-surface rounded-[24px] p-4 omus-settings-group">
         <h2 className="text-[17px] font-semibold text-white">{language === 'en' ? 'Appearance & profile' : 'Darstellung & Profil'}</h2>
-        {onOpenLook && <StoneLookRow stone={stone} onOpen={onOpenLook} />}
-        <AppIconPicker en={language === 'en'} />
+        {onOpenLook && <StoneLookRow grouped stone={stone} onOpen={onOpenLook} />}
+        <AppIconPicker stone={stone} en={language === 'en'} />
         {CLOUD_ACCOUNT_UI_ENABLED && <CloudAccountSection onStatus={setStatusMessage} />}
 
         <div className="rounded-2xl bg-black/40 px-3.5 py-2.5 flex items-center justify-between gap-2">
@@ -1294,7 +1297,7 @@ export const PlanAndDataView: React.FC<PlanAndDataViewProps> = ({
 
       <section className="apple-surface rounded-[24px] p-4 omus-settings-group">
         <h2 className="text-[17px] font-semibold text-white">{language === 'en' ? 'Data & migration' : 'Daten & Migration'}</h2>
-        <div className="grid grid-cols-2 gap-2.5">
+        <div className="grid grid-cols-1 min-[390px]:grid-cols-2 gap-2.5">
           <button
             type="button"
             onClick={handleBackupExport}
@@ -1322,7 +1325,7 @@ export const PlanAndDataView: React.FC<PlanAndDataViewProps> = ({
         </div>
 
         {/* CSV Import (Hevy / Strong / App) & CSV Export */}
-        <div className="rounded-2xl bg-black/35 border border-white/[0.07] p-3 space-y-2.5">
+        <div className="space-y-2.5">
           <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-2 min-w-0">
               <FileSpreadsheet
@@ -1330,12 +1333,12 @@ export const PlanAndDataView: React.FC<PlanAndDataViewProps> = ({
                 style={{ color: 'var(--app-action)' }}
               />
               <div className="min-w-0">
-                <p className="text-[13.5px] font-semibold text-white">
+                <p className="text-[14px] font-semibold text-white">
                   {language === 'en'
                     ? 'CSV Import & Export'
                     : 'CSV-Import & -Export'}
                 </p>
-                <p className="text-[11px] text-ink-secondary">
+                <p className="text-[12px] text-ink-secondary">
                   {language === 'en'
                     ? 'Hevy, Strong & own workout CSVs'
                     : 'Hevy, Strong & eigene Trainings-CSVs'}
@@ -1343,11 +1346,11 @@ export const PlanAndDataView: React.FC<PlanAndDataViewProps> = ({
               </div>
             </div>
           </div>
-          <div className="grid grid-cols-2 gap-2">
+          <div className="grid grid-cols-1 min-[390px]:grid-cols-2 gap-2">
             <button
               type="button"
               onClick={() => hasAccess(pro.isPro, 'import') ? csvFileInputRef.current?.click() : pro.openPaywall()}
-              className="h-10 rounded-full bg-white/[0.09] text-[13px] font-semibold text-white flex items-center justify-center gap-1.5 active:bg-white/[0.15]"
+              className="min-h-11 rounded-full bg-white/[0.09] text-[13px] font-semibold text-white flex items-center justify-center gap-1.5 active:bg-white/[0.15]"
             >
               <Upload className="h-3.5 w-3.5" />
               {language === 'en' ? 'Import CSV' : 'CSV importieren'}
@@ -1355,7 +1358,7 @@ export const PlanAndDataView: React.FC<PlanAndDataViewProps> = ({
             <button
               type="button"
               onClick={handleCsvExport}
-              className="h-10 rounded-full bg-white/[0.06] border border-white/[0.08] text-[13px] font-medium text-white flex items-center justify-center gap-1.5 active:bg-white/[0.12]"
+              className="min-h-11 rounded-full bg-white/[0.06] border border-white/[0.08] text-[13px] font-medium text-white flex items-center justify-center gap-1.5 active:bg-white/[0.12]"
             >
               <Download className="h-3.5 w-3.5" />
               {language === 'en' ? 'Export CSV' : 'CSV exportieren'}
@@ -1451,8 +1454,8 @@ export const PlanAndDataView: React.FC<PlanAndDataViewProps> = ({
             </SlidingSegmentedControl>
 
             <MotionDetails
-              className="rounded-xl bg-white/[0.03] border border-white/[0.07]"
-              summaryClassName="flex items-center justify-between w-full cursor-pointer list-none px-3 py-2.5 text-[12.5px] font-semibold text-white/90"
+              className="border-t border-white/[0.07]"
+              summaryClassName="flex items-center justify-between w-full cursor-pointer list-none py-2.5 text-[12.5px] font-semibold text-white/90"
               summary={
                 <>
                   <span className="inline-flex items-center gap-2">
@@ -1969,6 +1972,7 @@ export const PlanAndDataView: React.FC<PlanAndDataViewProps> = ({
                       ? {
                           ...d,
                           primaryExerciseId: e.target.value,
+                          customWeightStep: chosen && hasCustomWeightStep(chosen),
                           stepKg: chosen?.stepKg ?? d.stepKg,
                         }
                       : d,
@@ -2058,14 +2062,15 @@ export const PlanAndDataView: React.FC<PlanAndDataViewProps> = ({
                   {language === 'en' ? `Step (${massUnit})` : `Gewichtsschritt (${massUnit})`}
                 </label>
                 <select
-                  value={slotDraft.stepKg}
+                  value={exercisesMap.get(slotDraft.primaryExerciseId)?.weightUnit === 'per_hand' && !slotDraft.customWeightStep ? 'rack' : slotDraft.stepKg}
                   onChange={(e) =>
                     setSlotDraft((d) =>
-                      d ? { ...d, stepKg: Number(e.target.value) } : d,
+                      d ? { ...d, customWeightStep: e.target.value !== 'rack', stepKg: e.target.value === 'rack' ? d.stepKg : Number(e.target.value) } : d,
                     )
                   }
                   className="w-full rounded-xl bg-surface-2 px-3 py-2.5 text-[16px] text-white tabular-nums"
                 >
+                  {exercisesMap.get(slotDraft.primaryExerciseId)?.weightUnit === 'per_hand' && <option value="rack">{language === 'en' ? 'Standard rack' : 'Standard-Hantelraster'}</option>}
                   {Array.from(new Set([slotDraft.stepKg, ...(massUnit === 'lbs' ? [2.5, 5, 10, 15, 25].map(n => toCanonicalWeight(n, massUnit)) : STEP_OPTIONS)])).sort((a,b) => a-b).map((st) => (
                     <option key={st} value={st}>
                       ±{formatWeight(st)} {massUnit}

@@ -1,3 +1,6 @@
+import { dashboardData, localDay } from "../../components/progress/dashboardData";
+import { getHistoryForExercise } from "../workoutActions";
+import { computeProgressionTarget } from "../progression";
 import { beforeEach, describe, expect, it } from 'vitest';
 import { SEED_EXERCISES, SEED_TEMPLATES } from '../../db/seedPlanV2';
 import { computeWeeklySchedule } from '../schedule';
@@ -180,4 +183,19 @@ describe('InsightEngine', () => {
     });
     expect(insight?.kind).not.toBe('recovery_guard');
   });
+});
+it.each(['normal', 'express', 'low_sleep', 'comeback'] as const)('agrees across all plateau surfaces for %s sessions', mode => {
+  resetCoachInsightCooldown();
+  const now = Date.now();
+  const logs = [12, 8, 4].map(days => ({
+    ...makeLog(String(days), now - days * 86400000, SEED_TEMPLATES[0].id, [entry(40, 8)]),
+    sessionMode: mode === 'comeback' ? 'normal' as const : mode, comebackMode: mode === 'comeback',
+  }));
+  const schedule = computeWeeklySchedule({ now: new Date(now), templates: SEED_TEMPLATES, nextTemplateId: SEED_TEMPLATES[0].id, logs });
+  const coach = evaluateCoachInsight({ logs, templates: SEED_TEMPLATES, exercisesMap, schedule, bodyMetrics: [], nowMs: now });
+  const dashboard = dashboardData(logs, exercisesMap, localDay(now), 28);
+  const target = computeProgressionTarget({ historyNewestFirst: getHistoryForExercise(ex.id, logs), targetSets: 1,
+    minReps: 8, maxReps: 12, stepKg: ex.stepKg, weightUnit: ex.weightUnit });
+  expect([target.isPlateau, coach?.kind === 'plateau', dashboard.liftDetails[0].deltaKind === 'plateau'])
+    .toEqual(Array(3).fill(mode === 'normal'));
 });

@@ -553,8 +553,8 @@ export default function Dashboard({
     days,
     trainingDays,
   } = useMemo(
-    () => dashboardData(logs, exercises, today, period, language, massUnit),
-    [logs, exercises, today, period, language, massUnit],
+    () => dashboardData(logs, exercises, today, period, language, massUnit, userBw),
+    [logs, exercises, today, period, language, massUnit, userBw],
   );
   // Symmetrie & Erholung immer auf einem 28-Tage-Fenster berechnen.
   const summary28 = useMemo(
@@ -949,6 +949,7 @@ export default function Dashboard({
           surfaceContrast={surfaceContrast}
           onRotateSnap={handleAtlasRotateSnap}
           onRegionSelect={handleAtlasRegionSelect}
+          onNeighborSelect={() => haptics.selection()}
           formatExerciseName={handleAtlasFormatExerciseName}
           formatExerciseById={handleAtlasFormatExerciseById}
           formatTemplateLabel={handleAtlasFormatTemplateLabel}

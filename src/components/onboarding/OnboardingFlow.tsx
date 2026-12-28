@@ -1,8 +1,9 @@
+import { createIconOptIn, getCurrentIcon, type IconName } from '../../engine/appIcon';
 import { HealthControl } from '../Privacy';
 import { OnboardingCsvImport } from './OnboardingCsvImport';
 import { MotionDetails } from '../ui/MotionDetails';
 import { SlidingSegmentedControl } from '../ui/SlidingSegmentedControl';
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   Activity,
   ArchiveRestore,
@@ -470,6 +471,14 @@ export const OnboardingFlow: React.FC<OnboardingFlowProps> = ({
 }) => {
   const { m, language } = useI18n();
   const isEn = language === 'en';
+  const [iconOptIn] = useState(createIconOptIn);
+  const [currentIcon, setCurrentIcon] = useState<IconName>();
+  const [matchIcon, setMatchIcon] = useState(false);
+  const initialSetup = !canDismiss && !previewMode;
+  useEffect(() => {
+    if (!initialSetup) return;
+    void getCurrentIcon().then(icon => setCurrentIcon(icon.supported ? icon.name : undefined));
+  }, [initialSetup]);
   const stoneLabels = isEn ? STONE_LABELS_EN : STONE_LABELS;
   const stoneSubtitles = isEn ? STONE_SUBTITLES_EN : STONE_SUBTITLES;
   const [drafts, setDrafts] = useState<DraftMap>(() => {
@@ -509,6 +518,13 @@ export const OnboardingFlow: React.FC<OnboardingFlowProps> = ({
 
   const current = history[history.length - 1];
   const d = drafts[current.kind];
+
+  // The reveal completion callback is the sole route into the initial plan selection.
+  // Wait for that screen to commit, then allow its first frames to settle.
+  useLayoutEffect(() => {
+    if (!initialSetup || current.screen === 'style') iconOptIn.cancel();
+    return iconOptIn.settle(initialSetup && current.screen === 'welcome' && !sheet && !handoff);
+  }, [initialSetup, current.screen, sheet, handoff, iconOptIn]);
 
   useEffect(() => {
     if (!canDismiss && !previewMode) saveDrafts(drafts);
@@ -586,6 +602,7 @@ export const OnboardingFlow: React.FC<OnboardingFlowProps> = ({
     if (saving) return;
     setSaving(true);
     if (await saveForm(d.bodyForm)) go('reveal');
+    else iconOptIn.cancel();
     setSaving(false);
   };
 
@@ -905,7 +922,7 @@ export const OnboardingFlow: React.FC<OnboardingFlowProps> = ({
           ) : current.screen === 'style' ? (
             <button
               type="button"
-              disabled={saving} onClick={showReveal}
+              disabled={saving} onClick={() => { iconOptIn.cancel(); void showReveal(); }}
               className="min-h-11 text-[13px] font-medium text-ink-secondary hover:text-white px-2 py-1 active:scale-95 transition"
             >
               {m.common.skip}
@@ -943,11 +960,11 @@ export const OnboardingFlow: React.FC<OnboardingFlowProps> = ({
           <div className="flex-1 flex flex-col justify-between gap-3.5 [@media(max-height:740px)]:gap-2.5 pt-1 pb-0">
             <div className="space-y-1.5">
               <h1 className="text-[31px] [@media(max-height:700px)]:text-[27px] leading-[1.08] font-bold tracking-[-0.03em] text-white">
-                {m.onboarding.styleTitleTop}
-                <br />
+                {m.onboarding.styleTitleTop}{' '}
+                <br className="[@media(max-height:630px)]:hidden" />
                 <span style={{ color: 'var(--app-action)' }}>{m.onboarding.styleTitleAccent}</span>
               </h1>
-              <p className="text-[13.5px] leading-snug text-ink-secondary max-w-[34ch]">
+              <p className="text-[13.5px] leading-snug text-ink-secondary max-w-[34ch] [@media(max-height:630px)]:hidden">
                 {m.onboarding.styleIntro}
               </p>
             </div>
@@ -964,6 +981,8 @@ export const OnboardingFlow: React.FC<OnboardingFlowProps> = ({
                       aria-pressed={active}
                       onClick={() => {
                         if (active) return;
+                        iconOptIn.cancel();
+                        setMatchIcon(false);
                         onSelectStone(id);
                         haptics.sandShift();
                       }}
@@ -994,6 +1013,17 @@ export const OnboardingFlow: React.FC<OnboardingFlowProps> = ({
                   );
                 })}
               </div>
+
+              {initialSetup && iconOptIn.visible(stone, currentIcon) && (
+                <button type="button" role="switch" aria-checked={matchIcon}
+                  onClick={() => { iconOptIn.cancel(); setMatchIcon(value => !value); }}
+                  className="flex items-center justify-between px-1 min-h-11 w-full text-sm font-medium">
+                  {isEn ? 'Match app icon' : 'App-Symbol anpassen'}
+                  <span className={`w-11 rounded-full p-[3px] transition-colors motion-reduce:transition-none ${matchIcon ? 'bg-[var(--app-action)]' : 'bg-white/20'}`}>
+                    <span className={`block w-5 h-5 bg-white shadow rounded-full transition-transform motion-reduce:transition-none ${matchIcon ? 'translate-x-[18px]' : ''}`} />
+                  </span>
+                </button>
+              )}
 
               <section className="space-y-2">
                 <div className="flex items-baseline justify-between px-0.5">
@@ -1042,7 +1072,11 @@ export const OnboardingFlow: React.FC<OnboardingFlowProps> = ({
             <div className="space-y-1.5 pt-0.5">
               <button
                 type="button"
-                disabled={saving} onClick={showReveal}
+                disabled={saving} onClick={() => {
+                  if (saving) return;
+                  if (initialSetup) iconOptIn.queue(stone, currentIcon, matchIcon);
+                  void showReveal();
+                }}
                 className="w-full h-[52px] rounded-full bg-white text-black text-[16px] font-semibold flex items-center justify-center gap-2 shadow-[0_10px_30px_rgba(0,0,0,0.35)] active:scale-[0.985] transition"
               >
                 {m.common.next}

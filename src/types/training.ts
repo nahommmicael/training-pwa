@@ -112,6 +112,7 @@ export interface Exercise {
   equipment?: EquipmentCategory;
   isUnilateral: boolean;
   stepKg: number;
+  customWeightStep?: boolean;
   /** Conservative Day-1 reference weight calibrated to an 80 kg male restarter */
   defaultStartKg?: number;
   /** Minimum meaningful warmup load on this machine/movement */
@@ -222,6 +223,7 @@ export interface LoggedSet extends SetDetails {
 }
 
 export interface LoggedExerciseEntry {
+  plannedWorkSets?: number;
   exerciseId: string;
   exerciseName: string;
   primaryMuscle: MuscleGroup;

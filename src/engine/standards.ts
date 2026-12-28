@@ -1,3 +1,4 @@
+import { hasCustomWeightStep } from './progression';
 import { workingEntry } from './setDetails';
 import type { MassUnit } from './weightUnits';
 import type {
@@ -893,6 +894,7 @@ export function getTodayTargetsInReach(params: {
       minReps: slot.minReps,
       maxReps: slot.maxReps,
       stepKg: ex.stepKg,
+      customWeightStep: hasCustomWeightStep(ex),
       weightUnit: ex.weightUnit,
       defaultStartKg: ex.defaultStartKg,
       userBodyweightKg,

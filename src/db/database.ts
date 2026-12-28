@@ -181,6 +181,8 @@ export async function seedDatabase(db: GymDatabase): Promise<void> {
         return [
           {
             ...seedEx,
+            ...(prev.customWeightStep || (prev.customWeightStep === undefined && prev.stepKg > 0 && prev.stepKg !== seedEx.stepKg)
+              ? { stepKg: prev.stepKg, customWeightStep: true } : {}),
             setup: prev.setup ?? setups.get(seedEx.id) ?? seedEx.setup,
           },
         ];

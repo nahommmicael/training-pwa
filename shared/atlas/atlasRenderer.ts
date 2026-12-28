@@ -862,6 +862,7 @@ export function renderAtlas(
       surfaceRoughness: { value: 0.5 },
       surfaceContrast: { value: 1.0 },
       studioShare: { value: 0.0 },
+      selectedZone: { value: -1 },
       volHeats: { value: volHeats },
       recHeats: { value: recHeats },
       time: { value: 2.5 },
@@ -875,6 +876,8 @@ export function renderAtlas(
 
     },
     vertexShader: `
+ uniform float selectedZone;
+ varying float vSelection;
  attribute float occlusion;
  attribute vec3 muscleIdx;
  attribute vec3 muscleWt;
@@ -903,6 +906,7 @@ export function renderAtlas(
   return vec2(heat * mask, mask);
  }
  void main(){
+  vSelection = dot(muscleWt, 1.0 - step(vec3(0.5), abs(muscleIdx - selectedZone)));
   vOcclusion = occlusion;
   normalV = normalMatrix * normal;
   vObjPos = position;
@@ -916,6 +920,7 @@ export function renderAtlas(
   gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
  }`,
     fragmentShader: `
+ varying float vSelection;
  uniform vec3 baseTint;
  uniform float mode;
  uniform float recBlue;
@@ -972,7 +977,7 @@ export function renderAtlas(
   if (vRecCoverage > 0.015) {
    recoverySurf = applyRecovery(surface, vRecHeat / vRecCoverage, vRecCoverage, keyWrap, facing, fresnel);
   }
-  surface = mix(thermalSurf, recoverySurf, mode);
+  surface = mix(thermalSurf, recoverySurf, mode) + vec3(0.14) * vSelection;
 
   gl_FragColor = vec4(surface, 1.0);
   #include <colorspace_fragment>
@@ -1232,9 +1237,11 @@ export function renderAtlas(
       secondary?: number[],
       mode?: 'volume' | 'recovery',
       decayFactors?: number[],
+      highlighted?: Region,
     ) {
       targetMode = mode === 'recovery' ? 1 : 0;
       const isRecovery = mode === 'recovery';
+      mat.uniforms.selectedZone.value = highlighted ? regionKeys.indexOf(highlighted) + 1 : -1;
       levels.forEach((v, i) => {
         const idx = i + 1;
         if (isRecovery) {

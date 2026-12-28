@@ -1,6 +1,7 @@
 import { feedbackOf, workingEntry, isWorking } from './setDetails';
 import type { SetDetails } from '../types/training';
-import { formatDisplayWeight, type MassUnit } from './weightUnits';
+import { SEED_EXERCISES } from '../db/seedPlanV2';
+import { displayStepKg, toDisplayWeight, toCanonicalWeight, formatDisplayWeight, type MassUnit } from './weightUnits';
 
 import type { Exercise, LoggedExerciseEntry, MuscleGroup, WeightUnit } from '../types/training';
 
@@ -42,6 +43,40 @@ export function roundDumbbell(kg: number) {
 export function stepDumbbell(kg: number, direction: 1 | -1) {
   if (direction > 0) return kg < 10 ? Math.floor(kg) + 1 : (Math.floor(kg / 2) + 1) * 2;
   return Math.max(1, kg <= 10 ? Math.ceil(kg) - 1 : (Math.ceil(kg / 2) - 1) * 2);
+}
+
+const catalogSteps = new Map(SEED_EXERCISES.map(ex => [ex.id, ex.stepKg]));
+export function hasCustomWeightStep(ex: Exercise) {
+  return ex.customWeightStep ?? (ex.isCustom === true || (catalogSteps.has(ex.id) && catalogSteps.get(ex.id) !== ex.stepKg));
+}
+
+function equipmentStep(kg: number, unit: WeightUnit, stepKg: number, custom: boolean, display: MassUnit) {
+  const nominal = unit === 'per_hand' && !custom ? (kg < 10 ? 1 : 2) : stepKg;
+  return displayStepKg(nominal > 0 && Number.isFinite(nominal) ? nominal : 1, display);
+}
+
+export function roundWorkingWeight(kg: number, unit: WeightUnit, stepKg: number, custom = false, display: MassUnit = 'kg') {
+  if (unit === 'per_hand' && !custom && display === 'kg') return roundDumbbell(kg);
+  const step = equipmentStep(kg, unit, stepKg, custom, display);
+  return Math.max(step, roundToStep(kg, step));
+}
+
+export function nextWorkingWeight(kg: number, direction: 1 | -1, unit: WeightUnit,
+  stepKg: number, custom: boolean, display: MassUnit) {
+  if (unit === 'per_hand' && !custom && display === 'kg') return stepDumbbell(kg, direction);
+  const step = equipmentStep(kg, unit, stepKg, custom, display);
+  if (display === 'kg') return Math.max(0, custom && unit === 'per_hand'
+    ? kg + direction * step : roundToStep(kg + direction * step, step));
+  const increment = toDisplayWeight(step, display);
+  const load = Math.round(toDisplayWeight(kg, display) * 100) / 100;
+  const ticks = direction > 0 ? Math.floor(load / increment + 1e-8) + 1 : Math.ceil(load / increment - 1e-8) - 1;
+  return toCanonicalWeight(Math.max(0, ticks * increment), display);
+}
+
+export function liveIncrease(kg: number, next: number, unit: WeightUnit, bodyweight: number, factor?: number) {
+  const effective = (weightKg: number) => calculateEffectiveLoadKg({ weightKg, weightUnit: unit, userBodyweightKg: bodyweight, bodyweightFactor: factor });
+  const base = effective(kg);
+  return base > 0 && effective(next) > base && effective(next) <= base * 1.15 + 1e-8;
 }
 
 export function formatWeight(kg: number, unit: MassUnit = 'kg', lang: 'de' | 'en' = 'de'): string {
@@ -165,6 +200,8 @@ export function calculateE1Rm(
 export function calibrateStartWeight(params: {
   defaultStartKg?: number;
   stepKg: number;
+  displayUnit?: MassUnit;
+  customWeightStep?: boolean;
   weightUnit: WeightUnit;
   userBodyweightKg?: number;
   female?: boolean;
@@ -181,8 +218,9 @@ export function calibrateStartWeight(params: {
     primaryMuscle,
   } = params;
 
+  const round = (kg: number) => roundWorkingWeight(kg, weightUnit, stepKg, params.customWeightStep, params.displayUnit);
   if (defaultStartKg === undefined || !Number.isFinite(defaultStartKg) || defaultStartKg <= 0) {
-    return weightUnit === 'per_hand' ? 1 : 0;
+    return weightUnit === 'per_hand' ? round(1) : 0;
   }
 
   const profile = resolveCalibrationProfile({ bodyForm, female });
@@ -195,33 +233,27 @@ export function calibrateStartWeight(params: {
   if (weightUnit === 'assisted') {
     // Assisted machines log the counterweight: more assistance = easier.
     // Female restarters need realistically more assistance; neutral sits at midpoint.
-    const assistance =
-      profile === 'female'
-        ? roundToStep(defaultStartKg * 1.25, stepKg)
-        : profile === 'neutral'
-          ? roundToStep(defaultStartKg * 1.125, stepKg)
-          : roundToStep(defaultStartKg * (safeBw / 80), stepKg);
-    return Math.max(stepKg, Number.isFinite(assistance) ? assistance : stepKg);
+    const scale = profile === 'female' ? 1.25 : profile === 'neutral' ? 1.125 : safeBw / 80;
+    return round(defaultStartKg * scale);
   }
 
   // Gentle bodyweight scaling anchored at 80 kg = 1.0x, plus profile-calibrated baseline.
   const bwFactor = 0.5 + 0.5 * (safeBw / 80);
   const factor = bwFactor * sexFactor(primaryMuscle, female, profile);
-  if (weightUnit === 'per_hand') return roundDumbbell(defaultStartKg * factor);
-  const scaled = roundToStep(defaultStartKg * factor, stepKg);
-  return Math.max(stepKg, Number.isFinite(scaled) ? scaled : stepKg);
+  return round(defaultStartKg * factor);
 }
 
-export function detectPlateau(
-  history: LoggedExerciseEntry[],
-  weightUnit: WeightUnit = 'total',
-  userBodyweightKg = 80,
-): boolean {
-  // Ignore low-sleep / comeback sessions (deliberately altered load) for plateau scoring.
-  const comparable = history.map(workingEntry).filter((e) => e.sets.length && !e.lowSleepMode && !e.comebackMode);
-  if (comparable.length < 3) return false;
-  const [s0, s1, s2] = comparable;
+export function withSessionMode(entry: LoggedExerciseEntry, log: Pick<LoggedExerciseEntry, 'sessionMode' | 'lowSleepMode' | 'comebackMode'>) {
+  return { ...entry, sessionMode: entry.sessionMode ?? log.sessionMode,
+    lowSleepMode: !!(entry.lowSleepMode || log.lowSleepMode), comebackMode: !!(entry.comebackMode || log.comebackMode) };
+}
 
+export function isRegularStrengthSession(entry: Pick<LoggedExerciseEntry, 'sessionMode' | 'lowSleepMode' | 'comebackMode'>) {
+  return !entry.lowSleepMode && !entry.comebackMode && entry.sessionMode !== 'low_sleep' && entry.sessionMode !== 'express';
+}
+
+export function plateauRun(history: LoggedExerciseEntry[], weightUnit: WeightUnit = 'total', userBodyweightKg = 80) {
+  const comparable = history.map(workingEntry).filter(e => e.sets.some(set => set.reps > 0) && isRegularStrengthSession(e));
   const score = (entry: LoggedExerciseEntry) => {
     const e1rm =
       entry.bestE1Rm ||
@@ -240,26 +272,22 @@ export function detectPlateau(
     return { e1rm, totalReps, bestLoad };
   };
 
-  const a = score(s0);
-  const b = score(s1);
-  const c = score(s2);
+  let count = 0;
+  let newer: ReturnType<typeof score> | undefined;
+  for (const entry of comparable) {
+    const older = score(entry);
+    if (newer && (newer.bestLoad > older.bestLoad || newer.e1rm > older.e1rm ||
+      (newer.bestLoad === older.bestLoad && newer.totalReps > older.totalReps))) break;
+    count++;
+    newer = older;
+  }
+  return count;
+}
 
-  // A fresh weight increase is progress, never a plateau.
-  const freshWeightIncrease =
-    weightUnit === 'assisted'
-      ? a.bestLoad > b.bestLoad // higher inverted load = less assistance = progress
-      : a.bestLoad > b.bestLoad;
+export const PLATEAU_SESSIONS = 3;
 
-  const improvedVsPrev1 =
-    a.e1rm > b.e1rm || (a.bestLoad >= b.bestLoad && a.totalReps > b.totalReps);
-  const improvedVsPrev2 =
-    a.e1rm > c.e1rm || (a.bestLoad >= c.bestLoad && a.totalReps > c.totalReps);
-  const prev1ImprovedVsPrev2 =
-    b.e1rm > c.e1rm || (b.bestLoad >= c.bestLoad && b.totalReps > c.totalReps);
-
-  if (freshWeightIncrease) return false;
-
-  return !improvedVsPrev1 && !improvedVsPrev2 && !prev1ImprovedVsPrev2;
+export function detectPlateau(history: LoggedExerciseEntry[], weightUnit: WeightUnit = 'total', userBodyweightKg = 80) {
+  return plateauRun(history, weightUnit, userBodyweightKg) >= PLATEAU_SESSIONS;
 }
 
 export function computeProgressionTarget(params: {
@@ -268,6 +296,7 @@ export function computeProgressionTarget(params: {
   minReps: number;
   maxReps: number;
   stepKg: number;
+  customWeightStep?: boolean;
   weightUnit: WeightUnit;
   defaultStartKg?: number;
   userBodyweightKg?: number;
@@ -296,7 +325,7 @@ export function computeProgressionTarget(params: {
   } = params;
   const isEn = lang === 'en';
   const sessions = history.map(workingEntry).filter(e => e.sets.some(set => set.reps > 0));
-  const regular = sessions.filter(entry => !entry.lowSleepMode);
+  const regular = sessions.filter(entry => !entry.lowSleepMode && entry.sessionMode !== 'low_sleep');
   const historyNewestFirst = regular.length ? regular : sessions;
   const weightText = (kg: number) => formatWeight(kg, displayUnit, lang);
   const profile = resolveCalibrationProfile({ bodyForm, female });
@@ -327,6 +356,8 @@ export function computeProgressionTarget(params: {
   if (historyNewestFirst.length === 0 || validHistory.length === 0) {
     const startKg = calibrateStartWeight({
       defaultStartKg,
+      customWeightStep: params.customWeightStep,
+      displayUnit,
       stepKg,
       weightUnit,
       userBodyweightKg: safeBw,
@@ -411,6 +442,10 @@ export function computeProgressionTarget(params: {
     ? false
     : detectPlateau(historyNewestFirst, weightUnit, safeBw);
 
+  const latest = historyNewestFirst[0];
+  const reduced = latest.lowSleepMode || latest.sessionMode === 'low_sleep' || (latest.sessionMode === 'express' && targetSets >= 3);
+  const requiredSets = latest.plannedWorkSets ?? (reduced ? Math.max(1, targetSets - 1) : targetSets);
+
   if (isTimeBased && weightUnit === 'bodyweight_plus') {
     const topWeight = Math.max(...validHistory.map((s) => s.weightKg));
     const lowestSec = Math.min(...validHistory.map((s) => s.reps));
@@ -452,8 +487,8 @@ export function computeProgressionTarget(params: {
             .map((s) => s.reps)
             .join(' / ')}`;
 
-    const hasEnoughSets = setsAtBest.length >= targetSets;
-    const relevantSets = setsAtBest.slice(0, targetSets);
+    const hasEnoughSets = setsAtBest.length >= requiredSets;
+    const relevantSets = setsAtBest.slice(0, requiredSets);
     const allHitMax =
       hasEnoughSets && relevantSets.every((s) => s.reps >= maxReps);
 
@@ -468,14 +503,14 @@ export function computeProgressionTarget(params: {
             ? '0 kg assist mastered · build free reps'
             : '0 kg Hilfe geschafft · freie Wdh. ausbauen',
           lastSummary,
-          isPlateau: false,
+          isPlateau,
           isLargeJump: false,
         };
       }
 
       const nextAssistance = Math.max(
         0,
-        roundToStep(bestAssistance - stepKg, stepKg),
+        nextWorkingWeight(bestAssistance, -1, weightUnit, stepKg, true, displayUnit),
       );
       const nextEffLoad = Math.max(
         5,
@@ -485,7 +520,7 @@ export function computeProgressionTarget(params: {
         status: 'increase_weight',
         suggestedWeightKg: nextAssistance,
         suggestedReps: minReps,
-        badgeText: `${isEn ? '-' : '-'}${weightText(stepKg)}${unitSuffix}`,
+        badgeText: `${isEn ? '-' : '-'}${weightText(bestAssistance - nextAssistance)}${unitSuffix}`,
         headline:
           nextAssistance === 0
             ? isEn
@@ -495,7 +530,7 @@ export function computeProgressionTarget(params: {
               ? `Target today: ${weightText(nextAssistance)} ${displayUnit} assist (≈ ${weightText(nextEffLoad)} ${displayUnit} load) × ${minReps}–${maxReps}`
               : `Ziel heute: ${weightText(nextAssistance)} ${displayUnit} Hilfe (≈ ${weightText(nextEffLoad)} ${displayUnit} Last) × ${minReps}–${maxReps}`,
         lastSummary,
-        isPlateau: false,
+        isPlateau,
         isLargeJump: false,
       };
     }
@@ -515,13 +550,12 @@ export function computeProgressionTarget(params: {
   }
 
   // STANDARD & BODYWEIGHT_PLUS — Dynamic Double Progression
-  const rawTop = Math.max(...validHistory.map((s) => s.weightKg));
-  const topWeight = weightUnit === 'per_hand' ? roundDumbbell(rawTop) : rawTop;
+  const topWeight = Math.max(...validHistory.map((s) => s.weightKg));
   const lastSummary = `${validHistory
     .map((s) => `${weightText(s.weightKg)}×${s.reps}`)
     .join(' · ')}`;
 
-  const nextWeight = weightUnit === 'per_hand' ? stepDumbbell(topWeight, 1) : roundToStep(topWeight + stepKg, stepKg);
+  const nextWeight = nextWorkingWeight(topWeight, 1, weightUnit, stepKg, !!params.customWeightStep, displayUnit);
   const increment = nextWeight - topWeight;
   const isLargeJump = topWeight > 0 && increment / topWeight > 0.15;
   const unlockThreshold = isLargeJump ? maxReps + 2 : maxReps;
@@ -533,7 +567,7 @@ export function computeProgressionTarget(params: {
   const othersStayInRange = otherSets.every((s) => s.reps >= minReps);
 
   // 1) A limit set -> consolidate, never increase.
-  if (hasLimit) {
+  if (hasLimit || validHistory.length < requiredSets) {
     return {
       status: 'consolidate',
       suggestedWeightKg: topWeight,
@@ -558,7 +592,7 @@ export function computeProgressionTarget(params: {
         ? `Target today: ${weightText(nextWeight)}${unitSuffix} × ${minReps}–${maxReps}`
         : `Ziel heute: ${weightText(nextWeight)}${unitSuffix} × ${minReps}–${maxReps}`,
       lastSummary,
-      isPlateau: false,
+      isPlateau,
       isLargeJump,
     };
   }
@@ -691,12 +725,14 @@ export function applyFollowSetAdjustment<
     id: string;
     completed: boolean;
     weightKg: number;
+    reps?: number;
   },
 >(params: {
   sets: T[];
   completedSetId: string;
   deltaKg: number;
   rir: 'too_easy' | 'limit';
+  allowIncrease?: (from: number, to: number) => boolean;
 }): T[] {
   const { sets, completedSetId, deltaKg, rir } = params;
   const completedIdx = sets.findIndex((set) => set.id === completedSetId);
@@ -704,12 +740,16 @@ export function applyFollowSetAdjustment<
   const completedSet = sets[completedIdx];
   const nextWeight = Math.max(
     0,
-    Math.round((completedSet.weightKg + deltaKg) * 100) / 100,
+    Math.round((completedSet.weightKg + deltaKg) * 1e6) / 1e6,
   );
   return sets.map((set, idx) => {
     if (set.id === completedSetId) return typeof set.rir === 'string'
       ? { ...set, rir, feedback: rir } : { ...set, feedback: rir };
     if (idx > completedIdx && !set.completed && isWorking(set) && set.setType !== 'drop') {
+      if (params.allowIncrease && (!params.allowIncrease(completedSet.weightKg, nextWeight)
+        || !params.allowIncrease(set.weightKg, nextWeight))) {
+        return { ...set, reps: Math.min(999, (set.reps ?? 0) + 1) };
+      }
       return { ...set, weightKg: nextWeight };
     }
     return set;

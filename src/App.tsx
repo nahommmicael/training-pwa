@@ -825,10 +825,11 @@ function AppInner() {
           <>
             {activeTab === 'training' && !hasAccess(isPro, 'training') && (
               <main className="mx-auto max-w-md pt-safe px-5 pb-32">
-                <section className="apple-surface rounded-[24px] p-5 space-y-4 mt-6">
-                  <h1 className="text-2xl font-semibold">{settings.language === 'en' ? 'Read-only access' : 'Lesemodus'}</h1>
-                  <p className="text-sm text-ink-secondary">{settings.language === 'en' ? 'View your history or export your data in Settings. Training and plans require OMUS Pro.' : 'Deine Historie und der Datenexport in den Einstellungen sind verfügbar. Für Training und Pläne brauchst du OMUS Pro.'}</p>
-                  <button className="w-full min-h-12 bg-white text-black rounded-full font-semibold" onClick={() => openPaywall()}>{settings.language === 'en' ? 'Train with OMUS Pro' : 'Mit OMUS Pro trainieren'}</button>
+                <section className="omus-pro-hero space-y-4 mt-6">
+                  <h1 className="omus-access">{settings.language === 'en' ? 'Read-only access' : 'Lesemodus'}</h1>
+                  <h2 className="text-2xl tracking-tight font-semibold">{settings.language === 'en' ? 'Your training history' : 'Deine Trainingshistorie'}</h2>
+                  <p>{settings.language === 'en' ? 'View your history or export your data in Settings. Training and plans require OMUS Pro.' : 'Deine Historie und der Datenexport in den Einstellungen sind verfügbar. Für Training und Pläne brauchst du OMUS Pro.'}</p>
+                  <button className="omus-pro-cta" onClick={() => openPaywall()}>{settings.language === 'en' ? 'Train with OMUS Pro' : 'Mit OMUS Pro trainieren'}</button>
                   <button className="w-full min-h-11" onClick={() => setActiveTab('progress')}>{settings.language === 'en' ? 'Workout history' : 'Trainingshistorie'}</button>
                 </section>
               </main>

@@ -1,7 +1,16 @@
 import { describe, expect, it } from 'vitest';
-import { shareDimensions } from '../shareCards';
+import nativePlugin from '../../../ios/App/App/ShareCardPlugin.swift?raw';
+import { shareBrand, shareFileName, shareDimensions } from '../shareCards';
 
 describe('share card formats', () => {
+  it('brands both web and native PNG exports with OMUS', () => {
+    expect(shareBrand).toBe('OMUS');
+    for (const format of ['story', 'post'] as const) {
+      expect(shareFileName(format)).toBe(`omus-${format}.png`);
+      expect(nativePlugin).toContain(shareFileName(format));
+    }
+  });
+
   it('exports exact social media ratios at high resolution', () => {
     expect(shareDimensions('story')).toEqual({ width: 1080, height: 1920 });
     expect(shareDimensions('post')).toEqual({ width: 1080, height: 1350 });

@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { expect, it } from 'vitest';
 import { decodeAtlasMesh } from '../maleAtlasMesh';
-import { atlasNeighbors, regionKeys } from '../data';
+import { atlasCluster, atlasNeighbors, regionKeys } from '../data';
 
 it.each(['male', 'female'])('%s atlas has a weighted zone for every list entry', model => {
   const mesh = decodeAtlasMesh(Uint8Array.from(readFileSync('shared/atlas/' + model + '-atlas.bin')).buffer, model === 'female');
@@ -23,4 +23,11 @@ it('offers shortcuts only to mapped targets outside the same focus group', () =>
       expect(target).not.toBe(source);
     }
   }
+});
+
+it('keeps the same ordered pills for every member, and omits unconnected regions', () => {
+  for (const cluster of [['quads', 'adductors', 'hamstrings'], ['chest', 'front_delts']] as const) {
+    for (const id of cluster) expect(atlasCluster(id)).toEqual(cluster);
+  }
+  expect(atlasCluster('abs')).toEqual([]);
 });

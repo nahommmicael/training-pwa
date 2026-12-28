@@ -7,7 +7,7 @@ import { useI18n } from '../../i18n';
 import { haptics } from '../../engine/haptics';
 import { getStrengthTierMeta } from '../../engine/standards';
 import { QuietSwitch } from './QuietSwitch';
-import { buildShareCard, renderShareAtlas, shareClassification, type ShareCardData, type ShareFormat } from '../../engine/shareCards';
+import { buildShareCard, shareBrand, shareFileName, renderShareAtlas, shareClassification, type ShareCardData, type ShareFormat } from '../../engine/shareCards';
 import { releaseCanvasMemory } from '../../../shared/atlas/renderLifecycle';
 
 const nativeShare = registerPlugin<{ sharePNG(options: { base64: string; format: ShareFormat }): Promise<void> }>('ShareCard');
@@ -71,7 +71,7 @@ export function ShareCardSheet({ open, onClose, data }: { open: boolean; onClose
       if (canceled) return;
       const { blob } = await buildShareCard(card, format, atlas, showClassification);
       if (canceled) return;
-      const file = new File([blob], `training-${format}.png`, { type: 'image/png' });
+      const file = new File([blob], shareFileName(format), { type: 'image/png' });
       url = URL.createObjectURL(file);
       setResult({ file, url, key: renderKey });
     }).catch(() => {
@@ -99,7 +99,7 @@ export function ShareCardSheet({ open, onClose, data }: { open: boolean; onClose
     try {
       try {
         if (navigator.share && (!navigator.canShare || navigator.canShare({ files }))) {
-          await navigator.share({ files });
+          await navigator.share({ files, title: shareBrand });
           return;
         }
       } catch (error) {

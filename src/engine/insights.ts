@@ -8,7 +8,7 @@ import type {
 } from '../types/training';
 import type { WeeklyScheduleResult } from './schedule';
 import { computeTemplateMuscleOverlap, toLocalDateKey } from './schedule';
-import { calculateE1Rm } from './progression';
+import { calculateE1Rm, withSessionMode, detectPlateau } from './progression';
 import { localizeExerciseName } from '../i18n/catalog';
 
 export type CoachInsightKind =
@@ -96,6 +96,7 @@ export function evaluateCoachInsight(params: {
   exercisesMap: Map<string, Exercise>;
   schedule: WeeklyScheduleResult;
   bodyMetrics: BodyMetric[];
+  userBodyweightKg?: number;
   nowMs?: number;
   dismissedMap?: Record<string, number>;
   lang?: 'de' | 'en';
@@ -253,21 +254,18 @@ export function evaluateCoachInsight(params: {
   }
 
   // ---- Regel 3: Plateau-Coach ----
-  const threeWeeksAgo = nowMs - 21 * 86400000;
-  const plateauCandidates: string[] = [];
-  for (const id of pctByEx.keys()) {
-    const ex = exercisesMap.get(id);
-    if (!ex) continue;
-    const list = pctByEx.get(id)!;
-    const normalSessions = list.filter((p) => p.ts >= threeWeeksAgo);
-    if (normalSessions.length >= 3) {
-      const sortedAsc = [...list].sort((a, b) => a.ts - b.ts);
-      const lastThree = sortedAsc.slice(-3);
-      const maxE1 = Math.max(...lastThree.map((p) => p.e1));
-      const minE1 = Math.min(...lastThree.map((p) => p.e1));
-      if (maxE1 - minE1 < 1.0) plateauCandidates.push(id);
+  const histories = new Map<string, WorkoutLog['entries']>();
+  for (const log of [...sorted].reverse()) {
+    for (const entry of log.entries) {
+      const history = histories.get(entry.exerciseId) ?? [];
+      history.push(withSessionMode(entry, log));
+      histories.set(entry.exerciseId, history);
     }
   }
+  const plateauCandidates = [...histories].filter(([id, history]) => {
+    const ex = exercisesMap.get(id);
+    return ex && !ex.isTimeBased && detectPlateau(history, ex.weightUnit, params.userBodyweightKg);
+  }).map(([id]) => id);
   if (plateauCandidates.length > 0) {
     const exId = plateauCandidates[0];
     const rawName = exercisesMap.get(exId)?.name ?? (isEn ? 'An exercise' : 'Eine Übung');

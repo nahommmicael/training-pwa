@@ -19,6 +19,7 @@ export function recencyFactor(lastLoadHours: number | null | undefined, period: 
 }
 
 type Props = {
+  highlighted?: Region;
   summary: Summary;
   period: Period;
   days?: number;
@@ -40,6 +41,7 @@ export function AtlasView({
   period,
   days,
   select,
+  highlighted,
   phase,
   mode = 'volume',
   readiness,
@@ -176,8 +178,9 @@ export function AtlasView({
       secondary.split('').map(Number),
       mode,
       decay ? decay.split(',').map(Number) : undefined,
+      highlighted,
     );
-  }, [engine, levels, secondary, phase, mode, decay]);
+  }, [engine, levels, secondary, phase, mode, decay, highlighted]);
   useEffect(() => {
     if (!engine) return;
     const shouldWave = prestigeWaveKey > 0 && prestigeWaveKey !== lastWaveKey.current;

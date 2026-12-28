@@ -1,6 +1,6 @@
-import { atlasNeighbors } from './data';
+import { atlasCluster } from './data';
 import { getStrengthTierFact } from './strengthFacts';
-import { memo, useCallback, useMemo, useRef, useState } from 'react';
+import { memo, useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Check, ChevronRight, Info, List, PersonStanding, Plus } from 'lucide-react';
 import { SheetFrame } from './ui';
 import { AtlasView } from './AtlasView';
@@ -142,6 +142,41 @@ function AreaDetails({
   const [addedFeedback, setAddedFeedback] = useState<Record<string, string>>({});
   const [showLog, setShowLog] = useState(false);
 
+  const scroll = useRef<HTMLDivElement>(null);
+  const oldContent = useRef<HTMLElement | null>(null);
+  const switchRegion = (id: Region) => {
+    if (row.id === id) return;
+    const viewport = scroll.current;
+    const panel = viewport?.firstElementChild;
+    if (viewport && panel && !window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      const copy = panel.cloneNode(true) as HTMLElement;
+      copy.inert = true;
+      copy.setAttribute('aria-hidden', 'true');
+      copy.className = 'atlas-detail-outgoing';
+      copy.style.top = `-${viewport.scrollTop}px`;
+      oldContent.current = copy;
+    }
+    onNeighbor(id);
+  };
+  useLayoutEffect(() => {
+    const viewport = scroll.current;
+    if (!viewport) return;
+    viewport.scrollTop = 0;
+    setFocusFilter(focusBreakdown?.defaultFilterKey ?? 'all');
+    setEquipmentFilter('all');
+    setExpandedFocuses({});
+    setPickerExerciseId(null);
+    setShowLog(false);
+    const copy = oldContent.current;
+    oldContent.current = null;
+    if (!copy) return;
+    viewport.parentElement?.appendChild(copy);
+    const fade = copy.animate([{ opacity: 1 }, { opacity: 0 }], 165);
+    const enter = viewport.animate([{ opacity: 0 }, { opacity: 1 }], 165);
+    fade.onfinish = () => copy.remove();
+    return () => { fade.cancel(); enter.cancel(); copy.remove(); };
+  }, [row.id, focusBreakdown?.defaultFilterKey]);
+
   const hasCatalog = Boolean(catalogExercises && catalogExercises.length > 0);
   const sortedTemplates = useMemo(
     () => [...(templates ?? [])].sort((a, b) => a.order - b.order),
@@ -242,13 +277,10 @@ function AreaDetails({
         · {dayText(row.days, lang)} {isEn ? 'as primary target' : 'als Hauptziel'}
       </small>
 
-      {atlasNeighbors[row.id]?.map(id => (
-        <button key={id} type="button" onClick={() => onNeighbor(id)}
-          className="flex items-center justify-between w-full min-h-11 text-[14px] font-medium border-t border-white/10"
-          style={{ color: 'var(--app-action)' }}>
-          <span>{regionName(id, lang)}</span><ChevronRight size={16} aria-hidden />
-        </button>
-      ))}
+      {atlasCluster(row.id).length > 0 && <div className="atlas-region-pills" role="group" aria-label={isEn ? 'Muscles' : 'Muskeln'}>
+        {atlasCluster(row.id).map(id => <button key={id} type="button" aria-pressed={row.id === id}
+          onClick={() => switchRegion(id)}>{regionName(id, lang)}</button>)}
+      </div>}
 
       {hasCatalog && (
         <div
@@ -277,6 +309,7 @@ function AreaDetails({
         </div>
       )}
 
+      <div className="atlas-detail-stage"><div ref={scroll} className="atlas-detail-scroll"><div className="atlas-detail-content">
       {tab === 'overview' ? (
         <>
           <div className="region-counts">
@@ -761,6 +794,7 @@ function AreaDetails({
           )}
         </div>
       )}
+      </div></div></div>
     </SheetFrame>
   );
 }
@@ -790,6 +824,7 @@ export function MuscleAtlas({
   surfaceContrast = 1.0,
   onRotateSnap,
   onRegionSelect,
+  onNeighborSelect,
 }: {
   summary: Summary;
   previous?: Summary;
@@ -820,6 +855,7 @@ export function MuscleAtlas({
   surfaceContrast?: number;
   onRotateSnap?: () => void;
   onRegionSelect?: () => void;
+  onNeighborSelect?: () => void;
 }) {
   const isEn = lang === 'en';
   const [list, setList] = useState(initialList);
@@ -827,7 +863,7 @@ export function MuscleAtlas({
   const limits = bins(period, days);
   const split = balance(summary);
   const gaps = summary.unknown > 0 || summary.gaps;
-  const close = () => select(undefined);
+  const close = useCallback(() => select(undefined), []);
 
   // Keep AtlasView callback referentially stable so opening/using the detail sheet never triggers 3D re-renders.
   const canSelectRef = useRef(mode === 'recovery' || summary.hasData);
@@ -960,6 +996,7 @@ export function MuscleAtlas({
       <div style={{ display: list ? 'none' : 'contents' }}>
           <div className="atlas-plate" data-reveal="still">
             <MemoAtlasView
+              highlighted={selected === 'tier' || selected === 'info' ? undefined : selected}
               phase="still"
               summary={summary}
               period={period}
@@ -1170,8 +1207,7 @@ export function MuscleAtlas({
       ) : (
         selected && (
           <AreaDetails
-            key={selected}
-            onNeighbor={selectRegion}
+            onNeighbor={id => { onNeighborSelect?.(); select(id); }}
             prior={
               previous?.hasData && !previous.gaps && !previous.unknown
                 ? previous.rows.find((r) => r.id === selected)

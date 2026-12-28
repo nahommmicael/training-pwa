@@ -323,6 +323,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
       schedule,
       bodyMetrics,
       nowMs: now.getTime(),
+      userBodyweightKg,
       dismissedMap: coachDismissed,
       lang: language,
     });
@@ -335,6 +336,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
     bodyMetrics,
     now,
     coachDismissed,
+    userBodyweightKg,
     language,
   ]);
 
@@ -393,6 +395,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
       template: activeTemplate,
       sessionMode,
       comebackMode: isComebackActive,
+      displayUnit: massUnit,
       exercisesMap,
       logs,
       userBodyweightKg,

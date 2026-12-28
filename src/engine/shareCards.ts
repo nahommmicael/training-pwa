@@ -35,6 +35,12 @@ const palette: Record<StoneTheme, { dark: string; rock: string; accent: string }
   rose: { dark: '#20181d', rock: '#513c43', accent: '#e7b6c8' },
 };
 
+export const shareBrand = 'OMUS';
+
+export function shareFileName(format: ShareFormat) {
+  return `${shareBrand.toLowerCase()}-${format}.png`;
+}
+
 export function shareDimensions(format: ShareFormat) {
   return { width: 1080, height: format === 'story' ? 1920 : 1350 };
 }
@@ -263,7 +269,7 @@ export async function buildShareCard(data: ShareCardData, format: ShareFormat, s
   });
   ctx.fillStyle = mood.accent;
   ctx.textAlign = 'center';
-  textFit(ctx, 'T R A I N I N G', width / 2, height - (story ? 58 : 40), 24, inner, 500);
+  textFit(ctx, shareBrand.split('').join(' '), width / 2, height - (story ? 58 : 40), 24, inner, 500);
   const blob = await new Promise<Blob>((resolve, reject) =>
     output.toBlob(
       (value) => (value ? resolve(value) : reject(new Error('PNG export failed'))),

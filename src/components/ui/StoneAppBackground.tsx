@@ -82,14 +82,15 @@ export const StoneAppBackground: React.FC<{ visible: boolean; stone?: StoneTheme
 export const StoneLookRow: React.FC<{
   stone: StoneTheme;
   onOpen: () => void;
-}> = ({ stone, onOpen }) => {
+  grouped?: boolean;
+}> = ({ stone, onOpen, grouped }) => {
   const { language } = useI18n();
   const labels = language === 'en' ? STONE_LABELS_EN : STONE_LABELS;
   return (
     <button
       type="button"
       onClick={onOpen}
-      className="apple-surface w-full rounded-[22px] px-4 py-3.5 flex items-center justify-between gap-3 text-left active:scale-[0.99] transition-transform"
+      className={`${grouped ? '' : 'apple-surface rounded-[22px] px-4 py-3.5'} w-full flex items-center justify-between gap-3 text-left active:scale-[0.99] transition-transform`}
     >
       <div className="min-w-0">
         <p className="text-[14px] font-semibold text-white">

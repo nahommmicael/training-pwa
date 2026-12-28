@@ -1,3 +1,4 @@
+import { isRegularStrengthSession, withSessionMode } from './progression';
 import { workingEntry, feedbackOf } from './setDetails';
 import type { BodyMetric, Exercise, WorkoutLog } from '../types/training';
 import { toLocalDateKey } from './schedule';
@@ -106,6 +107,7 @@ function strengthTrend(logs: WorkoutLog[], exercises: Map<string, Exercise>, now
     if (date < previousFrom || date > through) continue;
     const target = date >= recentFrom ? current : previous;
     for (const entry of log.entries.map(workingEntry)) {
+      if (!isRegularStrengthSession(withSessionMode(entry, log))) continue;
       const ex = exercises.get(entry.exerciseId);
       if (!ex || ex.isTimeBased || !entry.sets.length || !Number.isFinite(entry.bestE1Rm) || entry.bestE1Rm <= 0) continue;
       target.set(entry.exerciseId, Math.max(target.get(entry.exerciseId) ?? 0, entry.bestE1Rm));

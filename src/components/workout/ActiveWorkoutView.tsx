@@ -1,5 +1,5 @@
 import { beginnerAlternatives } from '../../db/seedPlanV2';
-import { stepDumbbell } from '../../engine/progression';
+import { nextWorkingWeight, liveIncrease, hasCustomWeightStep } from '../../engine/progression';
 import { PlateSheet, SetOptions } from './SetTools';
 import { plateBase } from '../../engine/plates';
 import { feedbackOf, isWorking, quickExerciseLoad, typeOfSet } from '../../engine/setDetails';
@@ -207,10 +207,11 @@ export const ActiveWorkoutView: React.FC<ActiveWorkoutViewProps> = ({
     if (!currentItem || !currentExercise) return null;
     return computeProgressionTarget({
       historyNewestFirst,
-      targetSets: currentItem.targetSets,
+      targetSets: currentSlot?.targetSets ?? currentItem.targetSets,
       minReps: currentItem.minReps,
       maxReps: currentItem.maxReps,
       stepKg: currentExercise.stepKg,
+      customWeightStep: hasCustomWeightStep(currentExercise),
       weightUnit: currentExercise.weightUnit,
       defaultStartKg: currentExercise.defaultStartKg,
       userBodyweightKg,
@@ -221,7 +222,7 @@ export const ActiveWorkoutView: React.FC<ActiveWorkoutViewProps> = ({
       lang: language,
       displayUnit: massUnit,
     });
-  }, [currentItem, currentExercise, historyNewestFirst, userBodyweightKg, female, bodyForm, language, massUnit]);
+  }, [currentItem, currentSlot, currentExercise, historyNewestFirst, userBodyweightKg, female, bodyForm, language, massUnit]);
 
   const workingWeightForWarmup = useMemo(() => {
     if (!currentItem) return 0;
@@ -379,8 +380,8 @@ export const ActiveWorkoutView: React.FC<ActiveWorkoutViewProps> = ({
         ...exercise,
         sets: exercise.sets.map(set => set.id !== setId ? set : {
           ...set,
-          [field]: clampSetValue(field, field === 'weightKg' && currentExercise.weightUnit === 'per_hand'
-            ? stepDumbbell(set.weightKg, delta > 0 ? 1 : -1) : set[field] + delta),
+          [field]: clampSetValue(field, field === 'weightKg'
+            ? nextWorkingWeight(set.weightKg, delta > 0 ? 1 : -1, currentExercise.weightUnit, currentExercise.stepKg, hasCustomWeightStep(currentExercise), massUnit) : set[field] + delta),
         }),
       }),
     }));
@@ -457,9 +458,13 @@ export const ActiveWorkoutView: React.FC<ActiveWorkoutViewProps> = ({
     }
   };
 
-  const loadDelta = (kg: number, direction: 1 | -1) => currentExercise.weightUnit === 'per_hand'
-    ? stepDumbbell(kg, direction) - kg
-    : direction * currentExercise.stepKg * (currentExercise.weightUnit === 'assisted' ? -1 : 1);
+  const loadDelta = (kg: number, direction: 1 | -1) => {
+    const sign = currentExercise.weightUnit === 'assisted' ? (direction === 1 ? -1 : 1) : direction;
+    return nextWorkingWeight(kg, sign, currentExercise.weightUnit, currentExercise.stepKg, hasCustomWeightStep(currentExercise), massUnit) - kg;
+  };
+
+  const canBump = (kg: number, next = kg + loadDelta(kg, 1)) => liveIncrease(kg, next,
+    currentExercise.weightUnit, userBodyweightKg, currentExercise.bodyweightFactor);
 
   const markTooEasyAndBumpNext = async (completedSetId: string) => {
     haptics.progressionApplied('up');
@@ -468,12 +473,14 @@ export const ActiveWorkoutView: React.FC<ActiveWorkoutViewProps> = ({
     await updateActive((prev) => {
       const nextExercises = prev.exercises.map((exState, idx) => {
         if (idx !== currentIdx) return exState;
+        const weight = exState.sets.find(s => s.id === completedSetId)?.weightKg ?? 0;
         return {
           ...exState,
           sets: applyFollowSetAdjustment({
             sets: exState.sets,
             completedSetId,
-            deltaKg: loadDelta(exState.sets.find(s => s.id === completedSetId)?.weightKg ?? 0, 1),
+            deltaKg: loadDelta(weight, 1),
+            allowIncrease: canBump,
             rir: 'too_easy',
           }),
         };
@@ -605,6 +612,7 @@ export const ActiveWorkoutView: React.FC<ActiveWorkoutViewProps> = ({
       female,
       bodyForm,
       comebackMode: active.comebackMode,
+      displayUnit: massUnit,
       startWeightOverrideKg,
     });
 
@@ -884,6 +892,7 @@ export const ActiveWorkoutView: React.FC<ActiveWorkoutViewProps> = ({
       female,
       bodyForm,
       comebackMode: active.comebackMode,
+      displayUnit: massUnit,
     });
     const newSlotId = `adhoc_${ex.id}_${Date.now()}`;
     await updateActive((prev) => ({
@@ -1705,7 +1714,7 @@ export const ActiveWorkoutView: React.FC<ActiveWorkoutViewProps> = ({
                       {m.workout.tooEasy}
                     </span>
                     <span className="text-[11px] opacity-75 whitespace-nowrap tabular-nums">
-                      {hasFollowingOpenSet
+                      {!canBump(set.weightKg) ? (language === 'en' ? '+1 rep' : '+1 Wdh.') : hasFollowingOpenSet
                         ? `${isAssisted
                             ? `-${formatWeight(Math.abs(loadDelta(set.weightKg, 1)))}`
                             : `+${formatWeight(Math.abs(loadDelta(set.weightKg, 1)))}`} ${massUnit}`

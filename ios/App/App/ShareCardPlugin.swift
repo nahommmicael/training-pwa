@@ -16,7 +16,7 @@ final class ShareCardPlugin: CAPPlugin, CAPBridgedPlugin {
             call.reject("Invalid PNG")
             return
         }
-        let name = call.getString("format") == "post" ? "training-post.png" : "training-story.png"
+        let name = call.getString("format") == "post" ? "omus-post.png" : "omus-story.png"
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         let url = directory.appendingPathComponent(name)
         do {

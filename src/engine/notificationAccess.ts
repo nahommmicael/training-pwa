@@ -101,3 +101,12 @@ export function syncTrialReminder(en: boolean, annual: boolean) {
     }] });
   }).catch(() => { /* Notification availability never determines access. */ });
 }
+
+/** The bridge returns a date only for a verified annual seven-day introductory period. */
+export async function hasActiveTrial(): Promise<boolean> {
+  if (!isNativeIos()) return false;
+  try {
+    const { at } = await native.trialReminderDate();
+    return at > 0 && at + 2 * 86400000 > Date.now();
+  } catch { return false; }
+}

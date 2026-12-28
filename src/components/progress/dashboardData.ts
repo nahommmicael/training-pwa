@@ -20,7 +20,7 @@ import {
   summarizeCardioLogs,
   type LoggedCardioEntry,
 } from '../../engine/cardio';
-import { formatWeight } from '../../engine/progression';
+import { formatWeight, plateauRun, PLATEAU_SESSIONS, withSessionMode } from '../../engine/progression';
 import {
   within,
   spanDays,
@@ -287,6 +287,7 @@ export function dashboardData(
   period: Period,
   lang: 'de' | 'en' = 'de',
   massUnit: MassUnit = 'kg',
+  userBodyweightKg = 80,
 ) {
   const isEn = lang === 'en';
   const sessions = logs
@@ -346,7 +347,7 @@ export function dashboardData(
     for (const entry of log.entries) {
       if (!entry.sets.length || !exercises.has(entry.exerciseId)) continue;
       const list = historyByEx.get(entry.exerciseId) ?? [];
-      list.push({ day, entry });
+      list.push({ day, entry: withSessionMode(entry, log) });
       historyByEx.set(entry.exerciseId, list);
     }
   }
@@ -373,20 +374,7 @@ export function dashboardData(
       : undefined;
 
     // Count consecutive sessions without e1RM or rep improvement
-    let stallCount = 1;
-    for (let i = hist.length - 1; i > 0; i--) {
-      const cur = hist[i].entry;
-      const before = hist[i - 1].entry;
-      const curSet = bestWorkingSet(cur, ex) ?? cur.sets[0];
-      const beforeSet = bestWorkingSet(before, ex) ?? before.sets[0];
-      const improved = isAssisted
-        ? curSet.weightKg < beforeSet.weightKg ||
-          (curSet.weightKg === beforeSet.weightKg && curSet.reps > beforeSet.reps)
-        : cur.bestE1Rm > before.bestE1Rm + 0.05 ||
-          (curSet.weightKg === beforeSet.weightKg && curSet.reps > beforeSet.reps);
-      if (improved) break;
-      stallCount++;
-    }
+    const stallCount = ex?.isTimeBased ? 0 : plateauRun(hist.map(item => item.entry).reverse(), ex?.weightUnit, userBodyweightKg);
 
     let deltaLabel = isEn ? '1 entry' : '1 Wert';
     let deltaKind: LiftSummary['deltaKind'] = 'neutral';
@@ -400,8 +388,8 @@ export function dashboardData(
           deltaLabel = isEn ? `${diffReps} reps` : `${diffReps} Wdh.`;
           deltaKind = 'down';
         } else {
-          deltaLabel = stallCount >= 3 ? `Plateau (${stallCount}×)` : isEn ? 'Steady' : 'Gleich';
-          deltaKind = stallCount >= 3 ? 'plateau' : 'neutral';
+          deltaLabel = isEn ? 'Steady' : 'Gleich';
+          deltaKind = 'neutral';
         }
       } else if (lastSet.reps === prevSet.reps) {
         const diffKg = lastSet.weightKg - prevSet.weightKg;
@@ -415,13 +403,16 @@ export function dashboardData(
       } else if (recordIds.has(entry.exerciseId)) {
         deltaLabel = isEn ? 'PR' : 'Rekord';
         deltaKind = 'record';
-      } else if (stallCount >= 3) {
-        deltaLabel = `Plateau (${stallCount}×)`;
-        deltaKind = 'plateau';
+
       } else {
         deltaLabel = isEn ? 'Logged' : 'Erfasst';
         deltaKind = 'neutral';
       }
+    }
+
+    if (stallCount >= PLATEAU_SESSIONS) {
+      deltaLabel = `Plateau (${stallCount}×)`;
+      deltaKind = 'plateau';
     }
 
     return {

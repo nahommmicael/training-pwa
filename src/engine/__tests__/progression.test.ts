@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  applyFollowSetAdjustment,
+  applyFollowSetAdjustment, liveIncrease,
   calibrateStartWeight,
   calculateE1Rm,
   calculateWarmupSets,
@@ -652,5 +652,35 @@ describe('Paket 2 calibration (male / neutral / female) & bodyweight_plus', () =
     });
     expect(bwZeroE1).toBeGreaterThan(0);
     expect(bwPlusE1).toBeGreaterThan(bwZeroE1);
+  });
+});
+
+describe('progression with session-specific targets and equipment', () => {
+  const params = { targetSets: 3, minReps: 8, maxReps: 12, weightUnit: 'per_hand', stepKg: 1 } as const;
+  const set = { weightKg: 20, reps: 12 };
+  it('requires all planned working sets, including the actual reduced-session prescription', () => {
+    const target = (entry: LoggedExerciseEntry) => computeProgressionTarget({ ...params, historyNewestFirst: [entry] });
+    const partial = makeEntry([set]);
+    partial.sets.push({ ...set, setType: 'warmup' });
+    expect(target(partial).suggestedWeightKg).toBe(20);
+    expect(target(makeEntry([set, set, set])).suggestedWeightKg).toBe(22);
+    for (const sessionMode of ['express', 'low_sleep'] as const) {
+      expect(target({ ...makeEntry([set, set]), sessionMode, plannedWorkSets: 2 }).suggestedWeightKg).toBe(22);
+      expect(target({ ...partial, sessionMode, plannedWorkSets: 2 }).suggestedWeightKg).toBe(20);
+    }
+  });
+  it('uses the explicit rack step and aligns imperial loads to a real plate step', () => {
+    const input = { ...params, historyNewestFirst: [makeEntry([set, set, set])], customWeightStep: true };
+    expect(computeProgressionTarget(input).suggestedWeightKg).toBe(21);
+    const imperial = computeProgressionTarget({ ...input, displayUnit: 'lbs' });
+    expect(imperial.suggestedWeightKg * 2.20462262).toBeCloseTo(45);
+  });
+  it('uses repetitions on open working sets when the smallest live increment is too large', () => {
+    expect(liveIncrease(10, 12, 'per_hand', 80)).toBe(false);
+    expect(liveIncrease(20, 23, 'total', 80)).toBe(true);
+    expect(liveIncrease(70, 65, 'assisted', 80)).toBe(false);
+    const sets = [{ id: 'a', completed: true, weightKg: 10, reps: 12 }, { id: 'b', completed: false, weightKg: 10, reps: 10 }];
+    const result = applyFollowSetAdjustment({ sets, completedSetId: 'a', deltaKg: 2, rir: 'too_easy', allowIncrease: (kg, next) => liveIncrease(kg, next, 'per_hand', 80) });
+    expect(result[1]).toMatchObject({ weightKg: 10, reps: 11 });
   });
 });

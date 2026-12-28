@@ -828,15 +828,32 @@ button {
   to { opacity: 0 }
 }
 @keyframes omus-lettering {
-  from { opacity: 0 }
-  to { opacity: 1; text-shadow: 0 0 16px rgba(255,255,255,.24) }
+  from { opacity: 0; letter-spacing: .47em; padding-left: .47em; background-position: 100% 50% }
+  35% { opacity: 1 }
+  to { opacity: 1; letter-spacing: .32em; padding-left: .32em; background-position: 0 50% }
 }
-.omus-launch { animation: omus-reveal 250ms 470ms ease-in-out forwards }
-.omus-launch span { animation: omus-lettering 250ms ease-out both }
+.omus-launch span { opacity: 0; font-size: 23px; font-weight: 500; line-height: 2; }
+.omus-launch[data-ready=true] { animation: omus-reveal 350ms 690ms ease-in-out forwards }
+.omus-launch[data-ready=true] span {
+  background: linear-gradient(110deg, #eee 34%, var(--app-action) 43%, white 50%, #aaa 62%) 100% 50% / 300% 100%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  animation: omus-lettering 850ms cubic-bezier(.22,.6,.35,1) both;
+}
+.omus-launch[data-ready=true]::before {
+  content: "";
+  position: absolute;
+  width: min(100%, 440px);
+  height: 230px;
+  background: radial-gradient(ellipse, rgba(var(--app-action-rgb), .11), transparent 68%);
+  animation: omus-reveal 520ms ease-out reverse both;
+}
 .omus-handoff { animation: omus-reveal 270ms ease-in-out forwards }
 @media (prefers-reduced-motion: reduce) {
-  .omus-launch { animation: omus-reveal 100ms 60ms linear forwards }
-  .omus-launch span, .omus-handoff { animation: none }
+  .omus-launch[data-ready=true] { animation: omus-reveal 100ms 60ms linear forwards }
+  .omus-launch[data-ready=true] span, .omus-launch[data-ready=true]::before { display: none; animation: none }
+  .omus-handoff { animation: none }
 }
 
 button, [role="button"], summary { -webkit-tap-highlight-color: transparent; }
@@ -852,6 +869,8 @@ button:focus-visible { outline: 2px solid var(--app-action); outline-offset: 2px
 }
 
 .omus-settings-group > :not(:first-child) {
+  border: 0;
+  height: auto;
   padding-block: 12px;
   min-height: 48px;
   background: transparent;
@@ -861,3 +880,121 @@ button:focus-visible { outline: 2px solid var(--app-action); outline-offset: 2px
 }
 .omus-settings-group > :nth-child(n+3) { border-top: 1px solid rgb(255 255 255 / 7%); }
 .omus-settings-group > :last-child { padding-bottom: 0; }
+
+.omus-access {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 6px 11px;
+  border-radius: 999px;
+  background: rgba(var(--app-action-rgb), .10);
+  color: var(--app-action);
+  font-size: 13px;
+  font-weight: 600;
+}
+.omus-access::before {
+  content: '';
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: currentColor;
+}
+.omus-pro-hero {
+  padding: 22px 18px;
+  border-radius: 22px;
+  background:
+    linear-gradient(115deg, #0c0c10 3%, rgb(10 10 14 / 76%) 52%, rgb(10 10 14 / 30%)),
+    url(./assets/stone.webp) center 38% / cover, var(--shade);
+  background-blend-mode: normal, soft-light, normal;
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 10%);
+  overflow-wrap: anywhere;
+}
+.omus-pro-hero h3 { font-size: 26px; letter-spacing: -.035em; font-weight: 600; line-height: 1.15; }
+.omus-access + h3 { margin-top: 16px; }
+.omus-pro-hero p { font-size: 14px; line-height: 1.5; color: rgb(255 255 255 / 80%); margin-top: 8px; }
+.omus-pro-footer { border-top: 1px solid rgb(255 255 255 / 8%); padding-top: 10px; }
+.omus-pro-footer p { margin-bottom: 10px; }
+.omus-pro-cta {
+  display: block;
+  width: 100%;
+  min-height: 52px;
+  border-radius: 99px;
+  font-size: 16px;
+  font-weight: 600;
+  color: #080808;
+  background: var(--app-action);
+}
+.omus-pro-cta:disabled { opacity: .48; }
+.omus-timeline li {
+  position: relative;
+  display: grid;
+  grid-template-columns: 52px 1fr;
+  padding-left: 22px;
+  gap: 8px;
+  font-size: 14px;
+  line-height: 20px;
+  color: #c5c5ca;
+}
+.omus-timeline strong { color: white; font-weight: 600; }
+.omus-timeline li::before {
+  content: '';
+  position: absolute;
+  top: 6px;
+  left: 3px;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  border: 2px solid var(--app-action);
+}
+.omus-timeline li:first-child::before { background: var(--app-action); }
+.omus-timeline li:not(:last-child) { padding-bottom: 14px; }
+.omus-timeline li:not(:last-child)::after {
+  content: '';
+  position: absolute;
+  top: 14px;
+  bottom: -6px;
+  left: 6px;
+  width: 2px;
+  background: rgba(var(--app-action-rgb), .3);
+}
+.omus-plan-choice {
+  display: grid;
+  grid-template-columns: 20px minmax(0, 1fr);
+  align-items: center;
+  gap: 5px 10px;
+  padding: 16px 14px;
+  width: 100%;
+  text-align: left;
+  border-radius: 18px;
+  border: 1px solid rgb(255 255 255 / 13%);
+  background: rgb(255 255 255 / 3%);
+  overflow-wrap: anywhere;
+}
+.omus-plan-mark {
+  display: grid;
+  place-items: center;
+  height: 20px;
+  border-radius: 50%;
+  border: 1px solid rgb(255 255 255 / 30%);
+}
+.omus-plan-choice[aria-pressed=true] {
+  border-color: var(--app-action);
+  background: rgba(var(--app-action-rgb), .08);
+}
+.omus-plan-choice[aria-pressed=true] .omus-plan-mark {
+  background: var(--app-action);
+  color: #080808;
+  border-color: transparent;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .omus-pro-page { animation: omus-reveal 200ms ease-out reverse; }
+  .omus-plan-choice { transition: background-color 180ms, border-color 180ms; }
+  .omus-pro-cta { transition: transform 160ms; }
+  .omus-pro-cta:active { transform: scale(.985); }
+}
+@media (max-height: 700px) {
+  .omus-plan-choice { padding: 10px 12px; gap: 2px 8px; }
+  .omus-pro-page .omus-plan-choice + .omus-plan-choice { margin-top: 6px; }
+  .omus-pro-footer { padding-top: 6px; }
+  .omus-pro-footer p { margin-bottom: 6px; }
+}
