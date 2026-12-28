@@ -17,6 +17,8 @@ import {
   filterExercisesForAtlasRegion,
   focusShortLabel,
   getFocusGroupForRegion,
+  sortExercisesPlannedFirst,
+  summarizeRegionPlan,
   type FocusKey,
 } from './muscleFocus';
 
@@ -227,9 +229,29 @@ function AreaDetails({
   }, [focusMatchedExercises]);
 
   const visibleExercises = useMemo(() => {
-    if (equipmentFilter === 'all') return focusMatchedExercises;
-    return focusMatchedExercises.filter((e) => inferExerciseEquipment(e) === equipmentFilter);
-  }, [focusMatchedExercises, equipmentFilter]);
+    const filtered =
+      equipmentFilter === 'all'
+        ? focusMatchedExercises
+        : focusMatchedExercises.filter((e) => inferExerciseEquipment(e) === equipmentFilter);
+    return sortExercisesPlannedFirst(filtered, sortedTemplates);
+  }, [focusMatchedExercises, equipmentFilter, sortedTemplates]);
+
+  const regionPlan = useMemo(() => {
+    if (!catalogExercises || catalogExercises.length === 0) {
+      return { plannedExerciseIds: [], templateCodes: [] };
+    }
+    const regionExercises = filterExercisesForAtlasRegion({
+      exercises: catalogExercises,
+      region: row.id,
+      focusKey: focusBreakdown?.defaultFilterKey ?? 'all',
+      equipment: 'all',
+    });
+    return summarizeRegionPlan({
+      exercises: regionExercises,
+      templates: sortedTemplates,
+      formatTemplateLabel,
+    });
+  }, [catalogExercises, row.id, focusBreakdown?.defaultFilterKey, sortedTemplates, formatTemplateLabel]);
 
   const openSuggestionsForFocus = (key: FocusKey | 'all') => {
     setFocusFilter(key);
@@ -545,6 +567,26 @@ function AreaDetails({
             </>
           )}
 
+          {hasCatalog && (
+            <button
+              type="button"
+              className="atlas-plan-row"
+              data-empty={regionPlan.plannedExerciseIds.length === 0 ? 'true' : undefined}
+              onClick={() => openSuggestionsForFocus(focusBreakdown?.defaultFilterKey ?? 'all')}
+            >
+              <span className="atlas-plan-row-text">
+                {regionPlan.plannedExerciseIds.length > 0
+                  ? isEn
+                    ? `In plan: ${regionPlan.plannedExerciseIds.length} ${regionPlan.plannedExerciseIds.length === 1 ? 'exercise' : 'exercises'}${regionPlan.templateCodes.length > 0 ? ` · ${regionPlan.templateCodes.join(', ')}` : ''}`
+                    : `Im Plan: ${regionPlan.plannedExerciseIds.length} ${regionPlan.plannedExerciseIds.length === 1 ? 'Übung' : 'Übungen'}${regionPlan.templateCodes.length > 0 ? ` · ${regionPlan.templateCodes.join(', ')}` : ''}`
+                  : isEn
+                    ? 'Not in plan yet'
+                    : 'Noch nicht im Plan'}
+              </span>
+              <ChevronRight size={15} aria-hidden="true" />
+            </button>
+          )}
+
           {hasCatalog && (groupedDirect.length > 0 || Boolean(focusBreakdown)) && (
             <button
               type="button"
@@ -667,17 +709,12 @@ function AreaDetails({
                 if (ex.isTimeBased) metaParts.push(isEn ? 'Timed' : 'Zeitbasiert');
                 if (ex.isCustom) metaParts.push(isEn ? 'Custom' : 'Eigene');
 
-                const inPlanSummary =
-                  inTemplates.length === 1
-                    ? `${isEn ? 'In' : 'Bereits in'} ${resolveTplCode(inTemplates[0])}`
-                    : inTemplates.length > 1
-                      ? isEn
-                        ? `In ${inTemplates.length} workouts`
-                        : `In ${inTemplates.length} Einheiten`
-                      : null;
-
                 return (
-                  <div className="row atlas-suggestion-row" key={ex.id}>
+                  <div
+                    className="row atlas-suggestion-row"
+                    data-in-plan={inTemplates.length > 0 ? 'true' : undefined}
+                    key={ex.id}
+                  >
                     <div className="atlas-suggestion-main">
                       <div className="atlas-suggestion-copy">
                         <span className="atlas-suggestion-name">{resolveExerciseName(ex)}</span>
@@ -688,11 +725,18 @@ function AreaDetails({
                             {isEn ? `Added to ${justAddedLabel}` : `In ${justAddedLabel} übernommen`}
                           </span>
                         ) : (
-                          inPlanSummary && (
-                            <span className="atlas-in-plan-tag">
-                              <Check size={11} aria-hidden="true" />
-                              {inPlanSummary}
-                            </span>
+                          inTemplates.length > 0 && (
+                            <div
+                              className="atlas-plan-badges"
+                              aria-label={isEn ? 'In plan' : 'Im Plan'}
+                            >
+                              {inTemplates.map((tpl) => (
+                                <span key={tpl.id} className="atlas-plan-badge">
+                                  <Check size={10} aria-hidden="true" />
+                                  {resolveTplCode(tpl)}
+                                </span>
+                              ))}
+                            </div>
                           )
                         )}
                       </div>
@@ -866,13 +910,10 @@ export function MuscleAtlas({
   const close = useCallback(() => select(undefined), []);
 
   // Keep AtlasView callback referentially stable so opening/using the detail sheet never triggers 3D re-renders.
-  const canSelectRef = useRef(mode === 'recovery' || summary.hasData);
-  canSelectRef.current = mode === 'recovery' || summary.hasData;
   const onRegionSelectRef = useRef(onRegionSelect);
   onRegionSelectRef.current = onRegionSelect;
 
   const handleAtlasSelect = useCallback((id: Region) => {
-    if (!canSelectRef.current) return;
     select((prev) => {
       if (prev === id) return prev;
       onRegionSelectRef.current?.();
@@ -958,7 +999,6 @@ export function MuscleAtlas({
               key={row.id}
               className="region-line"
               onClick={() => selectRegion(row.id)}
-              disabled={!summary.hasData}
             >
               <span>
                 {regionName(row.id, lang)}
@@ -1118,7 +1158,7 @@ export function MuscleAtlas({
         <Info size={15} />
         {isEn ? 'How sets are counted' : 'So zählen die Sätze'}
       </button>
-      {!list && summary.hasData && (
+      {!list && (
         <small className="atlas-tip">
           {isEn
             ? 'Tap any muscle group for details.'

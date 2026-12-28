@@ -980,6 +980,35 @@
   display: grid;
   gap: 10px;
 }
+.progress-modern .atlas-plan-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  min-height: 44px;
+  padding: 8px 12px;
+  border-radius: 14px;
+  background: rgba(255, 255, 255, 0.035);
+  border: var(--hair);
+  color: var(--ink);
+  font-size: 0.82rem;
+  font-weight: 560;
+  text-align: left;
+}
+.progress-modern .atlas-plan-row[data-empty='true'] {
+  color: var(--secondary);
+}
+.progress-modern .atlas-plan-row-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.progress-modern .atlas-plan-row svg {
+  flex-shrink: 0;
+  color: var(--secondary);
+}
 .progress-modern .atlas-browse-btn {
   display: flex;
   align-items: center;
@@ -1053,6 +1082,29 @@
   flex-direction: column;
   align-items: stretch;
   gap: 8px;
+}
+.progress-modern .atlas-suggestion-row[data-in-plan='true'] {
+  background: rgba(var(--app-action-rgb, 126, 178, 232), 0.06);
+  border-color: rgba(var(--app-action-rgb, 126, 178, 232), 0.22);
+}
+.progress-modern .atlas-plan-badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin-top: 4px;
+}
+.progress-modern .atlas-plan-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 2px 7px;
+  border-radius: 999px;
+  font-size: 0.7rem;
+  font-weight: 650;
+  letter-spacing: 0.02em;
+  color: var(--action);
+  background: rgba(var(--app-action-rgb, 126, 178, 232), 0.14);
+  border: 1px solid rgba(var(--app-action-rgb, 126, 178, 232), 0.28);
 }
 .progress-modern .atlas-suggestion-main {
   display: flex;

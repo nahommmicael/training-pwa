@@ -7,6 +7,8 @@ import {
   classifyExerciseFocus,
   filterExercisesForAtlasRegion,
   getFocusGroupForRegion,
+  sortExercisesPlannedFirst,
+  summarizeRegionPlan,
 } from '../muscleFocus';
 import { db, seedDatabase } from '../../../src/db/database';
 import {
@@ -15,7 +17,7 @@ import {
   recommendTemplateForExercise,
 } from '../../../src/db/planSync';
 import { SEED_EXERCISES } from '../../../src/db/seedPlanV2';
-import type { Exercise } from '../../../src/types/training';
+import type { Exercise, WorkoutTemplate } from '../../../src/types/training';
 
 describe('Teil 2: Muskel-Schwerpunkte, Filter & In-Plan-Übernahme', () => {
   it('klassifiziert Brust-, Schulter-, Rücken- und Core-Schwerpunkte und splittet Bizeps/Trizeps/Quads/Waden NICHT', () => {
@@ -202,6 +204,62 @@ describe('Teil 2: Muskel-Schwerpunkte, Filter & In-Plan-Übernahme', () => {
         expect(mirroredUnit?.slots.some((s) => s.primaryExerciseId === standardEx.id)).toBe(true);
         expect(mirroredUnit?.slots.some((s) => s.primaryExerciseId === timedEx.id)).toBe(true);
       }
+    });
+  });
+
+  describe('Im-Plan-Zusammenfassung & Sortierung im Muskel-Detail-Sheet', () => {
+    const chestExercises = filterExercisesForAtlasRegion({
+      exercises: SEED_EXERCISES,
+      region: 'chest',
+      focusKey: 'all',
+    });
+
+    const makeTemplate = (id: string, code: string, order: number, exIds: string[]): WorkoutTemplate => ({
+      id,
+      code,
+      title: code,
+      order,
+      slots: exIds.map((primaryExerciseId, idx) => ({
+        slotKey: `${id}_${idx}`,
+        primaryExerciseId,
+        targetSets: 3,
+        minReps: 8,
+        maxReps: 12,
+        restSeconds: 90,
+      })),
+    });
+
+    it('zählt geplante Übungen je Region, sammelt Einheits-Codes in Plan-Reihenfolge und behandelt 0 Treffer sauber', () => {
+      const [first, second] = chestExercises;
+      const templates = [
+        makeTemplate('t2', 'TORSO B', 2, [second.id]),
+        makeTemplate('t1', 'TORSO A', 1, [first.id, second.id]),
+        makeTemplate('t3', 'LIMBS A', 3, ['barbell_squat']),
+      ];
+
+      const summary = summarizeRegionPlan({
+        exercises: chestExercises,
+        templates,
+      });
+      expect(summary.plannedExerciseIds).toEqual([first.id, second.id]);
+      expect(summary.templateCodes).toEqual(['TORSO A', 'TORSO B']);
+
+      const empty = summarizeRegionPlan({
+        exercises: chestExercises,
+        templates: [makeTemplate('t3', 'LIMBS A', 1, ['barbell_squat'])],
+      });
+      expect(empty).toEqual({ plannedExerciseIds: [], templateCodes: [] });
+    });
+
+    it('sortiert geplante Übungen nach oben und behält die relative Reihenfolge bei', () => {
+      expect(chestExercises.length).toBeGreaterThanOrEqual(4);
+      const plannedA = chestExercises[chestExercises.length - 1];
+      const plannedB = chestExercises[2];
+      const templates = [makeTemplate('t1', 'TORSO A', 1, [plannedA.id, plannedB.id])];
+
+      const sorted = sortExercisesPlannedFirst(chestExercises, templates);
+      expect(sorted.slice(0, 2).map((e) => e.id)).toEqual([plannedB.id, plannedA.id]);
+      expect(sorted.length).toBe(chestExercises.length);
     });
   });
 });

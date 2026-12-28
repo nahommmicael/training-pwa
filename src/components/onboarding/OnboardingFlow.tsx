@@ -45,7 +45,7 @@ import { getTemplateShortCode } from '../../engine/schedule';
 import { haptics } from '../../engine/nativeBridge';
 import { scrollAppToTop } from '../../engine/scroll';
 import {
-  matchesExerciseSearch,
+  scoreExerciseSearch,
   MUSCLE_LABELS,
   type EquipmentCategory,
   type MuscleGroup,
@@ -3735,20 +3735,38 @@ function SwapAlternativeSheet({
       : a !== original && catalog.has(a),
   );
 
-  const q = query.trim().toLowerCase();
   const originalMuscle = exercise(original).primaryMuscle;
   const catalogEntries = [
     ...Object.keys(d.custom).map((id) => [id, describeExercise(d, id), false] as const),
     ...[...catalog.entries()].map(([id, e]) => [id, e, e.primaryMuscle === originalMuscle] as const),
   ]
+    .map(([id, e, sameMuscle]) => {
+      const catEntry = catalog.get(id);
+      const score = scoreExerciseSearch(
+        {
+          id,
+          name: e.name,
+          primaryMuscle: catEntry?.primaryMuscle,
+          equipment: catEntry?.equipment,
+          weightUnit: catEntry?.weightUnit ?? 'total',
+        },
+        query,
+        e.name,
+        e.muscle,
+      );
+      return [id, e, sameMuscle, score] as const;
+    })
     .filter(
-      ([id, e]) =>
+      ([id, , , score]) =>
         id !== original &&
         (!isGuided || (usableExercise(d, id) && !otherPrimaryIds.has(id))) &&
         !recommended.includes(id) &&
-        `${e.name} ${e.muscle}`.toLowerCase().includes(q),
+        score > 0,
     )
-    .sort((a, b) => Number(b[2]) - Number(a[2]));
+    .sort((a, b) => {
+      if (query.trim() && b[3] !== a[3]) return b[3] - a[3];
+      return Number(b[2]) - Number(a[2]);
+    });
 
   return (
     <ModalSheet
@@ -4005,17 +4023,29 @@ function CatalogPickerSheet({
       equipment: entry.equipment,
       weightUnit: entry.weightUnit,
     })),
-  ].filter(
-    ({ id, entry, primaryMuscle, equipment, weightUnit }) =>
-      matchesMuscleFilter(id, primaryMuscle, muscleFilter) &&
-      (equipFilter === 'all' || equipment === equipFilter) &&
-      matchesExerciseSearch(
-        { id, name: entry.name, equipment, weightUnit },
+  ]
+    .map((item) => ({
+      ...item,
+      score: scoreExerciseSearch(
+        {
+          id: item.id,
+          name: item.entry.name,
+          primaryMuscle: item.primaryMuscle,
+          equipment: item.equipment,
+          weightUnit: item.weightUnit,
+        },
         query,
-        entry.name,
-        entry.muscle,
+        item.entry.name,
+        item.entry.muscle,
       ),
-  );
+    }))
+    .filter(
+      ({ id, primaryMuscle, equipment, score }) =>
+        matchesMuscleFilter(id, primaryMuscle, muscleFilter) &&
+        (equipFilter === 'all' || equipment === equipFilter) &&
+        score > 0,
+    )
+    .sort((a, b) => (query.trim() ? b.score - a.score : 0));
 
   const handleToggleExercise = (id: string) => {
     haptics.detent();

@@ -27,7 +27,7 @@ export function TrainingReminderSettings({ controller, lang }: {
       </div>
       <div className="border-t border-white/[0.065] pt-3 flex items-center justify-between gap-3">
         <span className="min-w-0 break-words text-[13px] text-ink-secondary">{en ? 'Reminder time' : 'Erinnerungszeit'}</span>
-        <div className="w-[124px] max-w-full min-w-0 shrink-0">
+        <div className="shrink-0">
           <NativeTimeInput label={en ? 'Workout reminder time' : 'Trainings-Erinnerungszeit'}
             value={preferences.time} onChange={time => { haptics.detent(); setTime(time); }} />
         </div>

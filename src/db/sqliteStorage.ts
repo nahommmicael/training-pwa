@@ -197,6 +197,11 @@ export function computeRemainingRestMs(
   return Math.max(0, endsAt - nowMs);
 }
 
+const lastSessionWrite = new WeakMap<
+  NativeSQLiteDriver,
+  { json: string | null; promise: Promise<boolean> }
+>();
+
 /** Immediately persists (or clears) the active workout & restTimer `endsAt` into SQLite WAL. */
 export async function persistActiveWorkoutAtomic(
   workout: ActiveWorkout | null,
@@ -204,24 +209,38 @@ export async function persistActiveWorkoutAtomic(
 ): Promise<boolean> {
   const driver = driverOverride !== undefined ? driverOverride : getActiveSQLiteDriver();
   if (!driver) return false;
-  try {
-    if (workout) {
-      await driver.saveActiveSession({
-        sessionJson: JSON.stringify(workout),
-        startedAt: workout.startedAt,
-        currentExerciseIndex: workout.currentExerciseIndex,
-        restEndsAt: workout.restTimer?.endsAt ?? null,
-        restDurationSec: workout.restTimer?.durationSec ?? null,
-        restExerciseName: workout.restTimer?.exerciseName ?? null,
-      });
-    } else {
-      await driver.saveActiveSession({ sessionJson: null });
-    }
-    return true;
-  } catch (error) {
-    console.warn('Atomic SQLite active-session write failed', error);
-    return false;
+  const sessionJson = workout ? JSON.stringify(workout) : null;
+  const prev = lastSessionWrite.get(driver);
+  if (prev && prev.json === sessionJson) {
+    return prev.promise;
   }
+
+  const writePromise = (async () => {
+    try {
+      if (workout) {
+        await driver.saveActiveSession({
+          sessionJson,
+          startedAt: workout.startedAt,
+          currentExerciseIndex: workout.currentExerciseIndex,
+          restEndsAt: workout.restTimer?.endsAt ?? null,
+          restDurationSec: workout.restTimer?.durationSec ?? null,
+          restExerciseName: workout.restTimer?.exerciseName ?? null,
+        });
+      } else {
+        await driver.saveActiveSession({ sessionJson: null });
+      }
+      return true;
+    } catch (error) {
+      if (lastSessionWrite.get(driver)?.json === sessionJson) {
+        lastSessionWrite.delete(driver);
+      }
+      console.warn('Atomic SQLite active-session write failed', error);
+      return false;
+    }
+  })();
+
+  lastSessionWrite.set(driver, { json: sessionJson, promise: writePromise });
+  return writePromise;
 }
 
 /** Persists a UI/app preference into SQLite `app_preferences` alongside localStorage. */

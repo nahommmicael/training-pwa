@@ -10,6 +10,7 @@ import {
   type EquipmentCategory,
   type Exercise,
   type MuscleGroup,
+  type WorkoutTemplate,
 } from '../../src/types/training';
 
 export type FocusGroupId = 'chest' | 'shoulders' | 'back' | 'core';
@@ -419,6 +420,68 @@ export function filterExercisesForAtlasRegion(params: {
   return [...byEquipment].sort((a, b) => {
     if (a.isCustom !== b.isCustom) return a.isCustom ? -1 : 1;
     return a.name.localeCompare(b.name, 'de');
+  });
+}
+
+export interface RegionPlanSummary {
+  plannedExerciseIds: string[];
+  templateCodes: string[];
+}
+
+/**
+ * Summarizes which matching exercises for an atlas region are already part of
+ * the user's current training plan templates.
+ */
+export function summarizeRegionPlan(params: {
+  exercises: Exercise[];
+  templates: WorkoutTemplate[];
+  formatTemplateLabel?: (label: string) => string;
+}): RegionPlanSummary {
+  const { exercises, templates, formatTemplateLabel } = params;
+  const sorted = [...templates].sort((a, b) => a.order - b.order);
+  const plannedExerciseIds: string[] = [];
+  const matchedTemplateIds = new Set<string>();
+
+  for (const ex of exercises) {
+    let inPlan = false;
+    for (const tpl of sorted) {
+      if (tpl.slots.some((s) => s.primaryExerciseId === ex.id)) {
+        inPlan = true;
+        matchedTemplateIds.add(tpl.id);
+      }
+    }
+    if (inPlan) plannedExerciseIds.push(ex.id);
+  }
+
+  const templateCodes: string[] = [];
+  for (const tpl of sorted) {
+    if (!matchedTemplateIds.has(tpl.id)) continue;
+    const code = formatTemplateLabel ? formatTemplateLabel(tpl.code) : tpl.code;
+    if (!templateCodes.includes(code)) templateCodes.push(code);
+  }
+
+  return { plannedExerciseIds, templateCodes };
+}
+
+/**
+ * Sorts exercises so those already in the user's current plan appear first,
+ * preserving relative order within planned and unplanned groups.
+ */
+export function sortExercisesPlannedFirst(
+  exercises: Exercise[],
+  templates: WorkoutTemplate[],
+): Exercise[] {
+  if (templates.length === 0 || exercises.length <= 1) return exercises;
+  const plannedIds = new Set<string>();
+  for (const tpl of templates) {
+    for (const slot of tpl.slots) {
+      plannedIds.add(slot.primaryExerciseId);
+    }
+  }
+  return [...exercises].sort((a, b) => {
+    const aIn = plannedIds.has(a.id) ? 0 : 1;
+    const bIn = plannedIds.has(b.id) ? 0 : 1;
+    return aIn - bIn;
   });
 }
 

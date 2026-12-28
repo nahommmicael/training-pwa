@@ -309,11 +309,27 @@ describe('Native SQLite Persistence, Migration & WebView Crash Recovery', () => 
       },
     };
 
-    // Atomic set check + rest timer write
+    // Atomic set check + rest timer write (deduplicated to exactly 1 saveActiveSession call)
     await db.activeWorkout.put(active);
     await persistActiveWorkoutAtomic(active, mock.driver);
     await flushSQLiteWriteQueue(mock.driver);
-    expect(mock.getSaveActiveCalls()).toBeGreaterThanOrEqual(1);
+    expect(mock.getSaveActiveCalls()).toBe(1);
+
+    // Changing a set triggers a single new saveActiveSession write
+    const updatedActive: ActiveWorkout = {
+      ...active,
+      exercises: active.exercises.map((ex, i) =>
+        i === 0 ? { ...ex, sets: ex.sets.map((s) => (s.id === 's3' ? { ...s, completed: true } : s)) } : ex,
+      ),
+    };
+    await db.activeWorkout.put(updatedActive);
+    await persistActiveWorkoutAtomic(updatedActive, mock.driver);
+    expect(mock.getSaveActiveCalls()).toBe(2);
+
+    // Restore original active state for crash-recovery assertions below
+    await db.activeWorkout.put(active);
+    await persistActiveWorkoutAtomic(active, mock.driver);
+    expect(mock.getSaveActiveCalls()).toBe(3);
 
     // Simulate sudden iOS WKWebView crash + complete IndexedDB eviction (e.g. after switching to Spotify/Camera)
     await db.delete();

@@ -67,31 +67,12 @@ export function inferExerciseEquipment(
   return 'machine';
 }
 
-const EQUIPMENT_SEARCH_ALIASES: Record<EquipmentCategory, string[]> = {
-  machine: ['maschine', 'gerät', 'machine', 'multipresse', 'smith'],
-  barbell: ['langhantel', 'lh', 'sz', 'ez', 'barbell', 'stange'],
-  dumbbell: ['kurzhantel', 'kh', 'dumbbell', 'db'],
-  cable: ['kabel', 'kabelzug', 'seil', 'cable', 'latzug', 'pulldown'],
-  band: ['widerstandsband', 'widerstandsbänder', 'resistance band', 'band'],
-  bodyweight: ['körpergewicht', 'eigengewicht', 'bodyweight', 'bw', 'frei'],
-};
-
-export function matchesExerciseSearch(
-  ex: Pick<Exercise, 'id' | 'name' | 'weightUnit' | 'equipment'>,
-  query: string,
-  localizedName: string,
-  muscleLabel: string,
-): boolean {
-  const q = query.trim().toLowerCase();
-  if (!q) return true;
-  const equip = inferExerciseEquipment(ex);
-  const aliases = EQUIPMENT_SEARCH_ALIASES[equip].join(' ');
-  const haystack = `${localizedName} ${ex.name} ${muscleLabel} ${aliases}`.toLowerCase();
-  return q
-    .split(/\s+/)
-    .filter(Boolean)
-    .every((token) => haystack.includes(token));
-}
+export {
+  matchesExerciseSearch,
+  rankExercisesBySearch,
+  scoreExerciseSearch,
+  type SearchableExercise,
+} from '../engine/exerciseSearch';
 
 export interface EquipmentSetup {
   plateLoaded?: boolean;

@@ -64,7 +64,7 @@ import {
 } from '../../engine/workoutActions';
 import {
   inferExerciseEquipment,
-  matchesExerciseSearch,
+  rankExercisesBySearch,
   MUSCLE_LABELS,
   type AppSettings,
   type EquipmentCategory,
@@ -2150,21 +2150,19 @@ export const PlanAndDataView: React.FC<PlanAndDataViewProps> = ({
             setExerciseHubTab(next);
           };
 
-          const filtered = [...exercises]
-            .filter((ex) => {
-              if (ex.isArchived) return false;
-              if (addSlotEquipFilter !== 'all' && inferExerciseEquipment(ex) !== addSlotEquipFilter) {
-                return false;
-              }
-              const loc = localizeExerciseName(ex.id, ex.name, language);
-              const mus = getMuscleLabel(ex.primaryMuscle, language);
-              return matchesExerciseSearch(ex, addSlotQuery, loc, mus);
-            })
-            .sort((a, b) =>
-              localizeExerciseName(a.id, a.name, language).localeCompare(
-                localizeExerciseName(b.id, b.name, language),
-              ),
-            );
+          const eligible = exercises.filter((ex) => {
+            if (ex.isArchived) return false;
+            if (addSlotEquipFilter !== 'all' && inferExerciseEquipment(ex) !== addSlotEquipFilter) {
+              return false;
+            }
+            return true;
+          });
+          const filtered = rankExercisesBySearch(
+            eligible,
+            addSlotQuery,
+            (ex) => localizeExerciseName(ex.id, ex.name, language),
+            (ex) => getMuscleLabel(ex.primaryMuscle, language),
+          );
           const customMatches = filtered.filter((ex) => ex.isCustom);
           const catalogMatches = filtered.filter((ex) => !ex.isCustom);
 

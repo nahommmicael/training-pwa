@@ -1,9 +1,8 @@
-import { registerPlugin } from '@capacitor/core';
 import { db } from './database';
+import { nativeBackup } from './nativeBackup';
 import { getActiveSQLiteDriver, SQLITE_TRACKED_TABLES } from './sqliteStorage';
 
 const marker = 'omus-erase-pending';
-const backup = registerPlugin<{ deleteSnapshot(): Promise<void> }>('LocalBackup');
 let running: Promise<void> | undefined;
 
 export function erasePending() {
@@ -24,7 +23,7 @@ async function erase() {
   const driver = getActiveSQLiteDriver();
   if (driver) {
     await driver.open();
-    await backup.deleteSnapshot();
+    await nativeBackup.deleteSnapshot();
     await driver.saveActiveSession({ sessionJson: null });
     await driver.clearHealthCache();
     const { preferences } = await driver.readPreferences();

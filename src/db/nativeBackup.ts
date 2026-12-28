@@ -11,11 +11,22 @@ import {
 import { isNativeIos } from '../engine/nativeBridge';
 import type { BackupV2Payload } from '../types/training';
 
-interface LocalBackupBridge {
+export interface LocalBackupBridge {
   writeSnapshot(options: { json: string }): Promise<void>;
   readSnapshot(): Promise<{ json: string | null }>;
+  deleteSnapshot(): Promise<void>;
 }
-const nativeBackup = registerPlugin<LocalBackupBridge>('LocalBackup');
+export const nativeBackup = registerPlugin<LocalBackupBridge>('LocalBackup');
+export const ACTIVE_SESSION_SNAPSHOT_DEBOUNCE_MS = 30_000;
+
+export function backupFingerprints(payload: BackupV2Payload): { full: string; durable: string } {
+  const { exportedAt: _exportedAt, ...content } = payload;
+  const { activeWorkout: _activeWorkout, ...durable } = content;
+  return {
+    full: JSON.stringify(content),
+    durable: JSON.stringify(durable),
+  };
+}
 let initialization: Promise<void> | undefined;
 let nativeWritesAllowed = true;
 
@@ -101,6 +112,11 @@ export function observeNativeBackup(): () => void {
   };
   const onPageHide = () => {
     void flushSQLiteWriteQueue();
+    if (latest && latest.fingerprint !== written) {
+      clearTimeout(debounce);
+      clearTimeout(retry);
+      void flush();
+    }
   };
   document.addEventListener('visibilitychange', onForegroundResume);
   window.addEventListener('pageshow', onForegroundResume);
@@ -114,11 +130,13 @@ export function observeNativeBackup(): () => void {
     };
   }
 
-  let latest: { json: string; fingerprint: string } | undefined;
+  let latest: { json: string; fingerprint: string; durable: string } | undefined;
   let written = '';
+  let writtenDurable = '';
   let writing = false;
   let stopped = false;
   let retry: ReturnType<typeof setTimeout> | undefined;
+  let debounce: ReturnType<typeof setTimeout> | undefined;
   const flush = async () => {
     if (writing || stopped) return;
     writing = true;
@@ -127,6 +145,7 @@ export function observeNativeBackup(): () => void {
         const next = latest;
         await nativeBackup.writeSnapshot({ json: next.json });
         written = next.fingerprint;
+        writtenDurable = next.durable;
       }
     } catch (error) {
       console.warn('Native backup write failed', error);
@@ -137,16 +156,27 @@ export function observeNativeBackup(): () => void {
     next(payload) {
       // After an initial meaningful snapshot, preserve deliberate deletions too.
       if (!hasMeaningfulData(payload) && !written && !latest) return;
-      const { exportedAt: _exportedAt, ...content } = payload;
-      latest = { json: JSON.stringify(payload), fingerprint: JSON.stringify(content) };
+      const { full, durable } = backupFingerprints(payload);
+      if (full === written && !retry) return;
+      const durableChanged = !written || durable !== writtenDurable;
+      latest = { json: JSON.stringify(payload), fingerprint: full, durable };
       clearTimeout(retry);
-      void flush();
+      clearTimeout(debounce);
+      if (durableChanged) {
+        // Workout completions, plan edits, metrics & settings flush immediately.
+        void flush();
+      } else {
+        // Individual active-workout set taps are already persisted atomically in SQLite WAL;
+        // debounce the secondary JSON snapshot so set taps don't rewrite the full backup file.
+        debounce = setTimeout(() => void flush(), ACTIVE_SESSION_SNAPSHOT_DEBOUNCE_MS);
+      }
     },
     error(error) { console.warn('Native backup snapshot unavailable', error); },
   });
   return () => {
     stopped = true;
     clearTimeout(retry);
+    clearTimeout(debounce);
     subscription.unsubscribe();
     document.removeEventListener('visibilitychange', onForegroundResume);
     window.removeEventListener('pageshow', onForegroundResume);

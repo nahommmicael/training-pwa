@@ -31,7 +31,6 @@ import {
 import type { CardioActivityState } from '../../engine/workoutLiveActivity';
 import { CardioLiveRunner, CardioPickerSheet, type CardioSavePayload } from './CardioSheet';
 import { db, saveExerciseSetup } from '../../db/database';
-import { persistActiveWorkoutAtomic } from '../../db/sqliteStorage';
 import {
   deleteCustomExercise,
   inspectCustomExerciseUsage,
@@ -56,7 +55,7 @@ import {
 } from '../../engine/workoutActions';
 import {
   inferExerciseEquipment,
-  matchesExerciseSearch,
+  rankExercisesBySearch,
   MUSCLE_LABELS,
   type ActiveSet,
   type ActiveWorkout,
@@ -293,17 +292,12 @@ export const ActiveWorkoutView: React.FC<ActiveWorkoutViewProps> = ({
   if (!currentItem || !currentExercise) return null;
 
   const updateActive = async (updater: (prev: ActiveWorkout) => ActiveWorkout) => {
-    let committed: ActiveWorkout | null = null;
     await db.transaction('rw', db.activeWorkout, async () => {
       const current = await db.activeWorkout.get(active.id);
       if (current?.startedAt !== active.startedAt) return;
       const next = updater(current);
       await db.activeWorkout.put(next);
-      committed = next;
     });
-    if (committed) {
-      await persistActiveWorkoutAtomic(committed);
-    }
   };
 
   const selectExercise = async (index: number) => {
@@ -2244,22 +2238,19 @@ export const ActiveWorkoutView: React.FC<ActiveWorkoutViewProps> = ({
       >
         {(() => {
           const q = addExQuery.trim();
-          const filtered = allExercises
-            .filter((ex) => {
-              if (ex.isArchived) return false;
-              if (equipFilter !== 'all' && inferExerciseEquipment(ex) !== equipFilter) {
-                return false;
-              }
-              if (!q) return true;
-              const localized = localizeExerciseName(ex.id, ex.name, language);
-              const muscle = getMuscleLabel(ex.primaryMuscle, language);
-              return matchesExerciseSearch(ex, q, localized, muscle);
-            })
-            .sort((a, b) =>
-              localizeExerciseName(a.id, a.name, language).localeCompare(
-                localizeExerciseName(b.id, b.name, language),
-              ),
-            );
+          const eligible = allExercises.filter((ex) => {
+            if (ex.isArchived) return false;
+            if (equipFilter !== 'all' && inferExerciseEquipment(ex) !== equipFilter) {
+              return false;
+            }
+            return true;
+          });
+          const filtered = rankExercisesBySearch(
+            eligible,
+            q,
+            (ex) => localizeExerciseName(ex.id, ex.name, language),
+            (ex) => getMuscleLabel(ex.primaryMuscle, language),
+          );
           const customMatches = filtered.filter((ex) => ex.isCustom);
           const catalogMatches = filtered.filter((ex) => !ex.isCustom);
 

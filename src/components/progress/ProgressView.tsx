@@ -42,6 +42,7 @@ import {
   formatCardioMetricsInline,
   getCardioMachineName,
 } from '../../engine/cardio';
+import { rankExercisesBySearch } from '../../engine/exerciseSearch';
 import {
   calculateMuscleGroupLevels,
   evaluateStrengthLevel,
@@ -268,25 +269,21 @@ export const ProgressView: React.FC<ProgressViewProps> = ({
 
   // Day-filtered exercises for zero-dropdown Kraft view (exercises with logged data first on "All")
   const filteredExercises = useMemo(() => {
-    const q = strengthQuery.trim().toLowerCase();
     if (dayFilter === 'all') {
-      return [...exercises]
-        .filter((e) => {
-          if (!q) return true;
-          const localized = localizeExerciseName(e.id, e.name, language).toLowerCase();
-          const muscle = getMuscleLabel(e.primaryMuscle, language).toLowerCase();
-          return (
-            localized.includes(q) || e.name.toLowerCase().includes(q) || muscle.includes(q)
-          );
-        })
-        .sort((a, b) => {
+      return rankExercisesBySearch(
+        exercises,
+        strengthQuery,
+        (e) => localizeExerciseName(e.id, e.name, language),
+        (e) => getMuscleLabel(e.primaryMuscle, language),
+        (a, b) => {
           const aHas = getHistoryForExercise(a.id, activeLogs).length > 0 ? 1 : 0;
           const bHas = getHistoryForExercise(b.id, activeLogs).length > 0 ? 1 : 0;
           if (aHas !== bHas) return bHas - aHas;
           return localizeExerciseName(a.id, a.name, language).localeCompare(
             localizeExerciseName(b.id, b.name, language),
           );
-        });
+        },
+      );
     }
     const tpl = sortedTemplates.find((t) => t.id === dayFilter);
     if (!tpl) return exercises;

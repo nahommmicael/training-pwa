@@ -221,7 +221,7 @@ export function SupplementRoutine({ placement, lang = 'de' }: {
               </div>
               <div className="flex items-center justify-between gap-3 min-w-0">
                 <span className="min-w-0 text-[13px] text-ink-secondary font-medium">{en ? 'Reminder time' : 'Erinnerungszeit'}</span>
-                <div className="w-[124px] max-w-full min-w-0 shrink-0">
+                <div className="shrink-0">
                   <NativeTimeInput label={en ? 'Reminder time' : 'Erinnerungszeit'} value={draft.time} disabled={!draft.active}
                     onChange={time => setDraft({ ...draft, time })} />
                 </div>

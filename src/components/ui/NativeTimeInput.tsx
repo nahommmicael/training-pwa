@@ -16,7 +16,7 @@ export function NativeTimeInput({ value, onChange, label, disabled, className = 
         if (event.target.value) onChange(event.target.value);
       }}
       disabled={disabled}
-      className={`native-time-field w-full max-w-full min-w-0 box-border min-h-11 rounded-xl bg-black/35 border border-white/10 px-3 text-[16px] text-white tabular-nums disabled:opacity-45 ${className}`}
+      className={`native-time-field tabular-nums disabled:opacity-45 ${className}`}
     />
   );
 }

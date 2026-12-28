@@ -1,5 +1,5 @@
 import { getStrengthTierFact } from '../../shared/atlas/strengthFacts';
-import stoneTexture from '../assets/stone.webp';
+import stoneTexture from '../assets/stone.jpg';
 import { band, regions, regionKeys, type Region, type Summary, type Period } from '../../shared/atlas/data';
 import { releaseCanvasMemory } from '../../shared/atlas/renderLifecycle';
 import { dashboardData, localDay, REGIONS_EN } from '../components/progress/dashboardData';
