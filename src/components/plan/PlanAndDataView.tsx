@@ -5,6 +5,8 @@ import { CsvReview } from '../CsvReview';
 import { CLOUD_ACCOUNT_UI_ENABLED } from '../../config/releaseFlags';
 import { toCanonicalWeight } from '../../engine/weightUnits';
 import { TrainingReminderSettings } from '../ui/TrainingReminderSettings';
+import { NotificationSettingsRow } from '../ui/NotificationAccessCard';
+import type { NotificationAccessController } from '../../engine/useNotificationAccess';
 import type { TrainingReminderController } from '../../engine/useTrainingReminders';
 import { SupplementRoutine } from '../ui/SupplementRoutine';
 import { useSortableRows } from '../ui/useSortableRows';
@@ -101,6 +103,7 @@ interface PlanAndDataViewProps {
   exercisesMap: Map<string, Exercise>;
   settings: AppSettings;
   trainingReminders?: TrainingReminderController;
+  notificationAccess?: NotificationAccessController;
   stone: StoneTheme;
   onSelectStone?: (stone: StoneTheme) => void;
   bodyForm?: 'male' | 'female' | 'neutral';
@@ -143,6 +146,7 @@ export const PlanAndDataView: React.FC<PlanAndDataViewProps> = ({
   exercisesMap,
   settings,
   trainingReminders,
+  notificationAccess,
   stone,
   onSelectStone,
   bodyForm = 'neutral',
@@ -1538,6 +1542,7 @@ export const PlanAndDataView: React.FC<PlanAndDataViewProps> = ({
 
         <PrivacySettings />
         <SupplementRoutine placement="settings" lang={language} />
+        {notificationAccess && <NotificationSettingsRow access={notificationAccess} lang={language} />}
         {trainingReminders && <TrainingReminderSettings controller={trainingReminders} lang={language} />}
 
         <div className="rounded-2xl bg-black/40 px-3.5 py-3 space-y-2.5">

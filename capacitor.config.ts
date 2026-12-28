@@ -3,7 +3,7 @@ import type { CapacitorConfig } from '@capacitor/cli';
 
 const config: CapacitorConfig = {
   appId: 'com.nahommmicael.training',
-  appName: 'Training',
+  appName: 'OMUS',
   webDir: 'dist',
   ios: {
     contentInset: 'never',

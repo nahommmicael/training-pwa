@@ -86,65 +86,45 @@ export function resolveSlotForSessionMode(
 }
 
 export function estimateWorkoutMinutes(
-  slots: Array<
-    Pick<
-      TemplateSlot,
-      | 'targetSets'
-      | 'restSeconds'
-      | 'warmupEnabled'
-      | 'primaryExerciseId'
-      | 'supersetWithNext'
-    >
-  >,
+  slots: Array<Pick<TemplateSlot, 'targetSets' | 'restSeconds' | 'warmupEnabled' | 'primaryExerciseId' | 'supersetWithNext'> &
+    Partial<Pick<TemplateSlot, 'minReps' | 'maxReps'>>>,
   sessionMode: SessionMode = 'normal',
   exercisesMap?: Map<string, Exercise>,
   cardioBlocks?: PlannedCardioBlock[],
 ): number {
-  const cardioMins = (cardioBlocks ?? []).reduce(
-    (sum, b) =>
-      sum +
-      (b.mode === 'intervals' && b.intervals
-        ? computeIntervalTotalMinutes(b.intervals)
-        : Math.max(0, b.targetMinutes || 0)),
-    0,
-  );
-  if (slots.length === 0) return Math.round(cardioMins);
+  const cardioMins = (cardioBlocks ?? []).reduce((sum, block) => sum +
+    (block.mode === 'intervals' && block.intervals
+      ? computeIntervalTotalMinutes(block.intervals) : Math.max(0, block.targetMinutes || 0)), 0);
+  const planTargetSets = slots.map(slot => slot.targetSets);
+  const active = slots.map((slot, index) => ({
+    slot, ...resolveSlotForSessionMode(slot, sessionMode, { index, planTargetSets }),
+  })).filter(item => item.targetSets > 0);
+  if (!active.length) return Math.ceil(cardioMins);
 
-  const planTargetSets = slots.map((s) => s.targetSets);
-  let mins = 0;
-
-  // Global ~2 min Warm-up (nur wenn angefragt; Express streicht zusätzliche Warm-ups).
-  if (sessionMode !== 'express' && slots.some((s) => s.warmupEnabled)) {
-    mins += 2;
+  const express = sessionMode === 'express';
+  // General warm-up and a small realistic allowance for logging, water and equipment adjustments.
+  let minutes = express ? 2 : 7;
+  let warmups = 0;
+  for (const [index, item] of active.entries()) {
+    const { slot, targetSets, restSeconds, warmupEnabled } = item;
+    const exercise = exercisesMap?.get(slot.primaryExerciseId);
+    if (warmupEnabled) {
+      // Initial ramp-up takes longer; later warm-ups are exercise-specific, with a short preparatory rest.
+      minutes += express ? 1.5 : warmups === 0 ? 4 : 2.5;
+      warmups++;
+    }
+    const repetitions = ((slot.minReps ?? 8) + (slot.maxReps ?? 12)) / 2;
+    const setSeconds = exercise?.isTimeBased ? repetitions + 15 : Math.max(45, repetitions * 3 + 15);
+    const unilateralFactor = exercise?.isUnilateral ? 1.4 : 1;
+    minutes += targetSets * setSeconds * unilateralFactor / 60;
+    // All prescribed between-set pauses count. Supersets alternate stations and share part of the rest.
+    minutes += Math.max(0, targetSets - 1) * restSeconds / 60 * (slot.supersetWithNext ? 0.65 : 1);
+    if (index < active.length - 1) {
+      // Recovery after the last set overlaps with collecting weights, setting up and walking to the next station.
+      minutes += slot.supersetWithNext ? 0.5 : Math.max(restSeconds / 60, express ? 1 : 2.25);
+    }
   }
-
-  // ~1,3 min Wechselzeit pro Übung.
-  mins += Math.max(0, slots.length - 1) * 1.3;
-
-  for (let i = 0; i < slots.length; i++) {
-    const slot = slots[i];
-    const { targetSets, restSeconds } = resolveSlotForSessionMode(
-      slot,
-      sessionMode,
-      { index: i, planTargetSets },
-    );
-    if (targetSets <= 0) continue;
-
-    const ex = slot.primaryExerciseId
-      ? exercisesMap?.get(slot.primaryExerciseId)
-      : undefined;
-    // Unilaterale Übungen brauchen ~40 % mehr Arbeitszeit (L+R).
-    const workFactor = ex?.isUnilateral ? 1.4 : 1.0;
-    const workMin = targetSets * 1.0 * workFactor;
-
-    let restMin = (Math.max(0, targetSets - 1) * restSeconds) / 60;
-    // Supersatz: Pause zum Partner um ~35 % komprimieren.
-    if (slot.supersetWithNext) restMin *= 0.65;
-
-    mins += workMin + restMin;
-  }
-
-  return Math.max(5, Math.round((mins + cardioMins) / 5) * 5);
+  return Math.max(5, Math.ceil(minutes + cardioMins));
 }
 
 export function getLatestUserBodyweightKg(

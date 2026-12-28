@@ -3,6 +3,7 @@ import type { TrainingReminderController } from '../../engine/useTrainingReminde
 import { haptics } from '../../engine/haptics';
 import { NativeTimeInput } from './NativeTimeInput';
 import { QuietSwitch } from './QuietSwitch';
+import { openNotificationSettings } from '../../engine/notificationAccess';
 
 export function TrainingReminderSettings({ controller, lang }: {
   controller: TrainingReminderController;
@@ -36,7 +37,7 @@ export function TrainingReminderSettings({ controller, lang }: {
           {status === 'permission'
             ? (en ? 'Allow notifications in iOS Settings to receive reminders.' : 'Erlaube Mitteilungen in den iOS-Einstellungen, um Erinnerungen zu erhalten.')
             : (en ? 'Reminders could not be updated.' : 'Erinnerungen konnten nicht aktualisiert werden.')}
-          <button type="button" className="block min-h-11 text-[var(--app-action)] text-[13px] font-medium" onClick={retry}>{en ? 'Try again' : 'Erneut versuchen'}</button>
+          <button type="button" className="block min-h-11 text-[var(--app-action)] text-[13px] font-medium" onClick={() => { if (status === 'permission') void openNotificationSettings(); else retry(); }}>{status === 'permission' ? en ? 'Open iOS Settings' : 'iOS-Einstellungen öffnen' : en ? 'Try again' : 'Erneut versuchen'}</button>
         </div>
       )}
     </section>

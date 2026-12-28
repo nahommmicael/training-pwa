@@ -1,6 +1,7 @@
 import AVFoundation
 import Capacitor
 import Foundation
+import UIKit
 
 /// Native AVAudioPlayer one-shot for `rest_chime.wav`:
 /// - Immune to iOS WKWebView AudioContext 'interrupted' hangs after screen lock.
@@ -34,10 +35,14 @@ final class RestChimePlugin: CAPPlugin, CAPBridgedPlugin, AVAudioPlayerDelegate 
     }
 
     @objc func play(_ call: CAPPluginCall) {
+        let foregroundOnly = call.getBool("foregroundOnly") ?? false
         let rawVolume = call.getFloat("volume") ?? 0.45
         let clampedVolume = max(0.05, min(1.0, rawVolume))
 
         DispatchQueue.main.async { [weak self] in
+            if foregroundOnly && UIApplication.shared.applicationState != .active {
+                call.resolve(["played": false, "foregroundRejected": true]); return
+            }
             guard let self, let url = self.resolveChimeURL() else {
                 call.resolve(["played": false])
                 return

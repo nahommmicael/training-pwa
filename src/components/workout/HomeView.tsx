@@ -4,6 +4,8 @@ import { useWeightData } from '../WeightProvider';
 import { saveBodyMetric } from '../../db/saveBodyMetric';
 import { DockedWorkoutAction } from '../ui/DockedWorkoutAction';
 import { SupplementRoutine } from '../ui/SupplementRoutine';
+import { NotificationSoftAsk } from '../ui/NotificationAccessCard';
+import type { NotificationAccessController } from '../../engine/useNotificationAccess';
 import { MotionDetails } from '../ui/MotionDetails';
 import { MotionDisclosure } from '../ui/MotionDisclosure';
 import { PreferredFreeDaysDetails } from '../ui/PreferredFreeDaysPicker';
@@ -99,6 +101,8 @@ interface HomeViewProps {
   bodyForm?: 'male' | 'female' | 'neutral';
   activeWorkout?: ActiveWorkout | null;
   onResumeWorkout?: () => void;
+  notificationAccess?: NotificationAccessController;
+  onEnableWorkoutReminders?: () => void;
   chooseLowSleep?: boolean;
   onLowSleepConsumed?: () => void;
   onCardioActivityChange?: (state: CardioActivityState | null) => void;
@@ -124,6 +128,8 @@ export const HomeView: React.FC<HomeViewProps> = ({
   bodyForm: bodyFormProp,
   activeWorkout = null,
   onResumeWorkout,
+  notificationAccess,
+  onEnableWorkoutReminders,
   chooseLowSleep = false, onLowSleepConsumed,
   onCardioActivityChange,
 }) => {
@@ -742,6 +748,10 @@ export const HomeView: React.FC<HomeViewProps> = ({
         />
       </header>
 
+      {!activeWorkout && !previewReadOnly && notificationAccess && onEnableWorkoutReminders && (
+        <NotificationSoftAsk access={notificationAccess} lang={language} onEnableReminders={onEnableWorkoutReminders} />
+      )}
+
       {/* Labor-Style 7-Day Week Panel with Main-App Glass Surface */}
       <section className="apple-surface rounded-[24px] p-4 space-y-3 cascade-2">
         <div className="flex items-center justify-between gap-3">
@@ -1119,7 +1129,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
             <div className="pt-2 flex flex-wrap items-center gap-x-3.5 gap-y-1 text-[12.5px] text-ink-secondary tabular-nums">
               <span className="inline-flex items-center gap-1.5">
                 <Clock3 className="h-3.5 w-3.5 opacity-80" />~
-                {estimateWorkoutMinutes(activeTemplate.slots, sessionMode)} {m.common.minShort}
+                {estimateWorkoutMinutes(activeTemplate.slots, sessionMode, exercisesMap, activeTemplate.cardioBlocks)} {m.common.minShort}
               </span>
               <span className="inline-flex items-center gap-1.5">
                 <Layers className="h-3.5 w-3.5 opacity-80" />

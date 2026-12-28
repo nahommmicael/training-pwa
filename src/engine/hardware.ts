@@ -2,7 +2,7 @@ import { Capacitor, registerPlugin } from '@capacitor/core';
 import { useEffect, useRef } from 'react';
 
 interface RestChimeBridge {
-  play(options: { volume: number }): Promise<{ played: boolean; ducked?: boolean }>;
+  play(options: { volume: number; foregroundOnly?: boolean }): Promise<{ played: boolean; ducked?: boolean; foregroundRejected?: boolean }>;
 }
 const nativeRestChime = registerPlugin<RestChimeBridge>('RestChime');
 
@@ -67,15 +67,17 @@ export function unlockAudio(): void {
 export function playTimerChime(
   soundEnabled: boolean,
   volume: number = 0.45,
+  foregroundOnly = false,
 ): void {
-  if (!soundEnabled) return;
+  if (!soundEnabled || (foregroundOnly && typeof document !== 'undefined' && document.hidden)) return;
   const clampedVol = Math.max(0.05, Math.min(1, volume));
   void (async () => {
     try {
       if (Capacitor.isNativePlatform() && Capacitor.getPlatform() === 'ios') {
-        const res = await nativeRestChime.play({ volume: clampedVol }).catch(() => ({ played: false }));
-        if (res.played) return;
+        const res = await nativeRestChime.play({ volume: clampedVol, ...(foregroundOnly ? { foregroundOnly: true } : {}) }).catch(() => ({ played: false, foregroundRejected: foregroundOnly }));
+        if (res.played || res.foregroundRejected) return;
       }
+      if (foregroundOnly && typeof document !== 'undefined' && document.hidden) return;
       const ctx = getAudioContext();
       if (!ctx) return;
 

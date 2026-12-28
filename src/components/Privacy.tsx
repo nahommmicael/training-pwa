@@ -75,6 +75,11 @@ export function PrivacyGate({ children }: { children: ReactNode }) {
   }, []);
   useEffect(() => {
     if (record?.status === 'granted') return;
+    // Onboarding UI is part of the initial bundle. Warm the asynchronous renderer code only.
+    void import('../../shared/atlas/atlasRenderer').catch(() => {});
+  }, [record?.status]);
+  useEffect(() => {
+    if (record?.status === 'granted') return;
     void stopLocalServices().catch(() => {});
     if (record?.status === 'withdrawn' || healthLink().profile || healthLink().pending) void clear();
   }, [record]);

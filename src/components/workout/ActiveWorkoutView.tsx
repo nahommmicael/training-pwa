@@ -355,6 +355,7 @@ export const ActiveWorkoutView: React.FC<ActiveWorkoutViewProps> = ({
 
       const nextTimer = options?.startTimer
         ? {
+            instanceId: `${prev.sessionId ?? prev.startedAt}:${setId}:${Date.now()}`,
             endsAt: Date.now() + currentItem.restSeconds * 1000,
             durationSec: currentItem.restSeconds,
             exerciseName: currentExercise.name,

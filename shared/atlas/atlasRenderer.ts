@@ -3,6 +3,7 @@ import * as T from 'three';
 import maleAtlasUrl from './male-atlas.bin?url';
 import femaleAtlasUrl from './female-atlas.bin?url';
 import { classifyAtlasPoint, decodeAtlasMesh } from './maleAtlasMesh';
+import { SingleModelCache } from './singleModelCache';
 import { regionKeys, type Region } from './data';
 import {
   clampWebGLPixelRatio,
@@ -38,29 +39,21 @@ function readRecBlue(el: HTMLElement): number {
   return el.closest('[data-stone]')?.getAttribute('data-stone') === 'blue' ? 1 : 0;
 }
 
-const cachedBuffers: Partial<Record<'male' | 'female', Promise<ArrayBuffer>>> = {};
-function loadAtlasBuffer(female: boolean) {
-  const key = female ? 'female' : 'male';
-  const otherKey = female ? 'male' : 'female';
-  // Keep only the active body model buffer in memory to stay well under iOS Jetsam limits.
-  if (cachedBuffers[otherKey]) delete cachedBuffers[otherKey];
-  if (!cachedBuffers[key]) {
-    cachedBuffers[key] = fetch(female ? femaleAtlasUrl : maleAtlasUrl)
-      .then((res) => {
-        if (!res.ok) throw Error(`Failed to load ${key} 3D mesh`);
-        return res.arrayBuffer();
-      })
-      .catch((err) => {
-        delete cachedBuffers[key];
-        throw err;
-      });
-  }
-  return cachedBuffers[key]!;
-}
+const atlasCache = new SingleModelCache<boolean, T.BufferGeometry>(async (female, signal) => {
+  const response = await fetch(female ? femaleAtlasUrl : maleAtlasUrl, { signal });
+  if (!response.ok) throw Error(`Failed to load ${female ? 'female' : 'male'} 3D mesh`);
+  const buffer = await response.arrayBuffer();
+  if (signal.aborted) throw new DOMException('Stale atlas request', 'AbortError');
+  return decodeAtlasMesh(buffer, female);
+}, geometry => {
+  geometry.dispose();
+  // A stale resolved promise can outlive a canvas. Drop its CPU array references as well as GPU resources.
+  for (const attribute of Object.keys(geometry.attributes)) geometry.deleteAttribute(attribute);
+  geometry.setIndex(null);
+});
 
 export function clearAtlasBufferCache(): void {
-  delete cachedBuffers.male;
-  delete cachedBuffers.female;
+  atlasCache.clear();
 }
 
 /** Verifies compiled shader programs so iOS WKWebView never silently renders an empty canvas. */
@@ -364,25 +357,25 @@ function disposeWebGLRenderer(
   if (releaseContext) releaseCanvasMemory(canvas);
 }
 
-export function preloadAtlasBuffer(female: boolean): void {
-  try {
-    void loadAtlasBuffer(female).catch(() => {
-      /* silent preload */
-    });
-  } catch {
-    /* silent preload */
-  }
+/** Fetch and decode the selected mesh once; no renderer or second model is retained. */
+export function preloadAtlasBuffer(female: boolean): Promise<void> {
+  return atlasCache.preload(female).then(() => undefined).catch(() => undefined);
 }
 
+export interface PreparedOnboardingReveal {
+  start(): void;
+  dispose(): void;
+}
+
+/** Prepare geometry, shaders and the first paint in the actual reveal canvas before activation. */
 export function renderOnboardingReveal(
   canvas: HTMLCanvasElement,
   female: boolean,
-  onDone: () => void,
-  deadline?: number,
-): { dispose(): void } {
-  const reduced =
-    typeof window !== 'undefined' &&
-    window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  onFirstFrame: () => void,
+  onFailure: () => void,
+): PreparedOnboardingReveal {
+  const motion = window.matchMedia('(prefers-reduced-motion: reduce)');
+  const reduced = () => motion.matches;
 
   let gl: WebGL2RenderingContext | WebGLRenderingContext | null = null;
   try {
@@ -391,16 +384,16 @@ export function renderOnboardingReveal(
     gl = null;
   }
   if (!gl) {
-    onDone();
-    return { dispose() {} };
+    onFailure();
+    return { start() {}, dispose() {} };
   }
 
   let renderer: T.WebGLRenderer;
   try {
     renderer = new T.WebGLRenderer({ canvas, context: gl, alpha: true });
   } catch {
-    onDone();
-    return { dispose() {} };
+    onFailure();
+    return { start() {}, dispose() {} };
   }
 
   const scene = new T.Scene();
@@ -429,8 +422,8 @@ export function renderOnboardingReveal(
       surfaceContrast: { value: 1.0 },
       studioShare: { value: 0.0 },
       baseTint: { value: new T.Vector3(...initialTint) },
-      waveProgress: { value: reduced ? 0.72 : 0 },
-      staticMode: { value: reduced ? 1 : 0 },
+      waveProgress: { value: reduced() ? 0.72 : 0 },
+      staticMode: { value: reduced() ? 1 : 0 },
       recBlue: { value: readRecBlue(canvas) },
       targetHeats: { value: revealTargets },
     },
@@ -496,18 +489,20 @@ export function renderOnboardingReveal(
  }`,
   });
 
-  let durationMs = 4900;
+  const durationMs = 4900;
   let model: T.Mesh | null = null;
   let disposed = false;
   let finished = false;
+  let requested = false;
+  let prepared = false;
+  let firstFrameSent = false;
   let frame = 0;
   let startTs = 0;
-  let reducedTimer = 0;
 
   const finishOnce = () => {
     if (finished || disposed) return;
     finished = true;
-    onDone();
+    onFailure();
   };
 
   const resize = () => {
@@ -519,7 +514,7 @@ export function renderOnboardingReveal(
     renderer.setSize(w, h, false);
     camera.aspect = w / h;
     camera.updateProjectionMatrix();
-    if (reduced && model) {
+    if (reduced() && model) {
       try {
         renderer.render(scene, camera);
       } catch {
@@ -539,10 +534,9 @@ export function renderOnboardingReveal(
   canvas.addEventListener('webglcontextlost', onContextLost);
 
   const draw = (now: number) => {
-    if (disposed) return;
+    if (disposed || reduced()) return;
     if (!startTs) {
       startTs = now;
-      if (deadline !== undefined) durationMs = Math.max(1, deadline - now);
     }
     const elapsed = Math.max(0, now - startTs);
     const t = Math.min(1, elapsed / durationMs);
@@ -563,57 +557,65 @@ export function renderOnboardingReveal(
       return;
     }
 
-    if (t >= 1) {
-      finishOnce();
-      return;
-    }
+    if (t >= 1) return;
     frame = requestAnimationFrame(draw);
   };
 
-  loadAtlasBuffer(female)
-    .then((buf) => {
-      if (disposed) return;
-      const geo = decodeAtlasMesh(buf, female);
-      const mesh = new T.Mesh(geo, mat);
-      mesh.scale.setScalar(ATLAS_SCALE);
-      mesh.rotation.y = reduced ? 0.08 : -0.3;
-      model = mesh;
-      scene.add(mesh);
-
-      if (hasShaderCompileFailure(renderer, scene, camera)) {
-        finishOnce();
-        return;
-      }
-
-      if (reduced) {
+  const begin = () => {
+    if (!requested || !prepared || firstFrameSent || disposed || finished || !model) return;
+    // This canvas is the same context that compiled and uploaded the mesh on the style screen.
+    try {
+      mat.uniforms.staticMode.value = reduced() ? 1 : 0;
+      mat.uniforms.waveProgress.value = reduced() ? 0.72 : 0;
+      if (reduced()) {
+        model.rotation.y = 0.08;
         camera.position.set(0, 0, 748);
         camera.lookAt(0, -4, 0);
-        try {
-          renderer.render(scene, camera);
-        } catch {
-          finishOnce();
-          return;
-        }
-        reducedTimer = window.setTimeout(finishOnce, 3300);
-        return;
       }
-
-      // Reset startTs so frame 1 always begins cleanly at t = 0.0 after shader compile/upload
+      renderer.render(scene, camera);
+      firstFrameSent = true;
+      onFirstFrame();
+    } catch { finishOnce(); return; }
+    if (!reduced()) {
       startTs = 0;
       frame = requestAnimationFrame(draw);
-    })
-    .catch(() => {
-      finishOnce();
-    });
+    }
+  };
+  const lease = atlasCache.acquire(female, () => {
+    if (model) scene.remove(model);
+    model = null;
+    prepared = false;
+    cancelAnimationFrame(frame);
+    finishOnce();
+  });
+  lease.promise.then(geo => {
+    if (disposed || finished) return;
+    const mesh = new T.Mesh(geo, mat);
+    mesh.scale.setScalar(ATLAS_SCALE);
+    mesh.rotation.y = reduced() ? 0.08 : -0.3;
+    model = mesh;
+    scene.add(mesh);
+    if (hasShaderCompileFailure(renderer, scene, camera)) { finishOnce(); return; }
+    if (reduced()) {
+      camera.position.set(0, 0, 748);
+      camera.lookAt(0, -4, 0);
+    }
+    // compile alone does not upload vertex buffers; perform a real, hidden first render.
+    renderer.render(scene, camera);
+    prepared = true;
+    begin();
+  }).catch(() => finishOnce());
 
   return {
+    start() { requested = true; begin(); },
     dispose() {
+      if (disposed) return;
       disposed = true;
       observer.disconnect();
       canvas.removeEventListener('webglcontextlost', onContextLost);
-      window.clearTimeout(reducedTimer);
       cancelAnimationFrame(frame);
-      model?.geometry.dispose();
+      lease.release();
+      model = null;
       maps.dispose();
       mat.dispose();
       scene.clear();
@@ -776,10 +778,15 @@ export function renderTierUpgradeReveal(
     frame = requestAnimationFrame(draw);
   };
 
-  loadAtlasBuffer(female)
-    .then((buf) => {
+  const lease = atlasCache.acquire(female, () => {
+    if (model) scene.remove(model);
+    model = null;
+    cancelAnimationFrame(frame);
+    finishOnce();
+  });
+  lease.promise
+    .then((geo) => {
       if (disposed) return;
-      const geo = decodeAtlasMesh(buf, female);
       const mesh = new T.Mesh(geo, mat);
       mesh.scale.setScalar(ATLAS_SCALE);
       mesh.rotation.y = reduced ? 0.08 : -0.22;
@@ -807,12 +814,14 @@ export function renderTierUpgradeReveal(
 
   return {
     dispose() {
+      if (disposed) return;
       disposed = true;
       observer.disconnect();
       canvas.removeEventListener('webglcontextlost', onContextLost);
       window.clearTimeout(reducedTimer);
       cancelAnimationFrame(frame);
-      model?.geometry.dispose();
+      lease.release();
+      model = null;
       maps.dispose();
       mat.dispose();
       scene.clear();
@@ -969,11 +978,16 @@ export function renderAtlas(
 
   let model: T.Mesh | null = null;
   let disposed = false;
+  let evicted = false;
 
-  loadAtlasBuffer(female)
-    .then((buf) => {
-      if (disposed) return;
-      const geo = decodeAtlasMesh(buf, female);
+  const lease = atlasCache.acquire(female, () => {
+    evicted = true;
+    if (model) scene.remove(model);
+    model = null;
+  });
+  lease.promise
+    .then((geo) => {
+      if (disposed || evicted) return;
       const mesh = new T.Mesh(geo, mat);
       mesh.scale.setScalar(ATLAS_SCALE);
       mesh.rotation.y = angle;
@@ -986,7 +1000,7 @@ export function renderAtlas(
       request();
     })
     .catch(() => {
-      if (!disposed) fallback();
+      if (!disposed && !evicted) fallback();
     });
 
   let touched = false,
@@ -1287,7 +1301,7 @@ export function renderAtlas(
     },
     /** High-craft museum studio snapshot: WebGL2 MSAA (samples: 4) or 2x supersampling + straight-alpha unpremultiplication. */
     async snapshot(width: number, height: number, back = false): Promise<HTMLCanvasElement> {
-      await loadAtlasBuffer(female);
+      await lease.promise;
       if (disposed || !model || gl.isContextLost()) throw new Error('Atlas snapshot unavailable');
       const msaaSamples = renderer.capabilities.isWebGL2
         ? Math.min(4, renderer.capabilities.maxSamples || 4)
@@ -1414,6 +1428,7 @@ export function renderAtlas(
       if (paused) timeLast = 0;
     },
     dispose(releaseContext = false) {
+      if (disposed) return;
       disposed = true;
       lifecycle.dispose();
       observer.disconnect();
@@ -1424,7 +1439,8 @@ export function renderAtlas(
       window.removeEventListener('pagehide', onPageHide);
       window.removeEventListener('pageshow', onPageShow);
       window.clearTimeout(lostTimer);
-      model?.geometry.dispose();
+      lease.release();
+      model = null;
       maps.dispose();
       mat.dispose();
       scene.clear();

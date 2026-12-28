@@ -296,11 +296,12 @@ const STRUCTURED_PLANS: Record<
   ],
 };
 
-export function estimateDuration(slots: Slot[], entry = false) {
-  const mid = estimateWorkoutMinutes(slots, 'normal', SEED_EXERCISES_MAP) + (entry ? 5 : 0);
-  const min = Math.max(5, Math.floor((mid * 0.85) / 5) * 5);
-  const max = Math.max(min + 5, Math.ceil((mid * 1.15) / 5) * 5);
-  return { min, max, mid, text: `${min}–${max} Min.` };
+export function estimateDuration(slots: Slot[]) {
+  const mid = estimateWorkoutMinutes(slots, 'normal', SEED_EXERCISES_MAP);
+  const min = Math.min(mid, Math.max(5, Math.floor((mid * 0.85) / 5) * 5));
+  // The estimate already includes a conservative buffer; the upper display bound stays within the plan's budget.
+  const max = mid;
+  return { min, max, mid, text: `${min === max ? min : `${min}–${max}`} Min.` };
 }
 
 function buildStructured(kind: keyof typeof STRUCTURED_PLANS, level: Level): OnboardingPlan {
@@ -319,7 +320,7 @@ function buildStructured(kind: keyof typeof STRUCTURED_PLANS, level: Level): Onb
         targetSets: scaleSets(targetSets),
         minReps, maxReps, restSeconds, warmupEnabled,
       }));
-      const est = estimateDuration(slots, level === 'Einstieg');
+      const est = estimateDuration(slots);
       return { code: spec.code, name: spec.name, slots, time: est.text, estimatedMinutes: est.mid };
     }),
   };
@@ -332,18 +333,16 @@ export function buildTemplatePlan(kind: TemplateKey, level: Level = 'Basis'): On
       name: templates.split[0],
       days: [...examples[3]],
       level: level === 'Einstieg' ? 'Einstieg' : 'Standard',
-      units: SEED_TEMPLATES.map((t, i) => ({
-        code: ['TA', 'LA', 'TB', 'LB'][i],
-        name: t.code,
-        time: `${['45–65', '50–80', '55–80', '55–85'][i]} Min.`,
-        estimatedMinutes: t.estimatedMinutes,
-        slots: t.slots.map((s) => ({
+      units: SEED_TEMPLATES.map((t, i) => {
+        const slots = t.slots.map((s) => ({
           ...s,
-          // TORSO B: seitliche Schulter von 4 auf 3 Sätze -> Fractional Delt-Volume unter ~11.
+          // TORSO B: seitliche Schulter auf drei Sätze reduzieren.
           targetSets: s.slotId === 'tb_7' ? Math.max(2, scaleSets(3)) : scaleSets(s.targetSets),
           alternativeExerciseIds: [...s.alternativeExerciseIds],
-        })),
-      })),
+        }));
+        const est = estimateDuration(slots);
+        return { code: ['TA', 'LA', 'TB', 'LB'][i], name: t.code, time: est.text, estimatedMinutes: est.mid, slots };
+      }),
     };
   }
   if (kind in STRUCTURED_PLANS) return buildStructured(kind as keyof typeof STRUCTURED_PLANS, level);
@@ -365,7 +364,7 @@ export function buildTemplatePlan(kind: TemplateKey, level: Level = 'Basis'): On
         restSeconds: i < 3 ? 120 : 90,
         warmupEnabled: i < 3,
       }));
-      const est = estimateDuration(slots, level === 'Einstieg');
+      const est = estimateDuration(slots);
       return { code, name: `Ganzkörper ${code}`, slots, time: est.text, estimatedMinutes: est.mid };
     }),
   };
@@ -374,7 +373,7 @@ export function buildTemplatePlan(kind: TemplateKey, level: Level = 'Basis'): On
 /** Volumen automatisch auf `duration` herunterskalieren: zuerst Isolationen,
  *  dann sekundäre Grundübungen reduzieren; min. 1 Satz je verbleibender Übung. */
 export function scalePlanToDuration(plan: OnboardingPlan, duration: number): OnboardingPlan {
-  if (!duration || duration >= 90) return plan;
+  if (!duration) return plan;
   const units = plan.units.map((u) => ({ ...u, slots: u.slots.map((s) => ({ ...s })) }));
 
   for (const u of units) {
@@ -693,7 +692,7 @@ export function studioOptOutAvailable(plan: OnboardingPlan): Record<string, Equi
 export function recoveryNotice(
   days: number[],
   kind: OnboardingDraft['kind'] | 'coach',
-): { title: string; body: string; manual: boolean } | null {
+): { title: string; body: string; bodyEn: string; manual: boolean } | null {
   const sorted = [...days].sort((a, b) => a - b);
   let run = 1;
   let maxRun = sorted.length ? 1 : 0;
@@ -710,32 +709,32 @@ export function recoveryNotice(
   if (maxRun < 2 || (kind === 'guided' && maxRun < 5)) return null;
 
   const triple = maxRun >= 3;
-  if (
-    kind === 'split' ||
-    kind === 'upper_lower' ||
-    kind === 'glute_four' ||
-    kind === 'ppl_ul' ||
-    kind === 'ppl' ||
-    kind === 'coach'
-  ) {
+  if (kind === 'ppl' || kind === 'ppl_ul') {
     return {
       title: 'Training an Folgetagen',
-      body:
-        kind === 'ppl' || kind === 'ppl_ul'
-          ? 'Ober- und Unterkörper sowie Push/Pull wechseln sich ab. Achte trotzdem auf genug Erholung.'
-          : 'Ober- und Unterkörper wechseln sich ab. Achte trotzdem auf genug Erholung.',
+      body: kind === 'ppl_ul'
+        ? 'Oberkörper-, Unterkörper-, Push- und Pull-Einheiten setzen unterschiedliche Schwerpunkte. Gib beanspruchten Muskeln genug Erholung.'
+        : 'Push-, Pull- und Beineinheiten verteilen die Belastung. Gib beanspruchten Muskeln genug Erholung.',
+      bodyEn: kind === 'ppl_ul'
+        ? 'Upper, lower, push and pull sessions have different focuses. Allow enough recovery for the muscles you have trained.'
+        : 'Push, pull and leg sessions distribute the workload. Allow enough recovery for the muscles you have trained.',
       manual: false,
     };
   }
-
+  if (kind === 'split' || kind === 'upper_lower' || kind === 'glute_four' || kind === 'coach' || (kind === 'guided' && days.length >= 4)) {
+    return {
+      title: 'Training an Folgetagen',
+      body: 'Die Einheiten setzen unterschiedliche Schwerpunkte. Achte auf ausreichend Erholung zwischen verwandten Muskelgruppen.',
+      bodyEn: 'The sessions have different focuses. Allow enough recovery between overlapping muscle groups.',
+      manual: false,
+    };
+  }
   return {
     title: triple ? 'Drei Tage in Folge' : 'Training an Folgetagen',
-    body:
-      kind === 'free'
-        ? 'Du wiederholst dieselbe Einheit. Prüfe, ob genug Erholung dazwischen liegt.'
-        : triple
-          ? 'Du trainierst dieselben Muskelgruppen an drei Tagen in Folge.'
-          : 'Beine, Brust und Rücken arbeiten an beiden Tagen.',
+    body: kind === 'free' ? 'Du wiederholst dieselbe Einheit. Prüfe, ob genug Erholung dazwischen liegt.'
+      : 'Bei aufeinanderfolgenden Ganzkörpereinheiten arbeiten dieselben Muskelgruppen. Plane ausreichend Erholung ein.',
+    bodyEn: kind === 'free' ? 'You repeat the same workout. Allow enough recovery between sessions.'
+      : 'Consecutive full-body sessions train overlapping muscle groups. Allow enough recovery between them.',
     manual: kind !== 'free',
   };
 }
@@ -832,7 +831,7 @@ export function evaluateDraft(d: OnboardingDraft) {
           restSeconds: s.restSeconds,
         })),
         time: est.text,
-        estimatedMinutes: Math.max(20, est.mid),
+        estimatedMinutes: est.mid,
       };
     });
     plan = { name: d.names.plan ?? '', days: [...d.days], level: 'Eigener Plan', units };
@@ -930,7 +929,7 @@ export function evaluateDraft(d: OnboardingDraft) {
 
   // Zeit-Auto-Skalierung statt Blocker.
   let autoScaledForTime = false;
-  if (guided && d.duration && d.duration < 90) {
+  if (guided && d.duration) {
     const before = plan.units.map((u) => estimateWorkoutMinutes(u.slots, 'normal', SEED_EXERCISES_MAP));
     if (before.some((m) => m > d.duration)) {
       plan = scalePlanToDuration(plan, d.duration);
@@ -938,7 +937,9 @@ export function evaluateDraft(d: OnboardingDraft) {
     }
   }
 
-  const caution = recoveryNotice(plan.days, resolvedKind === 'coach' && d.frequency <= 3 ? 'three' : resolvedKind);
+  const hasPushPull = plan.units.some(unit => unit.code.startsWith('PA') || unit.code.startsWith('PB')) && plan.units.some(unit => unit.code.startsWith('RA') || unit.code.startsWith('RB'));
+  const recoveryKind = resolvedKind === 'coach' && d.frequency <= 3 ? 'three' : resolvedKind === 'coach' && hasPushPull ? (d.frequency === 5 ? 'ppl_ul' : 'ppl') : resolvedKind;
+  const caution = recoveryNotice(plan.days, recoveryKind);
   const pendingConflicts = conflicts.filter((conflict) => !conflict.resolved);
   const ready = !issue && !pendingConflicts.length;
   return {

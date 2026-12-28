@@ -82,7 +82,7 @@ describe('SCI-005 · Arbeitssätze', () => {
   it('bleibt bei Zusatztraining und Moduswechsel konsistent nach dem Neuladen', () => {
     const days = [start, start + 1, start + 2];
     const log = capture(start + 2, applySessionMode(plan.units[0], 'low_sleep'), 'low_sleep', true);
-    const state = reducer(initial(5), {
+    const state = reducer({ ...initial(5), progress: { anchor: start } }, {
       type: 'calendar',
       calendar: { done: days, pending: [] },
       completed: log,

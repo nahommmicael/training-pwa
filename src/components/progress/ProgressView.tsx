@@ -7,7 +7,7 @@ import { PREVIEW_SANDBOX_ENABLED, type PreviewHealthMode } from '../../config/pr
 import { MotionDisclosure } from '../ui/MotionDisclosure';
 import { SlidingSegmentedControl } from '../ui/SlidingSegmentedControl';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { useLiveQuery } from 'dexie-react-hooks';
+import { resolveAtlasBodyForm, type AtlasBodyForm } from '../../../shared/atlas/bodyModel';
 import {
   Activity,
   AlertCircle,
@@ -97,6 +97,7 @@ interface ProgressViewProps {
   surfaceContrast?: number;
   demoMode?: DemoProfileKind;
   onChangeDemoMode?: (mode: DemoProfileKind) => void;
+  bodyForm: AtlasBodyForm;
   forcedBodyModel?: 'male' | 'female';
   forcedAtlasMode?: 'volume' | 'recovery';
   overrideLogs?: WorkoutLog[] | null;
@@ -127,6 +128,7 @@ export const ProgressView: React.FC<ProgressViewProps> = ({
   surfaceContrast = 1.0,
   demoMode: controlledDemoMode,
   onChangeDemoMode,
+  bodyForm,
   forcedBodyModel,
   forcedAtlasMode,
   overrideLogs = null,
@@ -152,10 +154,6 @@ export const ProgressView: React.FC<ProgressViewProps> = ({
         ]
       : SEGMENTS;
   const profile = settings.activeProfileId;
-  const activeProfile = useLiveQuery(
-    async () => (profile ? await db.profiles.get(profile) : undefined),
-    [profile],
-  );
   const logs = useMemo(
     () => profileRows(allLogs, profile, includeLegacy),
     [allLogs, profile, includeLegacy],
@@ -177,13 +175,7 @@ export const ProgressView: React.FC<ProgressViewProps> = ({
   const isPreviewReadOnly = demoMode !== 'real' || overrideLogs !== null;
   const activeLogs = overrideLogs !== null ? overrideLogs : demoData ? demoData.logs : logs;
   const activeMetrics = demoData ? demoData.metrics : bodyMetrics;
-  const calibrationBodyForm = useMemo<'male' | 'female' | 'neutral'>(() => {
-    if (forcedBodyModel === 'female') return 'female';
-    if (forcedBodyModel === 'male') return 'male';
-    if (demoMode === 'female') return 'female';
-    if (demoMode === 'male') return 'male';
-    return activeProfile?.bodyForm ?? 'neutral';
-  }, [forcedBodyModel, demoMode, activeProfile]);
+  const calibrationBodyForm = resolveAtlasBodyForm(bodyForm, forcedBodyModel, demoMode);
   const isFemaleScale = calibrationBodyForm === 'female';
   const filteredHistoryLogs = useMemo(() => {
     const base = [...activeLogs].sort((a, b) => b.finishedAt - a.finishedAt);

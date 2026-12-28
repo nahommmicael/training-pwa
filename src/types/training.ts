@@ -191,6 +191,8 @@ export interface ActiveExerciseState {
 }
 
 export interface RestTimerState {
+  /** Stable across adjustments; absent in workouts saved by earlier versions. */
+  instanceId?: string;
   endsAt: number;
   durationSec: number;
   exerciseName: string;

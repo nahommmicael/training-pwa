@@ -1,4 +1,5 @@
-import { TabContext, TabMemory, useTabScroll, useEdgeBack } from './engine/navigation';
+import { TabContext, TabMemory, useTabScroll, useEdgeBack, onboardingLanding, type OnboardingMode } from './engine/navigation';
+import { resolveAtlasBodyForm } from '../shared/atlas/bodyModel';
 import { PrivacyGate, useConsentLanguage } from './components/Privacy';
 import { isWorking } from './engine/setDetails';
 import { WeightProvider } from './components/WeightProvider';
@@ -76,6 +77,9 @@ import {
 import { localizeExerciseName } from './i18n';
 import { scrollAppToTop } from './engine/scroll';
 import { useTrainingReminders } from './engine/useTrainingReminders';
+import { useAppForeground, useNotificationAccess } from './engine/useNotificationAccess';
+import { useRestTimerCompletion } from './engine/useRestTimerCompletion';
+import { restTimerIdentity } from './engine/restTimerCompletion';
 import { useWorkoutLiveActivity } from './engine/useWorkoutLiveActivity';
 import {
   StoneAppBackground,
@@ -101,7 +105,8 @@ function AppInner() {
   const [lookOpen, setLookOpen] = useState(false);
   const [workoutMinimized, setWorkoutMinimized] = useState(false);
   const [cardioActivity, setCardioActivity] = useState<CardioActivityState | null>(null);
-  const [onboardingMode, setOnboardingMode] = useState<'closed' | 'manual' | 'preview'>('closed');
+  const [onboardingMode, setOnboardingMode] = useState<OnboardingMode>('closed');
+  const [initialOnboardingFinished, setInitialOnboardingFinished] = useState(false);
   const [devPrestigeTier, setDevPrestigeTierState] = useState<number | null>(() => {
     try {
       if (import.meta.env.VITE_ENABLE_SANDBOX !== 'true') return null;
@@ -302,7 +307,12 @@ function AppInner() {
 
   useWorkoutLiveActivity(seeded, activeWorkout, exercisesMap, settings.language ?? 'de', cardioActivity);
 
-  const restEndsAt = activeWorkout?.restTimer?.endsAt ?? null;
+  const workoutKey = activeWorkout?.sessionId ?? String(activeWorkout?.startedAt ?? 'none');
+  const restTimer = seeded ? activeWorkout?.restTimer ?? null : null;
+  const foreground = useAppForeground();
+  const notificationAccess = useNotificationAccess(foreground, restTimer && restTimer.endsAt > Date.now() ? restTimerIdentity(restTimer, workoutKey) : null);
+  useRestTimerCompletion(restTimer, workoutKey, foreground, settings.soundEnabled, settings.soundVolume ?? 0.45);
+  const restEndsAt = restTimer?.endsAt ?? null;
   const restExerciseName = activeWorkout?.restTimer?.exerciseName ?? '';
   const currentActiveExercise = activeWorkout?.exercises[activeWorkout.currentExerciseIndex];
   const restLocalizedName = currentActiveExercise
@@ -320,7 +330,9 @@ function AppInner() {
       })()
     : undefined;
 
+  const workoutHydrated = seeded && activeWorkout !== undefined;
   useEffect(() => {
+    if (!workoutHydrated) return;
     if (restEndsAt && restEndsAt > Date.now() + 1500) {
       void scheduleRestTimerNotification({
         endsAt: restEndsAt,
@@ -334,12 +346,14 @@ function AppInner() {
       void cancelRestTimerNotification();
     }
   }, [
+    workoutHydrated,
     restEndsAt,
     restLocalizedName,
     restNextSetNumber,
     restTotalSets,
     settings.language,
     settings.soundEnabled,
+    notificationAccess.permission,
   ]);
 
   useEffect(() => {
@@ -357,6 +371,9 @@ function AppInner() {
       const updatedActive = {
         ...current,
         restTimer: {
+          instanceId: current.restTimer && current.restTimer.endsAt > now
+            ? current.restTimer.instanceId
+            : `${current.sessionId ?? current.startedAt}:notification:${now}`,
           endsAt: nextEndsAt,
           durationSec: (current.restTimer?.durationSec ?? 0) + 30,
           exerciseName: exName,
@@ -405,16 +422,20 @@ function AppInner() {
   );
   const hasExistingData = logs.length > 0 || bodyMetrics.length > 0 || hasActiveWorkout;
   const onboardingDataReady =
-    seeded && rawLogs !== undefined && rawBodyMetrics !== undefined && activeProfile !== undefined;
+    seeded && rawLogs !== undefined && rawBodyMetrics !== undefined && activeProfile !== undefined && activeWorkout !== undefined;
+  const bootReady = onboardingDataReady && rawSettings !== undefined && rawExercises !== undefined && rawTemplates !== undefined;
   const autoOnboarding =
-    onboardingDataReady &&
+    onboardingDataReady && !initialOnboardingFinished &&
     shouldShowInitialOnboarding({
       profile: activeProfile,
       logsCount: logs.length,
       metricsCount: bodyMetrics.length,
       hasActiveWorkout,
     });
-  const showOnboarding = onboardingMode === 'manual' || onboardingMode === 'preview' || autoOnboarding;
+  const showOnboarding = onboardingMode !== 'closed' || autoOnboarding;
+  useEffect(() => {
+    if (autoOnboarding && onboardingMode === 'closed') setOnboardingMode('initial');
+  }, [autoOnboarding, onboardingMode]);
 
   useEffect(() => {
     const meta = document.querySelector<HTMLMetaElement>('meta[name="theme-color"]');
@@ -422,7 +443,7 @@ function AppInner() {
     meta.content = isActiveWorkoutScreen ? '#08090c' : STONE_THEME_COLORS[stone];
   }, [stone, isActiveWorkoutScreen]);
 
-  useTabScroll(memory, showOnboarding ? 'onboarding' : tabScreen, seeded);
+  useTabScroll(memory, showOnboarding ? 'onboarding' : tabScreen, bootReady);
   useEdgeBack(isNativeIos());
   useEffect(() => {
     if (!activeWorkout) return;
@@ -448,7 +469,12 @@ function AppInner() {
     [previewLoadPreset, exercisesMap],
   );
 
-  const female = activeProfile?.bodyForm === 'female';
+  const bodyForm: NonNullable<LocalProfile['bodyForm']> = activeProfile?.bodyForm ?? 'neutral';
+  const female = bodyForm === 'female';
+  const selectedAtlasFemale = resolveAtlasBodyForm(bodyForm,
+    PREVIEW_SANDBOX_ENABLED && previewBodyModel !== 'auto' ? previewBodyModel : undefined,
+    PREVIEW_SANDBOX_ENABLED ? devDemoMode : 'real',
+  ) === 'female';
   const userBodyweightKg = useMemo(
     () => getLatestUserBodyweightKg(bodyMetrics, activeProfile?.bodyForm ?? 'neutral'),
     [bodyMetrics, activeProfile?.bodyForm],
@@ -456,12 +482,12 @@ function AppInner() {
 
   // Stilles Preloading (3D-Mesh + Dashboard-Chunk) nach dem ersten Paint auf dem Startscreen
   useEffect(() => {
-    if (!seeded || showOnboarding || activeTab !== 'training') return;
+    if (!bootReady || showOnboarding || activeTab !== 'training') return;
     let cancelled = false;
     const run = () => {
       if (cancelled) return;
       void import('../shared/atlas/atlasRenderer')
-        .then(({ preloadAtlasBuffer }) => preloadAtlasBuffer(female))
+        .then(({ preloadAtlasBuffer }) => { if (!cancelled) return preloadAtlasBuffer(selectedAtlasFemale); })
         .catch(() => {
           /* silent */
         });
@@ -485,8 +511,7 @@ function AppInner() {
       cancelled = true;
       window.clearTimeout(t);
     };
-  }, [seeded, showOnboarding, activeTab, female]);
-  const bodyForm: NonNullable<LocalProfile['bodyForm']> = activeProfile?.bodyForm ?? 'neutral';
+  }, [bootReady, showOnboarding, activeTab, selectedAtlasFemale]);
 
   const handleChangeBodyForm = useCallback(
     async (nextForm: NonNullable<LocalProfile['bodyForm']>) => {
@@ -563,12 +588,17 @@ function AppInner() {
 
   const handleDismissTimer = useCallback(async () => {
     if (!activeWorkout?.restTimer) return;
-    const updatedActive = {
-      ...activeWorkout,
-      restTimer: null,
-    };
-    await db.activeWorkout.put(updatedActive);
-    await persistActiveWorkoutAtomic(updatedActive);
+    const expires = activeWorkout.restTimer.endsAt;
+    const identity = activeWorkout.restTimer.instanceId;
+    const updated = await db.transaction('rw', db.activeWorkout, async () => {
+      const current = await db.activeWorkout.get('current');
+      if (!current?.restTimer || current.sessionId !== activeWorkout.sessionId || current.startedAt !== activeWorkout.startedAt ||
+          current.restTimer.endsAt !== expires || current.restTimer.instanceId !== identity) return undefined;
+      const next = { ...current, restTimer: null };
+      await db.activeWorkout.put(next);
+      return next;
+    });
+    if (updated) await persistActiveWorkoutAtomic(updated);
   }, [activeWorkout]);
 
   const handleToggleSound = useCallback(async () => {
@@ -724,10 +754,14 @@ function AppInner() {
     };
   }, [seeded, showOnboarding, activeTab, isActiveWorkoutScreen]);
 
-  if (!seeded) {
+  if (!bootReady) {
     return (
-      <div className="min-h-dvh bg-base flex items-center justify-center">
-        <div className="h-6 w-6 rounded-full border-2 border-white/20 border-t-accent-blue animate-spin" />
+      <div data-stone={stone} data-app-shell className="app-glass-context relative isolate h-[100dvh] bg-[#08090c] flex items-center justify-center text-white pt-safe pb-safe">
+        <StoneAppBackground visible stone={stone} />
+        <div role="status" className="relative z-10 text-center space-y-3">
+          <span className="text-[15px] tracking-[0.25em] font-medium">OMUS</span>
+          <p className="text-[13px] text-ink-secondary">{consentLanguage === 'en' ? 'Preparing your training' : 'Dein Training wird vorbereitet'}</p>
+        </div>
       </div>
     );
   }
@@ -766,12 +800,17 @@ function AppInner() {
             initialBodyForm={bodyForm}
             initialPreferredFreeWeekdays={settings.preferredFreeWeekdays}
             onComplete={() => {
-              const wasPreview = onboardingMode === 'preview';
+              const landing = onboardingLanding(onboardingMode, activeTab, hasActiveWorkout, memory);
+              if (onboardingMode !== 'preview') setInitialOnboardingFinished(true);
               setOnboardingMode('closed');
-              if (!wasPreview) setActiveTab('training');
+              if (landing.resetWorkoutView) {
+                setWorkoutMinimized(landing.minimizeWorkout);
+                setActiveTab(landing.tab);
+                scrollAppToTop('auto');
+              }
             }}
             onDismiss={() => setOnboardingMode('closed')}
-            onKeepOpen={() => { if (onboardingMode === 'closed') setOnboardingMode('manual'); }}
+            onKeepOpen={() => { if (onboardingMode === 'closed') setOnboardingMode('initial'); }}
           />
         ) : (
           <>
@@ -817,6 +856,8 @@ function AppInner() {
                   chooseLowSleep={chooseLowSleep}
                   onLowSleepConsumed={() => setChooseLowSleep(false)}
                   onResumeWorkout={() => setWorkoutMinimized(false)}
+                  notificationAccess={notificationAccess}
+                  onEnableWorkoutReminders={() => trainingReminders.setEnabled(true)}
                   onCardioActivityChange={isNativeIos() ? setCardioActivity : undefined}
                 />
               ))}
@@ -824,6 +865,7 @@ function AppInner() {
             {activeTab === 'progress' && (
               <ProgressView
                 key={progressProfile}
+                bodyForm={bodyForm}
                 settings={
                   progressProfile === settings.activeProfileId
                     ? settings
@@ -865,6 +907,7 @@ function AppInner() {
                 exercisesMap={exercisesMap}
                 settings={settings}
                 trainingReminders={trainingReminders}
+                notificationAccess={notificationAccess}
                 stone={stone}
                 onSelectStone={PREVIEW_SANDBOX_ENABLED ? setStone : undefined}
                 bodyForm={bodyForm}
@@ -932,7 +975,8 @@ function AppInner() {
       {!showOnboarding && (
         <>
           <FloatingRestTimer
-            timer={activeWorkout?.restTimer ?? null}
+            timer={restTimer}
+            notificationAccess={notificationAccess}
             soundEnabled={settings.soundEnabled}
             soundVolume={settings.soundVolume ?? 0.45}
             compactBottom={isActiveWorkoutScreen}

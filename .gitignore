@@ -10,3 +10,4 @@ ios/App/build/
 ios/DerivedData/
 *.xcuserdata/
 *.xcworkspace/xcuserdata/
+.sound-effects/

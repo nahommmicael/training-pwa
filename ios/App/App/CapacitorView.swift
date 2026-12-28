@@ -43,6 +43,49 @@ private final class ResilientNavigationProxy: NSObject, WKNavigationDelegate {
     }
 }
 
+/// Reports the actual foreground boundary even when JS was suspended; settings open only on a user action.
+@objc(NotificationAccessPlugin)
+final class NotificationAccessPlugin: CAPPlugin, CAPBridgedPlugin {
+    let identifier = "NotificationAccessPlugin"
+    let jsName = "NotificationAccess"
+    let pluginMethods: [CAPPluginMethod] = [
+        CAPPluginMethod(name: "openSettings", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "getAppState", returnType: CAPPluginReturnPromise)
+    ]
+    private var activeSince = Date().timeIntervalSince1970 * 1000
+
+    override public func load() {
+        NotificationCenter.default.addObserver(self, selector: #selector(becameActive), name: UIApplication.didBecomeActiveNotification, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(resignedActive), name: UIApplication.willResignActiveNotification, object: nil)
+    }
+
+    deinit { NotificationCenter.default.removeObserver(self) }
+
+    @objc private func becameActive() {
+        activeSince = Date().timeIntervalSince1970 * 1000
+        notifyListeners("appStateChange", data: ["isActive": true, "activeSince": activeSince])
+    }
+
+    @objc private func resignedActive() {
+        notifyListeners("appStateChange", data: ["isActive": false, "activeSince": activeSince])
+    }
+
+    @objc func getAppState(_ call: CAPPluginCall) {
+        DispatchQueue.main.async {
+            call.resolve(["isActive": UIApplication.shared.applicationState == .active, "activeSince": self.activeSince])
+        }
+    }
+
+    @objc func openSettings(_ call: CAPPluginCall) {
+        DispatchQueue.main.async {
+            guard let url = URL(string: UIApplication.openNotificationSettingsURLString) else {
+                call.resolve(["opened": false]); return
+            }
+            UIApplication.shared.open(url) { opened in call.resolve(["opened": opened]) }
+        }
+    }
+}
+
 private final class BouncingBridgeViewController: CAPBridgeViewController {
     private var navigationProxy: ResilientNavigationProxy?
 
@@ -51,6 +94,7 @@ private final class BouncingBridgeViewController: CAPBridgeViewController {
         bridge?.registerPluginInstance(NativeSQLitePlugin())
         bridge?.registerPluginInstance(HealthWeightPlugin())
         bridge?.registerPluginInstance(RestChimePlugin())
+        bridge?.registerPluginInstance(NotificationAccessPlugin())
         bridge?.registerPluginInstance(WorkoutLiveActivityPlugin())
         bridge?.registerPluginInstance(TextureHapticsPlugin())
         bridge?.registerPluginInstance(ShareCardPlugin())

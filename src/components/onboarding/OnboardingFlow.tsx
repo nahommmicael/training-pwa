@@ -272,80 +272,117 @@ function toggleItem<T>(list: T[], item: T): T[] {
 export interface OnboardingRevealOverlayProps {
   female: boolean;
   isEn: boolean;
+  active?: boolean;
   onDone: () => void;
 }
 
 export const OnboardingRevealOverlay: React.FC<OnboardingRevealOverlayProps> = ({
   female,
   isEn,
+  active = true,
   onDone,
 }) => {
   const canvasRef = useRef<HTMLCanvasElement>(null);
+  const rendererRef = useRef<import('../../../shared/atlas/atlasRenderer').PreparedOnboardingReveal>();
+  const activeRef = useRef(active);
+  const [firstFrame, setFirstFrame] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const failedRef = useRef(false);
   const [fadingOut, setFadingOut] = useState(false);
   const doneRef = useRef(false);
+  const onDoneRef = useRef(onDone);
+  onDoneRef.current = onDone;
+  activeRef.current = active;
   const hapticRef = useRef<{ cancel(): void } | null>(null);
 
   const finishImmediately = () => {
     if (doneRef.current) return;
     doneRef.current = true;
     hapticRef.current?.cancel();
-    onDone();
+    onDoneRef.current();
   };
 
   useEffect(() => {
     const el = canvasRef.current;
     if (!el) return;
     let aborted = false;
-    let handle: { dispose(): void } | undefined;
-    hapticRef.current = haptics.sculptureReveal();
-    const reduced =
-      typeof window !== 'undefined' &&
-      window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-    // The text and the finish deadline share the overlay's clock, even with late mesh upload.
-    const duration = reduced ? 3300 : 4900;
-    const deadline = performance.now() + duration;
-    const fadeTimer = window.setTimeout(() => {
-      if (!aborted) setFadingOut(true);
-    }, reduced ? duration : 4420);
-    const finishTimer = window.setTimeout(() => {
-      if (!aborted) finishImmediately();
-    }, duration);
-
+    let handle: import('../../../shared/atlas/atlasRenderer').PreparedOnboardingReveal | undefined;
+    setFirstFrame(false);
+    failedRef.current = false;
+    setFailed(false);
     import('../../../shared/atlas/atlasRenderer')
       .then(({ renderOnboardingReveal }) => {
-        if (aborted) return;
-        handle = renderOnboardingReveal(el, female, () => {
-          // The renderer may finish earlier on failure. The text keeps its normal display time.
-        }, deadline);
+        if (aborted || failedRef.current) return;
+        handle = renderOnboardingReveal(el, female,
+          () => { if (!aborted && !failedRef.current) setFirstFrame(true); },
+          () => { if (!aborted) { failedRef.current = true; setFailed(true); } },
+        );
+        rendererRef.current = handle;
+        if (failedRef.current) handle.dispose();
+        else if (activeRef.current) handle.start();
       })
-      .catch(() => { /* Keep the text readable if the 3D renderer fails. */ });
-
+      .catch(() => { if (!aborted) { failedRef.current = true; setFailed(true); } });
     return () => {
       aborted = true;
+      if (rendererRef.current === handle) rendererRef.current = undefined;
+      handle?.dispose();
+    };
+  }, [female]);
+
+  useEffect(() => {
+    if (active) rendererRef.current?.start();
+  }, [active]);
+
+  useEffect(() => {
+    if (!active || firstFrame || failed) return;
+    // The text stays readable even when an unsupported WebGL context cannot provide a frame.
+    const limit = window.setTimeout(() => {
+      failedRef.current = true;
+      rendererRef.current?.dispose();
+      setFailed(true);
+    }, 2500);
+    return () => window.clearTimeout(limit);
+  }, [active, firstFrame, failed]);
+
+  useEffect(() => {
+    if (!active || (!firstFrame && !failed)) return;
+    const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const duration = reduced || failed ? 1800 : 4900;
+    if (!reduced && firstFrame && !failed) hapticRef.current = haptics.sculptureReveal();
+    const fadeTimer = window.setTimeout(() => setFadingOut(true), reduced ? duration : duration - 480);
+    const finishTimer = window.setTimeout(finishImmediately, duration);
+    return () => {
       window.clearTimeout(fadeTimer);
       window.clearTimeout(finishTimer);
       hapticRef.current?.cancel();
       hapticRef.current = null;
-      handle?.dispose();
     };
+    // finishImmediately uses the latest completion callback through its ref.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [female]);
+  }, [active, firstFrame, failed]);
 
   return (
     <button
       type="button"
       onClick={finishImmediately}
+      disabled={!active}
+      aria-hidden={!active}
+      tabIndex={active ? 0 : -1}
       aria-label={isEn ? 'Tap to skip' : 'Tippen zum Überspringen'}
       className="fixed inset-0 z-50 flex flex-col items-center justify-between pt-safe pb-[max(env(safe-area-inset-bottom,0px),24px)] px-6 select-none cursor-pointer transition-opacity duration-[480ms] ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none"
       style={{
         opacity: fadingOut ? 0 : 1,
+        visibility: active ? 'visible' : 'hidden',
+        pointerEvents: active ? 'auto' : 'none',
         background:
           'radial-gradient(110% 72% at 50% 44%, rgba(var(--app-action-rgb, 126, 178, 232), 0.10), rgba(8, 9, 12, 0.96) 74%)',
       }}
     >
       <canvas
+        key={female ? 'female' : 'male'}
         ref={canvasRef}
-        className="absolute inset-0 w-full h-full pointer-events-none"
+        className="absolute inset-0 w-full h-full pointer-events-none transition-opacity duration-[330ms] ease-out motion-reduce:transition-none"
+        style={{ opacity: active && firstFrame ? 1 : 0 }}
       />
 
       {/* Borderless full-width atmospheric scrim (no visible box edges or clipped blur) */}
@@ -361,8 +398,7 @@ export const OnboardingRevealOverlay: React.FC<OnboardingRevealOverlayProps> = (
       <span className="flex-1" aria-hidden="true" />
 
       <div
-        className="relative z-10 flex flex-col items-center text-center gap-3.5 max-w-[320px] px-2 animate-apple-resolve-long motion-reduce:animate-none"
-        style={{ animationDuration: '4900ms' }}
+        className="relative z-10 flex flex-col items-center text-center gap-3.5 max-w-[320px] px-2"
       >
         <div className="flex flex-col items-center gap-1.5">
           <p
@@ -482,17 +518,6 @@ export const OnboardingFlow: React.FC<OnboardingFlowProps> = ({
     scrollAppToTop('auto');
   }, [current.screen, current.kind]);
 
-  // Preload 3D sculpture mesh silently while user is on the style step
-  useEffect(() => {
-    if (current.screen !== 'style') return;
-    const isFemale = d.bodyForm === 'Weiblich';
-    void import('../../../shared/atlas/atlasRenderer')
-      .then(({ preloadAtlasBuffer }) => preloadAtlasBuffer(isFemale))
-      .catch(() => {
-        /* ignore */
-      });
-  }, [current.screen, d.bodyForm]);
-
   const patch = (updates: Partial<OnboardingDraft>) => {
     setDrafts((prev) => {
       const curr = prev[current.kind];
@@ -590,6 +615,7 @@ export const OnboardingFlow: React.FC<OnboardingFlowProps> = ({
     try {
       const preview = evaluateDraft(d);
       if (!previewMode) {
+        onKeepOpen?.();
         await commitOnboardingPlan(d);
         clearSavedDrafts();
         haptics.weightLock();
@@ -677,6 +703,7 @@ export const OnboardingFlow: React.FC<OnboardingFlowProps> = ({
     setErrorMsg(null);
     try {
       const text = await file.text();
+      onKeepOpen?.();
       await importFullBackup(text);
       clearSavedDrafts();
       setBackupStatus(
@@ -723,20 +750,18 @@ export const OnboardingFlow: React.FC<OnboardingFlowProps> = ({
 
   const isCompactScreen = current.screen === 'style' || current.screen === 'welcome';
 
-  if (current.screen === 'reveal') {
-    return (
-      <OnboardingRevealOverlay
-        female={d.bodyForm === 'Weiblich'}
-        isEn={isEn}
-        onDone={() => {
-          setHistory((prev) => {
-            const withoutReveal = prev.filter((p) => p.screen !== 'reveal');
-            return [...withoutReveal, { screen: 'welcome', kind: current.kind }];
-          });
-        }}
-      />
-    );
-  }
+  const revealStage = current.screen === 'style' || current.screen === 'reveal' ? (
+    <OnboardingRevealOverlay
+      key="onboarding-atlas-stage"
+      female={d.bodyForm === 'Weiblich'}
+      active={current.screen === 'reveal'}
+      isEn={isEn}
+      onDone={() => {
+        setHistory((prev) => [...prev.filter((p) => p.screen !== 'reveal'), { screen: 'welcome', kind: current.kind }]);
+      }}
+    />
+  ) : null;
+  if (current.screen === 'reveal') return <>{revealStage}</>;
 
   if (handoff) {
     const isPreparing = handoff.beat === 'preparing';
@@ -790,6 +815,8 @@ export const OnboardingFlow: React.FC<OnboardingFlowProps> = ({
   }
 
   return (
+    <>
+    {revealStage}
     <div
       className={`min-h-[100dvh] px-4 pt-safe max-w-md mx-auto flex flex-col ${
         isCompactScreen
@@ -1252,14 +1279,10 @@ export const OnboardingFlow: React.FC<OnboardingFlowProps> = ({
                   ? (TEMPLATES_EN[kind]?.[1] ?? templates[kind][1])
                   : templates[kind][1];
                 const lvlLabel = isEn ? (LEVEL_EN[plan.level] ?? plan.level) : plan.level;
-                const timeText =
-                  kind === 'split'
-                    ? isEn
-                      ? '45–85 min'
-                      : '45–85 Min.'
-                    : isEn
-                      ? plan.units[0].time.replace('Min.', 'min')
-                      : plan.units[0].time;
+                const times = plan.units.map(unit => unit.estimatedMinutes);
+                const minTime = Math.min(...times);
+                const maxTime = Math.max(...times);
+                const timeText = `${minTime === maxTime ? minTime : `${minTime}–${maxTime}`} ${isEn ? 'min' : 'Min.'}`;
                 return (
                   <section
                     key={kind}
@@ -1448,6 +1471,7 @@ export const OnboardingFlow: React.FC<OnboardingFlowProps> = ({
         />
       )}
     </div>
+    </>
   );
 };
 
@@ -1600,9 +1624,7 @@ function WeekdayPicker({
               : note.title}{' '}
             ·{' '}
           </strong>
-          {isEn
-            ? 'Make sure overlapping muscle groups get enough recovery between sessions.'
-            : note.body}
+          {isEn ? note.bodyEn : note.body}
         </div>
       )}
 
@@ -2579,7 +2601,6 @@ function ResultStep({
   const issue = translateIssue(rawIssue, isEn);
   const guided = d.kind === 'guided';
   const free = d.kind === 'free';
-  const unit = plan.units[0];
   const sessionMinutes = plan.units.map((entry) => entry.estimatedMinutes);
   const shortest = Math.min(...sessionMinutes);
   const longest = Math.max(...sessionMinutes);
@@ -2619,13 +2640,8 @@ function ResultStep({
         </h1>
         <p className="text-[14px] text-ink-secondary">
           {plan.days.length}× {isEn ? 'per week' : 'pro Woche'} ·{' '}
-          {guided ? `~${timeRange} ${isEn ? 'min' : 'Min.'}` : d.kind === 'split'
-            ? isEn
-              ? '~45–85 min'
-              : 'ca. 45–85 Min.'
-            : isEn
-              ? unit.time.replace('Min.', 'min')
-              : unit.time}
+          {`~${timeRange} ${isEn ? 'min' : 'Min.'}`}
+
         </p>
       </div>
 
@@ -2635,6 +2651,9 @@ function ResultStep({
             ? `${plan.units.length} days · ${isHomeTraining(d) ? 'Home' : 'Gym'} · ${goalShort}`
             : `${plan.units.length} Tage · ${isHomeTraining(d) ? 'Zuhause' : 'Studio'} · ${goalShort}`}
         </p>
+      )}
+      {guided && plan.level === 'Einstieg' && d.duration >= 45 && shortest <= d.duration - 10 && (
+        <p className="text-[12px] leading-relaxed text-ink-secondary px-1">{isEn ? 'Starter volume is deliberately moderate. Allow the extra time for technique and full rest periods.' : 'Zum Einstieg ist der Umfang bewusst moderat. Nutze die zusätzliche Zeit für Technik und vollständige Pausen.'}</p>
       )}
       {guided && isHomeTraining(d) && !d.kit.some((key) => ['dumbbells', 'bands', 'pullup', 'barbell'].includes(key)) && (
         <p className="text-[12px] text-ink-secondary px-1">{isEn ? 'Back exercises use unloaded movements. A band or pull-up bar expands your pulling options.' : 'Rückenübungen erfolgen ohne Zusatzlast. Ein Band oder eine Klimmzugstange erweitert deine Zugmöglichkeiten.'}</p>
@@ -2726,9 +2745,7 @@ function ResultStep({
                 : 'Back-to-back days'
               : caution.title}
           </strong>
-          {isEn
-            ? 'Watch your recovery between consecutive training days.'
-            : caution.body}
+          {isEn ? caution.bodyEn : caution.body}
         </div>
       )}
 

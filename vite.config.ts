@@ -19,8 +19,8 @@ export default defineConfig({
         skipWaiting: true,
       },
       manifest: {
-        name: 'Training',
-        short_name: 'Training',
+        name: 'OMUS',
+        short_name: 'OMUS',
         description: 'Dein persönliches Offline-First Gym-Logbuch',
         theme_color: '#161618',
         background_color: '#08090c',

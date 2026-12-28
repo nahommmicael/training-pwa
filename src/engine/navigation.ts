@@ -1,5 +1,6 @@
 import { createContext, useContext, useLayoutEffect, useState } from 'react';
 import { haptics } from './haptics';
+import type { AppTab } from '../components/layout/BottomTabBar';
 
 // Lifetime is one mounted app/profile. Keep only scalar UI state, never DOM or renderer references.
 type Selection = string | number | boolean | null;
@@ -14,6 +15,15 @@ export class TabMemory {
     return this.read<number>('scroll:' + tab, 0);
   }
 }
+export type OnboardingMode = 'closed' | 'initial' | 'manual' | 'preview';
+
+export function onboardingLanding(mode: OnboardingMode, currentTab: AppTab, hasActiveWorkout: boolean, memory: TabMemory) {
+  if (mode === 'preview') return { tab: currentTab, resetWorkoutView: false, minimizeWorkout: false };
+  memory.save('scroll:training', 0);
+  memory.save('scroll:onboarding', 0);
+  return { tab: 'training' as const, resetWorkoutView: true, minimizeWorkout: hasActiveWorkout };
+}
+
 export const TabContext = createContext<TabMemory | null>(null);
 
 export function useTabValue<T extends Selection>(key: string, initial: T) {

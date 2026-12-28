@@ -1,5 +1,6 @@
 import { Capacitor } from '@capacitor/core';
 import { LocalNotifications } from '@capacitor/local-notifications';
+import type { NotificationPermission } from './notificationAccess';
 import { StatusBar, Style } from '@capacitor/status-bar';
 export {
   beginHapticSelection,
@@ -36,27 +37,44 @@ export async function configureNativeStatusBar(): Promise<void> {
   }
 }
 
-export async function ensureNotificationPermission(): Promise<boolean> {
-  if (!Capacitor.isNativePlatform()) return false;
+export async function readNotificationPermission(): Promise<NotificationPermission> {
+  if (!isNativeIos()) return 'unavailable';
   try {
-    const current = await LocalNotifications.checkPermissions();
-    if (current.display === 'granted') return true;
-    const requested = await LocalNotifications.requestPermissions();
-    return requested.display === 'granted';
-  } catch {
-    return false;
-  }
+    const { display } = await LocalNotifications.checkPermissions();
+    if (display === 'granted' || display === 'denied') return display;
+    return 'prompt';
+  } catch { return 'unknown'; }
 }
 
-export async function cancelRestTimerNotification(): Promise<void> {
-  if (!Capacitor.isNativePlatform()) return;
-  try {
-    await LocalNotifications.cancel({
-      notifications: [{ id: REST_TIMER_NOTIFICATION_ID }],
-    });
-  } catch {
-    // Ignore cancellation failures
+let permissionRequest: Promise<boolean> | undefined;
+/** Call exclusively from an explicit user action, never from scheduling. */
+export function ensureNotificationPermission(): Promise<boolean> {
+  if (!permissionRequest) {
+    permissionRequest = (async () => {
+      const permission = await readNotificationPermission();
+      if (permission === 'granted') return true;
+      if (permission !== 'prompt') return false;
+      try { return (await LocalNotifications.requestPermissions()).display === 'granted'; }
+      catch { return false; }
+    })().finally(() => { permissionRequest = undefined; });
   }
+  return permissionRequest;
+}
+
+let restNotificationGeneration = 0;
+let restNotificationQueue: Promise<void> = Promise.resolve();
+async function cancelPendingRestNotification(): Promise<void> {
+  if (!Capacitor.isNativePlatform()) return;
+  try { await LocalNotifications.cancel({ notifications: [{ id: REST_TIMER_NOTIFICATION_ID }] }); }
+  catch { /* Cancellation may be unavailable on web or during app suspension. */ }
+}
+
+export function cancelRestTimerNotification(): Promise<void> {
+  const generation = ++restNotificationGeneration;
+  restNotificationQueue = restNotificationQueue.catch(() => {}).then(async () => {
+    if (generation === restNotificationGeneration) await cancelPendingRestNotification();
+  });
+  return restNotificationQueue;
 }
 
 async function ensureRestTimerActionType(language: 'de' | 'en'): Promise<void> {
@@ -104,7 +122,7 @@ export async function registerRestTimerActionListener(
   }
 }
 
-export async function scheduleRestTimerNotification(params: {
+export function scheduleRestTimerNotification(params: {
   endsAt: number;
   exerciseName: string;
   nextSetNumber?: number;
@@ -112,62 +130,68 @@ export async function scheduleRestTimerNotification(params: {
   language?: 'de' | 'en';
   soundEnabled?: boolean;
 }): Promise<void> {
-  if (!Capacitor.isNativePlatform()) return;
-  const {
-    endsAt,
-    exerciseName,
-    nextSetNumber,
-    totalSets,
-    language = 'de',
-    soundEnabled = true,
-  } = params;
+  if (!Capacitor.isNativePlatform()) return Promise.resolve();
+  const generation = ++restNotificationGeneration;
+  restNotificationQueue = restNotificationQueue.catch(() => {}).then(async () => {
+    if (generation !== restNotificationGeneration) return;
+    const {
+      endsAt,
+      exerciseName,
+      nextSetNumber,
+      totalSets,
+      language = 'de',
+      soundEnabled = true,
+    } = params;
 
-  await cancelRestTimerNotification();
-  if (endsAt <= Date.now() + 1500) return;
+    await cancelPendingRestNotification();
+    if (endsAt <= Date.now() + 1500 || generation !== restNotificationGeneration) return;
 
-  const granted = await ensureNotificationPermission();
-  if (!granted) return;
+    // Scheduling is passive: only an explicit soft ask/settings action may use the OS prompt.
+    if (await readNotificationPermission() !== 'granted' || generation !== restNotificationGeneration) return;
 
-  await ensureRestTimerActionType(language);
+    await ensureRestTimerActionType(language);
+    if (generation !== restNotificationGeneration || endsAt <= Date.now() + 500) return;
 
-  const isEn = language === 'en';
-  const cleanName = exerciseName.trim();
-  const hasSetContext =
-    typeof nextSetNumber === 'number' &&
-    typeof totalSets === 'number' &&
-    nextSetNumber >= 1 &&
-    totalSets >= nextSetNumber;
-  const title = hasSetContext
-    ? isEn
-      ? `Next up: Set ${nextSetNumber} of ${totalSets}`
-      : `Bereit für Satz ${nextSetNumber} von ${totalSets}`
-    : isEn
-      ? 'Ready for the next set'
-      : 'Bereit für den nächsten Satz';
-  const body = cleanName
-    ? isEn
-      ? `${cleanName} · Rest complete, keep your rhythm.`
-      : `${cleanName} · Pause vorbei, weiter im Rhythmus.`
-    : isEn
-      ? 'Rest complete. Keep your rhythm.'
-      : 'Pause vorbei, weiter im Rhythmus.';
+    const isEn = language === 'en';
+    const cleanName = exerciseName.trim();
+    const hasSetContext =
+      typeof nextSetNumber === 'number' &&
+      typeof totalSets === 'number' &&
+      nextSetNumber >= 1 &&
+      totalSets >= nextSetNumber;
+    const title = hasSetContext
+      ? isEn
+        ? `Next up: Set ${nextSetNumber} of ${totalSets}`
+        : `Bereit für Satz ${nextSetNumber} von ${totalSets}`
+      : isEn
+        ? 'Ready for the next set'
+        : 'Bereit für den nächsten Satz';
+    const body = cleanName
+      ? isEn
+        ? `${cleanName} · Rest complete, keep your rhythm.`
+        : `${cleanName} · Pause vorbei, weiter im Rhythmus.`
+      : isEn
+        ? 'Rest complete. Keep your rhythm.'
+        : 'Pause vorbei, weiter im Rhythmus.';
 
-  try {
-    await LocalNotifications.schedule({
-      notifications: [
-        {
-          id: REST_TIMER_NOTIFICATION_ID,
-          title,
-          body,
-          schedule: { at: new Date(endsAt), allowWhileIdle: true },
-          sound: soundEnabled ? 'rest_chime.wav' : undefined,
-          // TODO(paid-dev): timeSensitive
-          interruptionLevel: 'active',
-          actionTypeId: REST_TIMER_ACTION_TYPE_ID,
-        },
-      ],
-    });
-  } catch {
-    // Ignore scheduling failures gracefully
-  }
+    try {
+      await LocalNotifications.schedule({
+        notifications: [
+          {
+            id: REST_TIMER_NOTIFICATION_ID,
+            title,
+            body,
+            schedule: { at: new Date(endsAt), allowWhileIdle: true },
+            sound: soundEnabled ? 'rest_chime.wav' : undefined,
+            // TODO(paid-dev): timeSensitive
+            interruptionLevel: 'active',
+            actionTypeId: REST_TIMER_ACTION_TYPE_ID,
+          },
+        ],
+      });
+    } catch {
+      // Ignore scheduling failures gracefully
+    }
+  });
+  return restNotificationQueue;
 }

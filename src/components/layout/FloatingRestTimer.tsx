@@ -4,9 +4,12 @@ import type { RestTimerState } from '../../types/training';
 import { playTimerChime, unlockAudio } from '../../engine/hardware';
 import { haptics } from '../../engine/nativeBridge';
 import { useI18n } from '../../i18n';
+import { RestNotificationSoftAsk } from '../ui/NotificationAccessCard';
+import type { NotificationAccessController } from '../../engine/useNotificationAccess';
 
 interface FloatingRestTimerProps {
   timer: RestTimerState | null;
+  notificationAccess?: NotificationAccessController;
   soundEnabled: boolean;
   soundVolume: number;
   compactBottom?: boolean;
@@ -17,6 +20,7 @@ interface FloatingRestTimerProps {
 
 export const FloatingRestTimer: React.FC<FloatingRestTimerProps> = ({
   timer,
+  notificationAccess,
   soundEnabled,
   soundVolume,
   compactBottom = false,
@@ -24,11 +28,10 @@ export const FloatingRestTimer: React.FC<FloatingRestTimerProps> = ({
   onDismiss,
   onToggleSound,
 }) => {
-  const { m } = useI18n();
+  const { m, language } = useI18n();
   const [remainingSec, setRemainingSec] = useState(0);
   const renderedSecond = useRef(-1);
   const countdownRing = useRef<SVGCircleElement>(null);
-  const chimedEndsAtRef = useRef<number | null>(null);
 
   useEffect(() => {
     if (!timer) {
@@ -52,11 +55,6 @@ export const FloatingRestTimer: React.FC<FloatingRestTimerProps> = ({
         const ratio = Math.min(1, remMs / Math.max(1000, timer.durationSec * 1000));
         ring.style.strokeDashoffset = String(length * (1 - ratio));
       }
-      if (remMs === 0 && chimedEndsAtRef.current !== timer.endsAt) {
-        chimedEndsAtRef.current = timer.endsAt;
-        playTimerChime(soundEnabled, soundVolume);
-        if (Date.now() - timer.endsAt <= 1000) haptics.restTimerDone();
-      }
       if (remMs > 0) {
         frameId = window.requestAnimationFrame(update);
       }
@@ -78,7 +76,7 @@ export const FloatingRestTimer: React.FC<FloatingRestTimerProps> = ({
       window.cancelAnimationFrame(frameId);
       document.removeEventListener('visibilitychange', onVisibility);
     };
-  }, [timer, soundEnabled, soundVolume]);
+  }, [timer]);
 
 
   useEffect(() => {
@@ -106,16 +104,16 @@ export const FloatingRestTimer: React.FC<FloatingRestTimerProps> = ({
 
   return (
     <div
-      className={`fixed left-0 right-0 z-40 px-3 pointer-events-none transition-[bottom] duration-200 ${
+      className={`fixed left-0 right-0 z-40 px-3 pointer-events-none transition-[bottom] duration-200 motion-reduce:transition-none ${
         compactBottom
           ? 'bottom-[max(14px,var(--safe-bottom))]'
           : 'bottom-[calc(70px+var(--safe-bottom))]'
       }`}
     >
       <div
-        className={`pointer-events-auto mx-auto max-w-md rounded-[22px] overflow-hidden animate-timer-in transition-colors frosted-bar border shadow-[0_14px_38px_rgba(0,0,0,0.68),inset_0_1px_0_rgba(255,255,255,0.12)] ${
+        className={`pointer-events-auto mx-auto max-w-md rounded-[22px] overflow-hidden animate-timer-in transition-colors motion-reduce:animate-none motion-reduce:transition-none frosted-bar border shadow-[0_14px_38px_rgba(0,0,0,0.68),inset_0_1px_0_rgba(255,255,255,0.12)] ${
           isDone
-            ? 'bg-[#102416]/90 border-accent-green/30 animate-timer-done'
+            ? 'bg-[#102416]/90 border-accent-green/30 animate-timer-done motion-reduce:animate-none'
             : 'border-white/[0.11]'
         }`}
       >
@@ -127,7 +125,7 @@ export const FloatingRestTimer: React.FC<FloatingRestTimerProps> = ({
               style={{ width: ringSize, height: ringSize }}
             >
               {isDone ? (
-                <div className="flex h-9 w-9 items-center justify-center rounded-full bg-accent-green/20 text-accent-green animate-check-pop">
+                <div className="flex h-9 w-9 items-center justify-center rounded-full bg-accent-green/20 text-accent-green animate-check-pop motion-reduce:animate-none">
                   <Check className="h-4 w-4" strokeWidth={2.5} />
                 </div>
               ) : (
@@ -246,6 +244,7 @@ export const FloatingRestTimer: React.FC<FloatingRestTimerProps> = ({
             </button>
           </div>
         </div>
+        {!isDone && notificationAccess && <RestNotificationSoftAsk access={notificationAccess} lang={language} />}
       </div>
     </div>
   );
