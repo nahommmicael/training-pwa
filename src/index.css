@@ -838,3 +838,26 @@ button {
   .omus-launch { animation: omus-reveal 100ms 60ms linear forwards }
   .omus-launch span, .omus-handoff { animation: none }
 }
+
+button, [role="button"], summary { -webkit-tap-highlight-color: transparent; }
+button:focus:not(:focus-visible) { outline: none; }
+button:focus-visible { outline: 2px solid var(--app-action); outline-offset: 2px; }
+:is([data-stone="beige"], [data-stone="rose"]) .app-stone-bg::before {
+  z-index: 1;
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(to bottom, rgb(0 0 0 / 16%), transparent 34%);
+  pointer-events: none;
+}
+
+.omus-settings-group > :not(:first-child) {
+  padding-block: 12px;
+  min-height: 48px;
+  background: transparent;
+  border-radius: 0;
+  padding-inline: 0;
+  box-shadow: none;
+}
+.omus-settings-group > :nth-child(n+3) { border-top: 1px solid rgb(255 255 255 / 7%); }
+.omus-settings-group > :last-child { padding-bottom: 0; }

@@ -7,6 +7,7 @@ final class LocalBackupPlugin: CAPPlugin, CAPBridgedPlugin {
     let jsName = "LocalBackup"
     let pluginMethods: [CAPPluginMethod] = [
         CAPPluginMethod(name: "writeSnapshot", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "deleteSnapshot", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "readSnapshot", returnType: CAPPluginReturnPromise)
     ]
     private let queue = DispatchQueue(label: "training.local-backup", qos: .utility)
@@ -31,6 +32,19 @@ final class LocalBackupPlugin: CAPPlugin, CAPBridgedPlugin {
                 try data.write(to: self.snapshotURL(), options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
                 call.resolve()
             } catch { call.reject("Could not write backup", nil, error) }
+        }
+    }
+
+    @objc func deleteSnapshot(_ call: CAPPluginCall) {
+        queue.async {
+            do {
+                try FileManager.default.removeItem(at: self.snapshotURL())
+                call.resolve()
+            } catch CocoaError.fileNoSuchFile {
+                call.resolve()
+            } catch {
+                call.reject("Could not remove local backup", nil, error)
+            }
         }
     }
 

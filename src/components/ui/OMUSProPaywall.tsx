@@ -177,6 +177,14 @@ export function OMUSProPaywall({ templates, workouts }: { templates: WorkoutTemp
           {privacyURL ? <a href={privacyURL} onClick={event => { event.preventDefault(); void openLink(privacyURL); }} className="min-h-11 inline-flex items-center text-[12px] text-ink-secondary underline underline-offset-2">{en ? 'Privacy Policy' : 'Datenschutz'}</a> : <button type="button" className="min-h-11 text-[12px] text-ink-secondary underline underline-offset-2" onClick={() => setShowPrivacy(true)}>{en ? 'Privacy Policy' : 'Datenschutz'}</button>}
           {termsURL && <a href={termsURL} onClick={event => { event.preventDefault(); void openLink(termsURL); }} className="min-h-11 inline-flex items-center text-[12px] text-ink-secondary underline underline-offset-2">{en ? 'Terms of Use' : 'Nutzungsbedingungen'}</a>}
         </div>
+        {PRO_DEBUG_ENABLED && <div className="flex flex-wrap justify-center gap-x-4 text-xs text-ink-secondary">
+          <button type="button" className="min-h-11" onClick={() => { pro.setOverride('pro'); close(); }}>
+            {en ? 'Dev · Continue with Pro' : 'Dev · Mit Pro fortfahren'}
+          </button>
+          <button type="button" className="min-h-11" onClick={() => { pro.setOverride('free'); close(); }}>
+            {en ? 'Dev · Read only' : 'Dev · Lesemodus'}
+          </button>
+        </div>}
         {linkError && <p role="status" className="text-[12px] text-ink-secondary">{en ? 'The link could not be opened.' : 'Der Link konnte nicht geöffnet werden.'}</p>}
       </div>}
     </ModalSheet>

@@ -143,10 +143,11 @@ vec3 applyPrestigeFinish(
   float activeTier,
   float heatDamp,
   float veinIntensity,
-  float goldPulse,
+  float targetTier,
+  float tierPulse,
   float rimMask
 ) {
-  if (activeTier <= 0.5 && goldPulse <= 0.0) return surface;
+  if (activeTier <= 0.5 && tierPulse <= 0.0) return surface;
 
   // 1. Progressive stone refinement: matte raw basalt -> deeper, richer satin obsidian
   float tierDepth = smoothstep(0.8, 4.0, activeTier) * heatDamp;
@@ -223,8 +224,8 @@ vec3 applyPrestigeFinish(
   float baseLip = recessedLip * min(veinGain, 1.0);
 
   // Per-tier calibration at default veinIntensity = 0.35:
-  // Jade 65%, Bronze 65%, Silber 50%, Gold 50%
-  float sJade = 0.65 / 0.35;
+  // Jade 50%, Bronze 65%, Silber 50%, Gold 50%
+  float sJade = 0.50 / 0.35;
   float sBronze = 0.65 / 0.35;
   float sSilver = 0.50 / 0.35;
   float sGold = 0.50 / 0.35;
@@ -233,12 +234,12 @@ vec3 applyPrestigeFinish(
   float w1 = smoothstep(0.5, 1.0, activeTier) * (1.0 - smoothstep(1.5, 2.0, activeTier));
   float vMask1 = clamp(crackMask * veinGain * sJade, 0.0, 1.0);
   float vLip1 = clamp(baseLip * sJade, 0.0, 1.0);
-  vec3 jadeBright = vec3(0.46, 0.80, 0.69);
-  vec3 jadeDeep = vec3(0.18, 0.44, 0.37);
+  vec3 jadeBright = vec3(0.47, 0.71, 0.63);
+  vec3 jadeDeep = vec3(0.21, 0.39, 0.34);
   surface = mix(surface, surface * 0.68, vLip1 * 0.42 * w1 * veinDamp);
   vec3 jadeVein = mix(jadeDeep, jadeBright, clamp(0.28 + glint * 0.72, 0.0, 1.0)) * veinTone;
   surface = mix(surface, jadeVein, clamp(vMask1 * (0.48 + 0.30 * clamp(glint, 0.0, 1.0)), 0.0, 1.0) * w1 * veinDamp);
-  surface += jadeBright * vMask1 * (0.08 + 0.22 * glint) * w1 * veinDamp;
+  surface += jadeBright * vMask1 * (0.06 + 0.16 * glint) * w1 * veinDamp;
   surface += jadeBright * (
     pow(max(0.0, stoneFine), 6.0) * keyWrap * 0.045 * heatDamp +
     sharpRim * 0.10 * heatDamp +
@@ -282,9 +283,11 @@ vec3 applyPrestigeFinish(
   surface += goldBright * (sharpRim * 0.16 + backRim * 0.075 + specKey * 0.07 + pedestalBounce * 0.46) * w4 * heatDamp;
 
   // Illuminate only the existing mineral veins. No height-dependent band or extra noise pass.
-  float pulseMask = clamp(crackMask * 2.8, 0.0, 1.0) * goldPulse;
-  surface = mix(surface, vec3(1.0, 0.72, 0.28) * 1.35, pulseMask * 0.88);
-  surface += vec3(1.0, 0.78, 0.34) * pulseMask * 0.55;
+  float pulseMask = clamp(crackMask * 2.8, 0.0, 1.0) * tierPulse;
+  vec3 pulseMineral = targetTier > 3.5 ? goldBright : targetTier > 2.5 ? silverBright :
+                      targetTier > 1.5 ? bronzeBright : targetTier > 0.5 ? jadeBright : vec3(0.55);
+  surface = mix(surface, pulseMineral * 1.35, pulseMask * 0.88);
+  surface += pulseMineral * pulseMask * 0.55;
 
   return surface;
 }
@@ -699,7 +702,7 @@ export function renderTierUpgradeReveal(
   surface = applyPrestigeFinish(
     surface, vObjPos, grainN, keyDir, rimDir,
     stoneFine, keyWrap, facing, fresnel, roughSpec, backRim,
-    activeTier, 1.0, 0.25, pulse, 1.0
+    activeTier, 1.0, 0.25, prestige, pulse, 1.0
   );
 
   surface = surface / (1.0 + surface * 0.24);
@@ -954,7 +957,7 @@ export function renderAtlas(
   surface = applyPrestigeFinish(
     surface, vObjPos, grainN, keyDir, rimDir,
     stoneFine, keyWrap, facing, mix(fresnel, fresnel * 0.38, isStudio), roughSpec, backRim,
-    activeTier, heatDamp, effectiveVein, pulse, prestigeRimMask
+    activeTier, heatDamp, effectiveVein, prestige, pulse, prestigeRimMask
   );
 
   // Soft contrast curve on the dark basalt base (keeps sculpted stone identical)

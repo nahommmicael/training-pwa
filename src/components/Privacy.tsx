@@ -1,3 +1,4 @@
+import { eraseLocalData, erasePending, requestErasure } from '../db/eraseLocalData';
 import { keepPrivacyVisible } from '../engine/releaseAccess';
 import { createContext, useContext, useEffect, useState, type ReactNode } from 'react';
 import { LocalNotifications } from '@capacitor/local-notifications';
@@ -52,6 +53,24 @@ function storedDecision() {
 
 // Mount data initialization, live queries and automatic imports only after explicit consent.
 export function PrivacyGate({ children }: { children: ReactNode }) {
+  // A fresh document stops all app writers before deleting snapshots and local tables.
+  return erasePending() ? <ErasureScreen /> : <ConsentGate>{children}</ConsentGate>;
+}
+
+function ErasureScreen() {
+  const [failed, setFailed] = useState(false);
+  const en = storedDecision()?.language === 'en';
+  useEffect(() => {
+    void stopLocalServices().then(eraseLocalData).then(() => location.reload()).catch(() => setFailed(true));
+  }, []);
+  return <main className="grid place-items-center h-[100dvh] px-5 pt-safe pb-safe">
+    {failed ? <button className={action} onClick={() => location.reload()}>
+      {en ? 'Deletion incomplete · Retry' : 'Löschung unvollständig · Erneut versuchen'}
+    </button> : <p role="status">{en ? 'Deleting local data…' : 'Lokale Daten werden gelöscht …'}</p>}
+  </main>;
+}
+
+function ConsentGate({ children }: { children: ReactNode }) {
   const [transitioning, setTransitioning] = useState(false);
   const [ready, setReady] = useState(false);
   const [record, setRecord] = useState(storedDecision);
@@ -205,10 +224,11 @@ export function PrivacySettings() {
   const { language, locale } = useI18n();
   const [open, setOpen] = useState(false);
   const en = language === 'en';
+  const [erase, setErase] = useState(false);
+  const [failed, setFailed] = useState(false);
   const title = en ? 'Data & consent' : 'Daten & Einwilligung';
-  return <section className="rounded-2xl bg-black/40 px-3.5 py-3 space-y-2.5">
-    <h3 className="text-[15px] font-semibold text-white">{en ? 'Privacy & legal' : 'Datenschutz & Rechtliches'}</h3>
-    <HealthControl />
+  return <section className="apple-surface rounded-[24px] p-4 omus-settings-group">
+    <h3 className="text-[17px] font-semibold text-white">{en ? 'Privacy & legal' : 'Datenschutz & Rechtliches'}</h3>
     {consent && <>
       <button type="button" className={action + ' w-full text-left flex items-center justify-between'} aria-haspopup="dialog"
         onClick={() => setOpen(true)}>{title}<ChevronRight size={16}/></button>
@@ -224,5 +244,18 @@ export function PrivacySettings() {
       </ModalSheet>
     </>}
     <LegalLinks />
+    <button type="button" className="text-accent-red w-full text-left min-h-12 text-sm font-medium" onClick={() => setErase(true)}>
+      {en ? 'Delete all data' : 'Alle Daten löschen'}
+    </button>
+    <ModalSheet open={erase} onClose={() => setErase(false)} title={en ? 'Delete all local data?' : 'Alle lokalen Daten löschen?'}>
+      <div className="space-y-3 pb-3">
+        <p className={muted}>{en ? 'This permanently deletes workouts, plans, measurements, settings and the automatic local backup. Your Apple subscription, Health entries and exported files are separate.' : 'Trainings, Pläne, Messwerte, Einstellungen und die automatische lokale Sicherung werden dauerhaft gelöscht. Dein Apple-Abo, Health-Einträge und exportierte Dateien bleiben bestehen.'}</p>
+        {failed && <p role="alert">{en ? 'Could not start deletion.' : 'Löschung konnte nicht gestartet werden.'}</p>}
+        <button type="button" className="w-full min-h-12 rounded-full bg-[#a93636] font-semibold" onClick={() => {
+          try { requestErasure(); } catch { setFailed(true); }
+        }}>{en ? 'Delete permanently' : 'Endgültig löschen'}</button>
+        <button type="button" className="w-full min-h-11" onClick={() => setErase(false)}>{en ? 'Cancel' : 'Abbrechen'}</button>
+      </div>
+    </ModalSheet>
   </section>;
 }

@@ -4,7 +4,7 @@ import { AppIconPicker } from '../ui/AppIconPicker';
 import { OMUSProSettings, OMUSProDebug } from '../ui/OMUSProPaywall';
 import { useTabValue } from '../../engine/navigation';
 import { commitWorkoutCsv } from '../../db/csvImport';
-import { PrivacySettings } from '../Privacy';
+import { HealthControl, PrivacySettings } from '../Privacy';
 import { CsvReview } from '../CsvReview';
 import { CLOUD_ACCOUNT_UI_ENABLED } from '../../config/releaseFlags';
 import { toCanonicalWeight } from '../../engine/weightUnits';
@@ -1018,18 +1018,11 @@ export const PlanAndDataView: React.FC<PlanAndDataViewProps> = ({
       {/* ——— EINSTELLUNGEN & DATEN ——— */}
       {section === 'settings' && (
       <>
-      {onOpenLook && <StoneLookRow stone={stone} onOpen={onOpenLook} />}
-
       <OMUSProSettings lang={language} />
-      <AppIconPicker en={language === 'en'} />
-      {import.meta.env.DEV && !PREVIEW_SANDBOX_ENABLED && <OMUSProDebug lang={language} />}
-
-      {/* Audio, Language & Backup Settings */}
-      <section className="apple-surface rounded-[24px] p-4 space-y-3 cascade-3">
-        <h2 className="text-[17px] font-semibold text-white">
-          {m.settings.sectionTitle}
-        </h2>
-
+      <section className="apple-surface rounded-[24px] p-4 omus-settings-group">
+        <h2 className="text-[17px] font-semibold text-white">{language === 'en' ? 'Appearance & profile' : 'Darstellung & Profil'}</h2>
+        {onOpenLook && <StoneLookRow stone={stone} onOpen={onOpenLook} />}
+        <AppIconPicker en={language === 'en'} />
         {CLOUD_ACCOUNT_UI_ENABLED && <CloudAccountSection onStatus={setStatusMessage} />}
 
         <div className="rounded-2xl bg-black/40 px-3.5 py-2.5 flex items-center justify-between gap-2">
@@ -1145,6 +1138,270 @@ export const PlanAndDataView: React.FC<PlanAndDataViewProps> = ({
           </div>
         )}
 
+      </section>
+
+      <section className="apple-surface rounded-[24px] p-4 omus-settings-group">
+        <h2 className="text-[17px] font-semibold text-white">{language === 'en' ? 'Training & health' : 'Training & Gesundheit'}</h2>
+        <HealthControl />
+        <SupplementRoutine placement="settings" lang={language} />
+        {notificationAccess && <NotificationSettingsRow access={notificationAccess} lang={language} />}
+        {trainingReminders && <TrainingReminderSettings controller={trainingReminders} lang={language} />}
+
+        <div className="rounded-2xl bg-black/40 px-3.5 py-3 space-y-2.5">
+          <div>
+            <p className="text-[14px] font-medium text-white">
+              {language === 'en' ? 'Preferred free days' : 'Bevorzugt freie Tage'}
+            </p>
+            <p className="text-[11px] text-ink-secondary">
+              {language === 'en'
+                ? 'Skipped when shifting & balancing if possible'
+                : 'Beim Verschieben & Ausbalancieren möglichst ausgespart'}
+            </p>
+          </div>
+          <PreferredFreeDaysPicker
+            value={settings.preferredFreeWeekdays}
+            isEn={language === 'en'}
+            hint={
+              language === 'en'
+                ? 'Kept free when shifting or balancing whenever possible.'
+                : 'Werden beim Verschieben und Ausbalancieren möglichst freigehalten.'
+            }
+            onChange={(next) => {
+              void db.settings.update('app', { preferredFreeWeekdays: next });
+              void mirrorScheduleStateToActivePlan({ preferredFreeWeekdays: next });
+              markLocalStateDirty();
+            }}
+          />
+        </div>
+
+        <div className="rounded-2xl bg-black/40 px-3.5 py-3 space-y-2.5">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <Volume2 className="h-4 w-4 text-ink-secondary shrink-0" />
+              <div className="min-w-0">
+                <p className="text-[14px] font-medium text-white">
+                  {language === 'en'
+                    ? 'Rest chime (Spotify-safe)'
+                    : 'Pausen-Signalton (Spotify-sicher)'}
+                </p>
+                <p className="text-[11px] text-ink-secondary">
+                  {language === 'en'
+                    ? 'Clean chime over music · iPhone silent switch must be off'
+                    : 'Klarer Dreiklang über Musik · iPhone-Stummmodus (Glocke) muss aus sein'}
+                </p>
+              </div>
+            </div>
+            <div className="flex items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() => {
+                  unlockAudio();
+                  playTimerChime(true, settings.soundVolume ?? 0.45);
+                }}
+                className="rounded-full bg-white/[0.1] px-2.5 py-1 text-[12px] font-medium text-white active:bg-white/[0.18]"
+              >
+                Test
+              </button>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={settings.soundEnabled}
+                aria-label={language === 'en' ? 'Toggle rest chime' : 'Pausen-Signalton umschalten'}
+                onClick={() => {
+                  unlockAudio();
+                  haptics.detent();
+                  void db.settings.update('app', {
+                    soundEnabled: !settings.soundEnabled,
+                  });
+                }}
+                className={`flex h-6 w-10 items-center rounded-full p-0.5 transition-colors ${
+                  settings.soundEnabled
+                    ? 'bg-accent-green justify-end'
+                    : 'bg-surface-3 justify-start'
+                }`}
+              >
+                <div className="h-5 w-5 rounded-full bg-white shadow" />
+              </button>
+            </div>
+          </div>
+
+          {settings.soundEnabled && (
+            <div className="flex items-center gap-2.5 pt-1 border-t border-white/[0.06]">
+              <span className="text-[11px] font-medium text-ink-secondary shrink-0">
+                {m.settings.timerVolume}
+              </span>
+              <input
+                type="range"
+                min={10}
+                max={100}
+                step={5}
+                value={Math.round((settings.soundVolume ?? 0.45) * 100)}
+                onChange={(e) => {
+                  const pct = Number(e.target.value);
+                  void db.settings.update('app', {
+                    soundVolume: Math.round(pct) / 100,
+                  });
+                }}
+                onPointerUp={() => {
+                  unlockAudio();
+                  playTimerChime(true, settings.soundVolume ?? 0.45);
+                }}
+                aria-label="Signalton-Lautstärke"
+                className="flex-1 h-1.5 accent-white cursor-pointer"
+              />
+              <span className="w-9 text-right text-[11px] font-semibold text-white tabular-nums">
+                {Math.round((settings.soundVolume ?? 0.45) * 100)}%
+              </span>
+            </div>
+          )}
+
+          <div className="flex items-center justify-between gap-3 pt-2.5 border-t border-white/[0.06]">
+            <div className="min-w-0">
+              <p className="text-[14px] font-medium text-white">
+                {language === 'en' ? 'Haptic feedback' : 'Haptisches Feedback'}
+              </p>
+              <p className="text-[11px] text-ink-secondary">
+                {language === 'en'
+                  ? 'Tactile cues for sets, progression & milestones'
+                  : 'Feine Impulse bei Sätzen, Progression & Level-Ups'}
+              </p>
+            </div>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={settings.hapticsEnabled ?? true}
+              aria-label={language === 'en' ? 'Toggle haptic feedback' : 'Haptisches Feedback umschalten'}
+              onClick={() => {
+                const next = !(settings.hapticsEnabled ?? true);
+                setHapticsEnabled(next);
+                if (next) haptics.selection();
+                void db.settings.update('app', {
+                  hapticsEnabled: next,
+                });
+              }}
+              className={`flex h-6 w-10 shrink-0 items-center rounded-full p-0.5 transition-colors ${
+                (settings.hapticsEnabled ?? true)
+                  ? 'bg-accent-green justify-end'
+                  : 'bg-surface-3 justify-start'
+              }`}
+            >
+              <div className="h-5 w-5 rounded-full bg-white shadow" />
+            </button>
+          </div>
+        </div>
+
+      </section>
+
+      <section className="apple-surface rounded-[24px] p-4 omus-settings-group">
+        <h2 className="text-[17px] font-semibold text-white">{language === 'en' ? 'Data & migration' : 'Daten & Migration'}</h2>
+        <div className="grid grid-cols-2 gap-2.5">
+          <button
+            type="button"
+            onClick={handleBackupExport}
+            className="h-12 rounded-full bg-white text-[14px] font-semibold text-black flex items-center justify-center gap-2 active:scale-[0.98] transition-transform"
+          >
+            <Download className="h-4 w-4" />
+            {m.settings.backupExport}
+          </button>
+
+          <button
+            type="button"
+            onClick={() => hasAccess(pro.isPro, 'import') ? fileInputRef.current?.click() : pro.openPaywall()}
+            className="h-12 rounded-full bg-white/[0.09] text-[14px] font-medium text-white flex items-center justify-center gap-2 active:bg-white/[0.15]"
+          >
+            <Upload className="h-4 w-4" />
+            {m.settings.backupImport}
+          </button>
+          <input
+            ref={fileInputRef}
+            type="file"
+            accept="application/json,.json"
+            onChange={handleBackupImport}
+            className="hidden"
+          />
+        </div>
+
+        {/* CSV Import (Hevy / Strong / App) & CSV Export */}
+        <div className="rounded-2xl bg-black/35 border border-white/[0.07] p-3 space-y-2.5">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2 min-w-0">
+              <FileSpreadsheet
+                className="h-4 w-4 shrink-0"
+                style={{ color: 'var(--app-action)' }}
+              />
+              <div className="min-w-0">
+                <p className="text-[13.5px] font-semibold text-white">
+                  {language === 'en'
+                    ? 'CSV Import & Export'
+                    : 'CSV-Import & -Export'}
+                </p>
+                <p className="text-[11px] text-ink-secondary">
+                  {language === 'en'
+                    ? 'Hevy, Strong & own workout CSVs'
+                    : 'Hevy, Strong & eigene Trainings-CSVs'}
+                </p>
+              </div>
+            </div>
+          </div>
+          <div className="grid grid-cols-2 gap-2">
+            <button
+              type="button"
+              onClick={() => hasAccess(pro.isPro, 'import') ? csvFileInputRef.current?.click() : pro.openPaywall()}
+              className="h-10 rounded-full bg-white/[0.09] text-[13px] font-semibold text-white flex items-center justify-center gap-1.5 active:bg-white/[0.15]"
+            >
+              <Upload className="h-3.5 w-3.5" />
+              {language === 'en' ? 'Import CSV' : 'CSV importieren'}
+            </button>
+            <button
+              type="button"
+              onClick={handleCsvExport}
+              className="h-10 rounded-full bg-white/[0.06] border border-white/[0.08] text-[13px] font-medium text-white flex items-center justify-center gap-1.5 active:bg-white/[0.12]"
+            >
+              <Download className="h-3.5 w-3.5" />
+              {language === 'en' ? 'Export CSV' : 'CSV exportieren'}
+            </button>
+            <input
+              ref={csvFileInputRef}
+              type="file"
+              accept=".csv,text/csv,text/plain"
+              onChange={handleCsvFileSelect}
+              className="hidden"
+            />
+          </div>
+        </div>
+
+        {onOpenOnboarding && (
+          <div className="space-y-1.5 pt-1">
+            <button
+              type="button"
+              onClick={() => pro.isPro ? onOpenOnboarding() : pro.openPaywall()}
+              className="w-full h-11 rounded-full bg-white/[0.08] border border-white/[0.09] text-[13px] font-semibold text-white flex items-center justify-center gap-2 active:scale-[0.985] transition"
+            >
+              <Compass className="h-4 w-4" style={{ color: 'var(--app-action)' }} />
+              {m.settings.startOnboarding}
+            </button>
+            <p className="text-[11px] text-ink-tertiary text-center">
+              {m.settings.startOnboardingHint}
+            </p>
+          </div>
+        )}
+
+        <button
+          type="button"
+          onClick={() => pro.isPro ? setResetConfirmOpen(true) : pro.openPaywall()}
+          className="w-full h-11 rounded-full bg-black/35 text-[13px] font-medium text-ink-secondary flex items-center justify-center gap-1.5"
+        >
+          <RotateCcw className="h-3.5 w-3.5" />
+          {m.settings.resetDefaults}
+        </button>
+      </section>
+
+      <PrivacySettings />
+
+      {(import.meta.env.DEV || PREVIEW_SANDBOX_ENABLED) && (
+      <section className="apple-surface rounded-[24px] p-4 omus-settings-group">
+        <h2 className="text-[17px] font-semibold text-white">{language === 'en' ? 'Developer sandbox' : 'Entwickler-Sandbox'}</h2>
+        <OMUSProDebug lang={language} />
         {PREVIEW_SANDBOX_ENABLED && onChangeDemoMode && (
           <div className="rounded-2xl bg-black/40 px-3.5 py-3 space-y-2.5">
             <div>
@@ -1209,7 +1466,6 @@ export const PlanAndDataView: React.FC<PlanAndDataViewProps> = ({
               }
             >
               <div className="px-3 pb-3 pt-1 space-y-3 border-t border-white/[0.06]">
-                <OMUSProDebug lang={language} />
                 {onChangeDevPrestigeTier && (
                   <div className="space-y-1.5">
                     <div className="flex items-center justify-between">
@@ -1554,255 +1810,10 @@ export const PlanAndDataView: React.FC<PlanAndDataViewProps> = ({
           </div>
         )}
 
-        <PrivacySettings />
-        <SupplementRoutine placement="settings" lang={language} />
-        {notificationAccess && <NotificationSettingsRow access={notificationAccess} lang={language} />}
-        {trainingReminders && <TrainingReminderSettings controller={trainingReminders} lang={language} />}
-
-        <div className="rounded-2xl bg-black/40 px-3.5 py-3 space-y-2.5">
-          <div>
-            <p className="text-[14px] font-medium text-white">
-              {language === 'en' ? 'Preferred free days' : 'Bevorzugt freie Tage'}
-            </p>
-            <p className="text-[11px] text-ink-secondary">
-              {language === 'en'
-                ? 'Skipped when shifting & balancing if possible'
-                : 'Beim Verschieben & Ausbalancieren möglichst ausgespart'}
-            </p>
-          </div>
-          <PreferredFreeDaysPicker
-            value={settings.preferredFreeWeekdays}
-            isEn={language === 'en'}
-            hint={
-              language === 'en'
-                ? 'Kept free when shifting or balancing whenever possible.'
-                : 'Werden beim Verschieben und Ausbalancieren möglichst freigehalten.'
-            }
-            onChange={(next) => {
-              void db.settings.update('app', { preferredFreeWeekdays: next });
-              void mirrorScheduleStateToActivePlan({ preferredFreeWeekdays: next });
-              markLocalStateDirty();
-            }}
-          />
-        </div>
-
-        <div className="rounded-2xl bg-black/40 px-3.5 py-3 space-y-2.5">
-          <div className="flex items-center justify-between gap-2">
-            <div className="flex items-center gap-2.5 min-w-0">
-              <Volume2 className="h-4 w-4 text-ink-secondary shrink-0" />
-              <div className="min-w-0">
-                <p className="text-[14px] font-medium text-white">
-                  {language === 'en'
-                    ? 'Rest chime (Spotify-safe)'
-                    : 'Pausen-Signalton (Spotify-sicher)'}
-                </p>
-                <p className="text-[11px] text-ink-secondary">
-                  {language === 'en'
-                    ? 'Clean chime over music · iPhone silent switch must be off'
-                    : 'Klarer Dreiklang über Musik · iPhone-Stummmodus (Glocke) muss aus sein'}
-                </p>
-              </div>
-            </div>
-            <div className="flex items-center gap-2 shrink-0">
-              <button
-                type="button"
-                onClick={() => {
-                  unlockAudio();
-                  playTimerChime(true, settings.soundVolume ?? 0.45);
-                }}
-                className="rounded-full bg-white/[0.1] px-2.5 py-1 text-[12px] font-medium text-white active:bg-white/[0.18]"
-              >
-                Test
-              </button>
-              <button
-                type="button"
-                role="switch"
-                aria-checked={settings.soundEnabled}
-                aria-label={language === 'en' ? 'Toggle rest chime' : 'Pausen-Signalton umschalten'}
-                onClick={() => {
-                  unlockAudio();
-                  haptics.detent();
-                  void db.settings.update('app', {
-                    soundEnabled: !settings.soundEnabled,
-                  });
-                }}
-                className={`flex h-6 w-10 items-center rounded-full p-0.5 transition-colors ${
-                  settings.soundEnabled
-                    ? 'bg-accent-green justify-end'
-                    : 'bg-surface-3 justify-start'
-                }`}
-              >
-                <div className="h-5 w-5 rounded-full bg-white shadow" />
-              </button>
-            </div>
-          </div>
-
-          {settings.soundEnabled && (
-            <div className="flex items-center gap-2.5 pt-1 border-t border-white/[0.06]">
-              <span className="text-[11px] font-medium text-ink-secondary shrink-0">
-                {m.settings.timerVolume}
-              </span>
-              <input
-                type="range"
-                min={10}
-                max={100}
-                step={5}
-                value={Math.round((settings.soundVolume ?? 0.45) * 100)}
-                onChange={(e) => {
-                  const pct = Number(e.target.value);
-                  void db.settings.update('app', {
-                    soundVolume: Math.round(pct) / 100,
-                  });
-                }}
-                onPointerUp={() => {
-                  unlockAudio();
-                  playTimerChime(true, settings.soundVolume ?? 0.45);
-                }}
-                aria-label="Signalton-Lautstärke"
-                className="flex-1 h-1.5 accent-white cursor-pointer"
-              />
-              <span className="w-9 text-right text-[11px] font-semibold text-white tabular-nums">
-                {Math.round((settings.soundVolume ?? 0.45) * 100)}%
-              </span>
-            </div>
-          )}
-
-          <div className="flex items-center justify-between gap-3 pt-2.5 border-t border-white/[0.06]">
-            <div className="min-w-0">
-              <p className="text-[14px] font-medium text-white">
-                {language === 'en' ? 'Haptic feedback' : 'Haptisches Feedback'}
-              </p>
-              <p className="text-[11px] text-ink-secondary">
-                {language === 'en'
-                  ? 'Tactile cues for sets, progression & milestones'
-                  : 'Feine Impulse bei Sätzen, Progression & Level-Ups'}
-              </p>
-            </div>
-            <button
-              type="button"
-              role="switch"
-              aria-checked={settings.hapticsEnabled ?? true}
-              aria-label={language === 'en' ? 'Toggle haptic feedback' : 'Haptisches Feedback umschalten'}
-              onClick={() => {
-                const next = !(settings.hapticsEnabled ?? true);
-                setHapticsEnabled(next);
-                if (next) haptics.selection();
-                void db.settings.update('app', {
-                  hapticsEnabled: next,
-                });
-              }}
-              className={`flex h-6 w-10 shrink-0 items-center rounded-full p-0.5 transition-colors ${
-                (settings.hapticsEnabled ?? true)
-                  ? 'bg-accent-green justify-end'
-                  : 'bg-surface-3 justify-start'
-              }`}
-            >
-              <div className="h-5 w-5 rounded-full bg-white shadow" />
-            </button>
-          </div>
-        </div>
-
-        <div className="grid grid-cols-2 gap-2.5">
-          <button
-            type="button"
-            onClick={handleBackupExport}
-            className="h-12 rounded-full bg-white text-[14px] font-semibold text-black flex items-center justify-center gap-2 active:scale-[0.98] transition-transform"
-          >
-            <Download className="h-4 w-4" />
-            {m.settings.backupExport}
-          </button>
-
-          <button
-            type="button"
-            onClick={() => hasAccess(pro.isPro, 'import') ? fileInputRef.current?.click() : pro.openPaywall()}
-            className="h-12 rounded-full bg-white/[0.09] text-[14px] font-medium text-white flex items-center justify-center gap-2 active:bg-white/[0.15]"
-          >
-            <Upload className="h-4 w-4" />
-            {m.settings.backupImport}
-          </button>
-          <input
-            ref={fileInputRef}
-            type="file"
-            accept="application/json,.json"
-            onChange={handleBackupImport}
-            className="hidden"
-          />
-        </div>
-
-        {/* CSV Import (Hevy / Strong / App) & CSV Export */}
-        <div className="rounded-2xl bg-black/35 border border-white/[0.07] p-3 space-y-2.5">
-          <div className="flex items-center justify-between gap-2">
-            <div className="flex items-center gap-2 min-w-0">
-              <FileSpreadsheet
-                className="h-4 w-4 shrink-0"
-                style={{ color: 'var(--app-action)' }}
-              />
-              <div className="min-w-0">
-                <p className="text-[13.5px] font-semibold text-white">
-                  {language === 'en'
-                    ? 'CSV Import & Export'
-                    : 'CSV-Import & -Export'}
-                </p>
-                <p className="text-[11px] text-ink-secondary">
-                  {language === 'en'
-                    ? 'Hevy, Strong & own workout CSVs'
-                    : 'Hevy, Strong & eigene Trainings-CSVs'}
-                </p>
-              </div>
-            </div>
-          </div>
-          <div className="grid grid-cols-2 gap-2">
-            <button
-              type="button"
-              onClick={() => hasAccess(pro.isPro, 'import') ? csvFileInputRef.current?.click() : pro.openPaywall()}
-              className="h-10 rounded-full bg-white/[0.09] text-[13px] font-semibold text-white flex items-center justify-center gap-1.5 active:bg-white/[0.15]"
-            >
-              <Upload className="h-3.5 w-3.5" />
-              {language === 'en' ? 'Import CSV' : 'CSV importieren'}
-            </button>
-            <button
-              type="button"
-              onClick={handleCsvExport}
-              className="h-10 rounded-full bg-white/[0.06] border border-white/[0.08] text-[13px] font-medium text-white flex items-center justify-center gap-1.5 active:bg-white/[0.12]"
-            >
-              <Download className="h-3.5 w-3.5" />
-              {language === 'en' ? 'Export CSV' : 'CSV exportieren'}
-            </button>
-            <input
-              ref={csvFileInputRef}
-              type="file"
-              accept=".csv,text/csv,text/plain"
-              onChange={handleCsvFileSelect}
-              className="hidden"
-            />
-          </div>
-        </div>
-
-        {onOpenOnboarding && (
-          <div className="space-y-1.5 pt-1">
-            <button
-              type="button"
-              onClick={() => pro.isPro ? onOpenOnboarding() : pro.openPaywall()}
-              className="w-full h-11 rounded-full bg-white/[0.08] border border-white/[0.09] text-[13px] font-semibold text-white flex items-center justify-center gap-2 active:scale-[0.985] transition"
-            >
-              <Compass className="h-4 w-4" style={{ color: 'var(--app-action)' }} />
-              {m.settings.startOnboarding}
-            </button>
-            <p className="text-[11px] text-ink-tertiary text-center">
-              {m.settings.startOnboardingHint}
-            </p>
-          </div>
-        )}
-
-        <button
-          type="button"
-          onClick={() => pro.isPro ? setResetConfirmOpen(true) : pro.openPaywall()}
-          className="w-full h-11 rounded-full bg-black/35 text-[13px] font-medium text-ink-secondary flex items-center justify-center gap-1.5"
-        >
-          <RotateCcw className="h-3.5 w-3.5" />
-          {m.settings.resetDefaults}
-        </button>
       </section>
+
+      )}
+
 
       <div className="pt-2 pb-1 flex justify-center">
         <button

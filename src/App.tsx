@@ -411,6 +411,9 @@ function AppInner() {
   }, [hasActiveWorkout]);
 
   const memory = useMemo(() => new TabMemory(), [progressProfile]);
+  useEffect(() => {
+    if (document.activeElement instanceof HTMLButtonElement) document.activeElement.blur();
+  }, [activeTab, onboardingMode, isActiveWorkoutScreen]);
   const tabScreen = isActiveWorkoutScreen ? 'workout' : activeTab;
   const handleTabChange = useCallback(
     (tab: AppTab) => {

@@ -515,6 +515,7 @@ export const OnboardingFlow: React.FC<OnboardingFlowProps> = ({
   }, [drafts, canDismiss, previewMode]);
 
   useEffect(() => {
+    if (document.activeElement instanceof HTMLButtonElement) document.activeElement.blur();
     scrollAppToTop('auto');
   }, [current.screen, current.kind]);
 
@@ -857,7 +858,7 @@ export const OnboardingFlow: React.FC<OnboardingFlowProps> = ({
               data-edge-back={current.screen}
               disabled={!!sheet || saving}
               onClick={back}
-              className="inline-flex min-h-11 items-center gap-1 rounded-full px-3 py-1.5 -ml-2 text-[14px] font-medium text-white/90 hover:bg-white/[0.06] active:scale-95 transition"
+              className="inline-flex min-h-11 items-center gap-1 rounded-full px-3 py-1.5 -ml-2 text-[14px] font-medium text-white/90 hover:bg-white/[0.06] active:bg-white/[0.06] active:scale-95 transition-transform"
             >
               <ChevronLeft className="h-4 w-4" />
               {m.common.back}
@@ -867,7 +868,7 @@ export const OnboardingFlow: React.FC<OnboardingFlowProps> = ({
               {m.settings.startOnboarding}
             </span>
           ) : (
-            <span className="text-[12px] font-medium tracking-wide uppercase text-ink-tertiary">
+            <span className="text-[12px] font-medium tracking-wide uppercase text-ink-secondary">
               {m.onboarding.styleEyebrow}
             </span>
           )}

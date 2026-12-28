@@ -163,3 +163,10 @@ Für Zuhause werden Kurzhanteln, Bänder, Bank, Klimmzugstange, Langhantel und R
 - Der native LaunchScreen und WebView starten mit `#080808`. `OMUSLaunch` entfernt die schwarze Abdeckung nach dem ersten React-Frame. Die Wortmarke erscheint nur beim Start, mit reduziertem Fade bei reduzierter Bewegung. Ein globaler ErrorBoundary bietet einen Neustart. Das Haupt-App-Privacy-Manifest enthält UserDefaults (CA92.1), App-Container-Dateizeitstempel (C617.1) und die Systemlaufzeit für Haptik-Dauern (35F9.1). HealthKit-Zugriffstexte sind als DE/EN-Bundle-Ressourcen lokalisiert.
 
 - Das primäre AppIcon ist Graphit. AppIconBlau, AppIconBeige und AppIconRose werden über den Asset-Katalog eingebunden. Nur ein Tap in den Einstellungen ruft das native Plugin OMUSAppIcon auf.
+
+### Release 3D
+
+- Kraftstufen werden bei der Anzeige aus bestehenden Logs berechnet. Die vier e1RM-Grenzen nutzen bei Langhantelübungen die Faktoren 1 / 1,08 / 1,14 / 1,23 und bei anderen externen Lasten 1 / 1,03 / 1,04 / 1,18. Assistierte, körpergewichtsbasierte und zeitbasierte Übungen behalten ihre Grenzen. Das Material entspricht weiterhin Basalt, Jade, Bronze, Silber und Gold.
+- Die getrennte Referenzanzeige interpoliert zwischen relativen Strength-Level-Ankern (5., 20., 50., 80., 95. Perzentil) für Bankdrücken, Kniebeugen und Kreuzheben. Sie setzt ein erfasstes Körpergewicht und eine passende Vergleichsgruppe voraus. Quellen unter https://strengthlevel.com/strength-standards/bench-press/kg, https://strengthlevel.com/strength-standards/squat/kg und https://strengthlevel.com/strength-standards/deadlift/kg.
+- Die Historie nutzt für Wischgeste und Detailansicht dieselbe bestätigte Löschung. Die vollständige lokale Löschung startet nach Bestätigung in einem frischen Dokument vor der Dateninitialisierung. Der Löschmarker bleibt für einen erneuten Versuch erhalten, bis SQLite, Health-Cache, automatische Sicherung und lokale Tabellen bereinigt sind.
+- Die Paywall nutzt denselben temporären Override wie die Entwickler-Sandbox. Für den Release die bestehende Konfiguration mit VITE_ENABLE_SANDBOX=false verwenden.

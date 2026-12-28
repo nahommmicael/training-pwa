@@ -1,3 +1,8 @@
+import { HistorySwipe, confirmedLog } from './HistorySwipe';
+import { haptics } from '../../engine/haptics';
+import { strengthReference } from '../../engine/strengthReference';
+import Dexie from 'dexie';
+import { flushSQLiteWriteQueue, getActiveSQLiteDriver } from '../../db/sqliteStorage';
 import { hasAccess } from '../../engine/releaseAccess';
 import { usePro } from '../../engine/storekit/ProProvider';
 import { useTabValue } from '../../engine/navigation';
@@ -205,6 +210,10 @@ export const ProgressView: React.FC<ProgressViewProps> = ({
   const [historySheetExerciseId, setHistorySheetExerciseId] = useState<string | null>(null);
   const [historySheetLimit, setHistorySheetLimit] = useState<number>(HISTORY_SHEET_CHUNK_SIZE);
   const [strengthQuery, setStrengthQuery] = useTabValue<string>('strengthQuery', '');
+  const [swipedId, setSwipedId] = useState<string>();
+  const [deleting, setDeleting] = useState(false);
+  const [deleteFailed, setDeleteFailed] = useState(false);
+  useEffect(() => { setSwipedId(undefined); }, [segment, historyPeriod, demoMode]);
   const [deleteId, confirmDelete] = useState<string>();
   const [selectedLog, setSelectedLog] = useState<WorkoutLog | null>(null);
   const [metricPad, setMetricPad] = useState<'weight' | 'waist' | null>(null);
@@ -512,8 +521,23 @@ export const ProgressView: React.FC<ProgressViewProps> = ({
 
   const handleDeleteLog = async (logId: string) => {
     if (isPreviewReadOnly || !hasAccess(pro.isPro, 'delete')) return;
-    await db.workoutLogs.delete(logId);
-    setSelectedLog(null);
+    if (deleting || !confirmedLog(deleteId, logId)) return;
+    setDeleting(true);
+    setDeleteFailed(false);
+    try {
+      await db.transaction('rw', db.workoutLogs, async () => {
+        const driver = getActiveSQLiteDriver();
+        if (driver) {
+          // Confirm the native commit before dropping the live row. The mirror hook is idempotent.
+          await Dexie.waitFor(flushSQLiteWriteQueue(driver));
+          await Dexie.waitFor(driver.writeBatch({ ops: [{ table: 'workoutLogs', op: 'delete', key: logId }] }));
+        }
+        await db.workoutLogs.delete(logId);
+      });
+      setSelectedLog(null);
+      confirmDelete(undefined);
+    } catch { setDeleteFailed(true); }
+    finally { setDeleting(false); }
   };
 
   return (
@@ -765,6 +789,7 @@ export const ProgressView: React.FC<ProgressViewProps> = ({
                 lang: language,
                 displayUnit: massUnit,
               });
+              const reference = latest && bestSet ? strengthReference(ex.id, calibrationBodyForm, lvl.e1Rm, weights.latest?.weightKg) : undefined;
               const exSeries = isSelected ? exerciseStrengthSeries : [];
               const exPlateau = isSelected ? activePlateau : false;
 
@@ -839,6 +864,14 @@ export const ProgressView: React.FC<ProgressViewProps> = ({
 
                       <div className="rounded-2xl bg-black/45 p-3 space-y-1">
                         <StrengthTierBar level={lvl} />
+                        {reference !== undefined && <div className="pt-2">
+                          <p className="text-sm font-semibold tabular-nums">{reference >= 80
+                            ? `Top ≈ ${100 - reference} %`
+                            : `${isEn ? 'Stronger than' : 'Stärker als'} ≈ ${reference} %`}</p>
+                          <p className="text-xs text-ink-secondary">{isEn
+                            ? 'Estimate from Strength Level lifter standards for this lift, relative to body weight. Capped at the top 5%.'
+                            : 'Schätzung nach Strength Level für diese Übung bei Krafttrainierenden, relativ zum Körpergewicht. Obergrenze ist Top 5 %.'}</p>
+                        </div>}
                         {exSeries.length === 0 && (
                           <p className="text-[11px] text-ink-tertiary pt-1">
                             {isEn
@@ -1015,8 +1048,15 @@ export const ProgressView: React.FC<ProgressViewProps> = ({
           ) : (
             <div className="apple-surface rounded-[24px] divide-y divide-white/[0.06] overflow-hidden">
               {filteredHistoryLogs.map((log) => (
+                <HistorySwipe key={log.id} en={isEn} disabled={isPreviewReadOnly} open={swipedId === log.id}
+                  onOpen={open => setSwipedId(open ? log.id : undefined)}
+                  onConfirm={() => {
+                    haptics.detent();
+                    setSwipedId(undefined);
+                    setDeleteFailed(false);
+                    confirmDelete(log.id);
+                  }}>
                 <button
-                  key={log.id}
                   type="button"
                   onClick={() => {
                     confirmDelete(undefined);
@@ -1053,6 +1093,7 @@ export const ProgressView: React.FC<ProgressViewProps> = ({
                   </div>
                   <ChevronRight className="h-4 w-4 text-ink-tertiary shrink-0" />
                 </button>
+                </HistorySwipe>
               ))}
             </div>
           )}
@@ -1194,10 +1235,21 @@ export const ProgressView: React.FC<ProgressViewProps> = ({
         })()}
       </ModalSheet>
 
+      {!selectedLog && !isPreviewReadOnly && deleteId && activeLogs.filter(log => log.id === deleteId).map(log =>
+        <ModalSheet key={log.id} open title={isEn ? 'Delete workout?' : 'Training löschen?'}
+          subtitle={localizeTemplateText(log.templateTitle, language) + ' · ' + formatDate(log.finishedAt)}
+          onClose={() => { if (!deleting) confirmDelete(undefined); }}>
+          <div className="space-y-2 pb-3">
+            <p className="text-sm text-ink-secondary">{isEn ? 'This permanently deletes the workout and its sets.' : 'Die Einheit und alle zugehörigen Sätze werden endgültig gelöscht.'}</p>
+            {deleteFailed && <p role="alert">{isEn ? 'Deletion failed.' : 'Löschen fehlgeschlagen.'}</p>}
+            <button type="button" disabled={deleting} className="w-full min-h-12 rounded-full bg-[#a93636] text-white font-semibold" onClick={() => void handleDeleteLog(log.id)}>{isEn ? 'Delete' : 'Löschen'}</button>
+            <button type="button" disabled={deleting} className="w-full min-h-12" onClick={() => confirmDelete(undefined)}>{m.common.cancel}</button>
+          </div>
+        </ModalSheet>)}
       {/* Workout Log Detail & Edit Sheet */}
       <ModalSheet
         open={selectedLog !== null}
-        onClose={() => setSelectedLog(null)}
+        onClose={() => { confirmDelete(undefined); setSelectedLog(null); }}
         title={selectedLog ? localizeTemplateText(selectedLog.templateTitle, language) : ''}
         subtitle={
           selectedLog
@@ -1340,6 +1392,7 @@ export const ProgressView: React.FC<ProgressViewProps> = ({
               </div>
             )}
 
+            {deleteFailed && deleteId === selectedLog.id && <p role="alert">{isEn ? 'Deletion failed.' : 'Löschen fehlgeschlagen.'}</p>}
             {!isPreviewReadOnly && deleteId === selectedLog.id ? (
               <div className="space-y-2 text-center">
                 <p>
@@ -1363,6 +1416,7 @@ export const ProgressView: React.FC<ProgressViewProps> = ({
                 disabled={isPreviewReadOnly}
                 onClick={() => {
                   if (isPreviewReadOnly) return;
+                  setDeleteFailed(false);
                   confirmDelete(selectedLog.id);
                 }}
                 className="w-full h-12 rounded-full bg-white/[0.08] text-[14px] font-medium text-accent-red flex items-center justify-center gap-2 disabled:opacity-35 disabled:pointer-events-none"

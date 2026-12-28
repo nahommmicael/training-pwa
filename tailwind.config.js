@@ -1,5 +1,6 @@
 /** @type {import('tailwindcss').Config} */
 export default {
+  future: { hoverOnlyWhenSupported: true },
   content: ['./index.html', './src/**/*.{js,ts,jsx,tsx}'],
   theme: {
     extend: {
@@ -15,8 +16,8 @@ export default {
         'app-action': 'rgba(var(--app-action-rgb), <alpha-value>)',
         'status-warn': 'rgba(var(--status-warn-rgb), <alpha-value>)',
         'ink-primary': '#FFFFFF',
-        'ink-secondary': '#8E8E93',
-        'ink-tertiary': '#636366',
+        'ink-secondary': '#A5A5AB',
+        'ink-tertiary': '#85858C',
       },
       fontFamily: {
         sans: [

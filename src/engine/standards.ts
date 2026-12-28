@@ -308,11 +308,15 @@ function getThresholdsForExercise(
     ];
   }
 
+  // Assistance and unloaded work have a finite ceiling at the capped rep count.
+  const limited = exercise.weightUnit === 'assisted' || exercise.weightUnit === 'bodyweight_plus' || exercise.isTimeBased;
+  const multipliers = limited ? [1, 1, 1, 1] :
+    exercise.id.startsWith('barbell_') ? [1, 1.08, 1.14, 1.23] : [1, 1.03, 1.04, 1.18];
   return [
     Math.round(base[0] * factor * 10) / 10,
-    Math.round(base[1] * factor * 10) / 10,
-    Math.round(base[2] * factor * 10) / 10,
-    Math.round(base[3] * factor * 10) / 10,
+    Math.round(base[1] * multipliers[1] * factor * 10) / 10,
+    Math.round(base[2] * multipliers[2] * factor * 10) / 10,
+    Math.round(base[3] * multipliers[3] * factor * 10) / 10,
   ];
 }
 

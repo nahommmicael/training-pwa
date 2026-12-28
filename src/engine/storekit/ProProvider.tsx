@@ -10,6 +10,10 @@ import {
 
 export const PRO_DEBUG_ENABLED = import.meta.env.DEV || PREVIEW_SANDBOX_ENABLED;
 
+export function resolveOverride(enabled: boolean, requested: ProOverride): ProOverride {
+  return enabled ? requested : 'auto';
+}
+
 type Destination = ProFeature | 'overview';
 interface ProState { snapshot?: Entitlement; source: AccessSource; now: number }
 export interface ProAccess {
@@ -137,7 +141,7 @@ export function ProProvider({ children, bridge: providedBridge }: { children: Re
   const closePaywall = useCallback(() => setDestination(null), []);
   const setOverride = useCallback((next: ProOverride) => { if (PRO_DEBUG_ENABLED) setOverrideState(next); }, []);
   const status = effectiveEntitlement(state.snapshot, state.source, state.now);
-  const activeOverride = PRO_DEBUG_ENABLED ? override : 'auto';
+  const activeOverride = resolveOverride(PRO_DEBUG_ENABLED, override);
   const isPro = activeOverride === 'pro' || (activeOverride === 'auto' && status === 'pro');
   const value = useMemo<ProAccess>(() => ({
     isPro, status, snapshot: state.snapshot, source: state.source, available: bridge.available, canPurchase, busy,
