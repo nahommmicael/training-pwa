@@ -38,8 +38,16 @@ import {
   type ActiveCardioEntry,
 } from '../../engine/cardio';
 import type { CardioActivityState } from '../../engine/workoutLiveActivity';
+import {
+  applyInWorkoutAdjustment,
+  calibratePersonalPace,
+  estimateActiveRemainingDuration,
+  formatDurationRange,
+} from '../../engine/timeBudget';
+import { ActiveTimeRemainingSheet } from './ActiveTimeRemainingSheet';
 import { CardioLiveRunner, CardioPickerSheet, type CardioSavePayload } from './CardioSheet';
 import { db, saveExerciseSetup } from '../../db/database';
+import { mirrorTemplateToActivePlan } from '../../db/planSync';
 import {
   deleteCustomExercise,
   inspectCustomExerciseUsage,
@@ -55,6 +63,7 @@ import {
   calculateWarmupSets,
   estimateSwapWeightKg,
   evaluateExerciseProgression,
+  isStrategyEligible,
 } from '../../engine/progression';
 import { evaluateStrengthLevel } from '../../engine/standards';
 import {
@@ -173,6 +182,7 @@ export const ActiveWorkoutView: React.FC<ActiveWorkoutViewProps> = ({
   const [reasonOpen, setReasonOpen] = useState(false);
   const [variantName, setVariantName] = useState('');
   const [setupOpen, setSetupOpen] = useState(false);
+  const [timeRemainingOpen, setTimeRemainingOpen] = useState(false);
   const [finishConfirmOpen, setFinishConfirmOpen] = useState(false);
   const [tool, setTool] = useState<{ id: string; kind: 'type' | 'plates' }>();
   const [justCompletedSetId, setJustCompletedSetId] = useState<string | null>(null);
@@ -211,6 +221,33 @@ export const ActiveWorkoutView: React.FC<ActiveWorkoutViewProps> = ({
       prevAllDoneRef.current[exState.slotId] = allDone;
     }
   }, [active.exercises]);
+
+  const elapsedMinuteBucket = Math.floor(elapsedSec / 60);
+  const paceCalibration = useMemo(
+    () =>
+      calibratePersonalPace({
+        logs,
+        templates,
+        exercisesMap,
+        targetTemplateId: active.templateId,
+        targetSessionMode: active.sessionMode ?? (active.lowSleepMode ? 'low_sleep' : 'normal'),
+        profileId: active.profileId,
+      }),
+    [logs, templates, exercisesMap, active.templateId, active.sessionMode, active.lowSleepMode, active.profileId],
+  );
+
+  const remainingEstimate = useMemo(
+    () => {
+      void elapsedMinuteBucket;
+      return estimateActiveRemainingDuration({
+        active,
+        exercisesMap,
+        calibration: paceCalibration,
+        nowMs: Date.now(),
+      });
+    },
+    [active, exercisesMap, paceCalibration, elapsedMinuteBucket],
+  );
 
   const currentIdx = Math.min(
     Math.max(0, active.currentExerciseIndex),
@@ -256,6 +293,7 @@ export const ActiveWorkoutView: React.FC<ActiveWorkoutViewProps> = ({
       variantId: currentItem.variantId ?? 'default',
       sessionMode: active.sessionMode ?? (active.lowSleepMode ? 'low_sleep' : 'normal'),
       comebackMode: active.comebackMode,
+      deloadMode: active.deloadMode,
       userBodyweightKg,
       female,
       bodyForm,
@@ -274,6 +312,7 @@ export const ActiveWorkoutView: React.FC<ActiveWorkoutViewProps> = ({
     active.sessionMode,
     active.lowSleepMode,
     active.comebackMode,
+    active.deloadMode,
     userBodyweightKg,
     female,
     bodyForm,
@@ -685,6 +724,7 @@ export const ActiveWorkoutView: React.FC<ActiveWorkoutViewProps> = ({
       templateId: active.templateId,
       sessionMode: active.sessionMode ?? (active.lowSleepMode ? 'low_sleep' : 'normal'),
       comebackMode: active.comebackMode,
+      deloadMode: active.deloadMode,
       userBodyweightKg,
       female,
       bodyForm,
@@ -716,6 +756,7 @@ export const ActiveWorkoutView: React.FC<ActiveWorkoutViewProps> = ({
       female,
       bodyForm,
       comebackMode: active.comebackMode,
+      deloadMode: active.deloadMode,
       displayUnit: massUnit,
       startWeightOverrideKg,
     });
@@ -740,50 +781,34 @@ export const ActiveWorkoutView: React.FC<ActiveWorkoutViewProps> = ({
       );
       const updatedSlots = currentTemplate.slots.map((s) =>
         s.slotId === currentSlot.slotId
-          ? {
-              ...s,
-              primaryExerciseId: newExerciseId,
-              alternativeExerciseIds: updatedAlts,
-            }
+          ? (() => {
+              // Never carry over an exercise-specific 1RM or incompatible strategy when permanently swapping exercises.
+              let nextProgression = s.progression;
+              if (nextProgression) {
+                const { reference1RmKg: _drop, ...rest } = nextProgression;
+                if (rest.strategy && !isStrategyEligible(rest.strategy, newEx)) {
+                  delete rest.strategy;
+                  delete rest.targetPercent1Rm;
+                }
+                nextProgression = Object.keys(rest).length > 0 ? rest : undefined;
+              }
+              return {
+                ...s,
+                primaryExerciseId: newExerciseId,
+                alternativeExerciseIds: updatedAlts,
+                progression: nextProgression,
+              };
+            })()
           : s,
       );
 
-      await db.templates.put({
+      const updatedTemplate = {
         ...currentTemplate,
         slots: updatedSlots,
-      });
-
-      // Den dauerhaften Tausch zusätzlich im aktiven Plan spiegeln, damit er
-      // nach einem Restore/Neustart nicht verloren geht.
-      const owner = await db.settings.get('app');
-      const profile = owner?.activeProfileId
-        ? await db.profiles.get(owner.activeProfileId)
-        : undefined;
-      const plan = profile?.activePlanId
-        ? await db.plans.get(profile.activePlanId)
-        : undefined;
-      if (plan && plan.units.some((unit) => unit.id === currentTemplate.id)) {
-        await db.plans.put({
-          ...plan,
-          updatedAt: Date.now(),
-          units: plan.units.map((unit) =>
-            unit.id === currentTemplate.id
-              ? {
-                  ...unit,
-                  slots: unit.slots.map((s) =>
-                    s.slotId === currentSlot.slotId
-                      ? {
-                          ...s,
-                          primaryExerciseId: newExerciseId,
-                          alternativeExerciseIds: updatedAlts,
-                        }
-                      : s,
-                  ),
-                }
-              : unit,
-          ),
-        });
-      }
+      };
+      await db.templates.put(updatedTemplate);
+      // Den dauerhaften Tausch zusätzlich im aktiven Plan (inkl. Revision & Block-Snapshot) spiegeln.
+      await mirrorTemplateToActivePlan(updatedTemplate);
     }
 
     setJustCompletedSetId(null);
@@ -848,6 +873,7 @@ export const ActiveWorkoutView: React.FC<ActiveWorkoutViewProps> = ({
           variantId: selected,
           sessionMode: session.sessionMode ?? (session.lowSleepMode ? 'low_sleep' : 'normal'),
           comebackMode: session.comebackMode,
+          deloadMode: session.deloadMode,
           userBodyweightKg,
           female,
           bodyForm,
@@ -861,7 +887,7 @@ export const ActiveWorkoutView: React.FC<ActiveWorkoutViewProps> = ({
           progression: variantEval.config, progressionResult: variantEval.progression,
           sessionMode: session.sessionMode ?? (session.lowSleepMode ? 'low_sleep' : 'normal'),
           userBodyweightKg, female, bodyForm,
-          comebackMode: session.comebackMode, displayUnit: massUnit,
+          comebackMode: session.comebackMode, deloadMode: session.deloadMode, displayUnit: massUnit,
         });
         session.exercises[currentIdx] = {
           ...item, ...loadContext(exercise), swapEstimateKg: undefined,
@@ -1161,6 +1187,7 @@ export const ActiveWorkoutView: React.FC<ActiveWorkoutViewProps> = ({
       templateId: active.templateId,
       sessionMode: active.sessionMode ?? (active.lowSleepMode ? 'low_sleep' : 'normal'),
       comebackMode: active.comebackMode,
+      deloadMode: active.deloadMode,
       userBodyweightKg,
       female,
       bodyForm,
@@ -1181,6 +1208,7 @@ export const ActiveWorkoutView: React.FC<ActiveWorkoutViewProps> = ({
       female,
       bodyForm,
       comebackMode: active.comebackMode,
+      deloadMode: active.deloadMode,
       displayUnit: massUnit,
     });
     await updateActive((prev) => ({
@@ -1245,7 +1273,7 @@ export const ActiveWorkoutView: React.FC<ActiveWorkoutViewProps> = ({
               </button>
             )}
             <div className="min-w-0">
-              <div className="flex items-center gap-1.5">
+              <div className="flex items-center gap-1.5 flex-wrap">
                 <span className="text-[13px] font-semibold text-[var(--app-action,#7eb2e8)] truncate">
                   {currentTemplate
                     ? localizeTemplateText(currentTemplate.code, language)
@@ -1256,10 +1284,42 @@ export const ActiveWorkoutView: React.FC<ActiveWorkoutViewProps> = ({
                     {modeBadge.label}
                   </span>
                 )}
+                {active.timeBudget && (
+                  <span className="rounded-full bg-white/[0.08] px-2 py-0.5 text-[10px] font-semibold text-white/80 tabular-nums">
+                    {active.timeBudget.targetMinutes} {m.common.minShort}
+                  </span>
+                )}
               </div>
-              <p className="text-[20px] font-bold tracking-tight text-white tabular-nums">
-                {formatDuration(elapsedSec)}
-              </p>
+              <div className="flex items-center gap-2">
+                <p className="text-[20px] font-bold tracking-tight text-white tabular-nums">
+                  {formatDuration(elapsedSec)}
+                </p>
+                {remainingEstimate.remainingMinutes > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => setTimeRemainingOpen(true)}
+                    aria-label={
+                      language === 'en'
+                        ? 'View estimated remaining time and optional adjustments'
+                        : 'Geschätzte Restdauer und optionale Anpassungen anzeigen'
+                    }
+                    className={`min-h-[44px] -my-2 inline-flex items-center gap-1 text-[12.5px] font-medium tabular-nums active:opacity-75 transition-opacity ${
+                      remainingEstimate.overBudgetMinutes >= 4
+                        ? 'text-status-warn'
+                        : 'text-ink-secondary'
+                    }`}
+                  >
+                    <span>
+                      · {language === 'en' ? 'left' : 'noch'}{' '}
+                      {formatDurationRange(
+                        remainingEstimate.remainingMin,
+                        remainingEstimate.remainingMax,
+                        language,
+                      )}
+                    </span>
+                  </button>
+                )}
+              </div>
             </div>
           </div>
 
@@ -3167,6 +3227,20 @@ export const ActiveWorkoutView: React.FC<ActiveWorkoutViewProps> = ({
           }
         }}
         onClose={() => setPadState(null)}
+      />
+
+      <ActiveTimeRemainingSheet
+        open={timeRemainingOpen}
+        onClose={() => setTimeRemainingOpen(false)}
+        active={active}
+        exercisesMap={exercisesMap}
+        calibration={paceCalibration}
+        remaining={remainingEstimate}
+        nowMs={Date.now()}
+        lang={language}
+        onApply={(preview) => {
+          void updateActive((prev) => applyInWorkoutAdjustment(prev, preview));
+        }}
       />
 
       {/* Cardio Finisher Picker & Live Timer */}

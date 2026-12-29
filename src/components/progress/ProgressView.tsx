@@ -22,10 +22,12 @@ import {
   Check,
   ChevronDown,
   ChevronRight,
+  Layers,
   Trash2,
   TrendingUp,
   Trophy,
 } from 'lucide-react';
+import { blockPhaseLabel, evaluateBlockProgress } from '../../engine/trainingBlock';
 import { db } from '../../db/database';
 import {
   calculateE1Rm,
@@ -55,6 +57,7 @@ import {
 import {
   type BodyMetric, type AppSettings,
   type Exercise,
+  type TrainingPlan,
   type WorkoutLog,
   type WorkoutTemplate,
 } from '../../types/training';
@@ -110,6 +113,11 @@ interface ProgressViewProps {
   forcedAtlasMode?: 'volume' | 'recovery';
   overrideLogs?: WorkoutLog[] | null;
   healthPreviewMode?: PreviewHealthMode;
+  activePlan?: TrainingPlan | null;
+  atlasPaused?: boolean;
+  onOpenPlanVolume?: () => void;
+  onOpenPlan?: () => void;
+  onOpenBlockInPlan?: () => void;
   onChooseLowSleep?: () => void;
 }
 
@@ -140,7 +148,13 @@ export const ProgressView: React.FC<ProgressViewProps> = ({
   forcedBodyModel,
   forcedAtlasMode,
   overrideLogs = null,
-  healthPreviewMode, onChooseLowSleep,
+  healthPreviewMode,
+  activePlan,
+  atlasPaused,
+  onOpenPlanVolume,
+  onOpenPlan,
+  onOpenBlockInPlan,
+  onChooseLowSleep,
 }) => {
   const { m, language, locale, massUnit, weightText: formatWeight, displayWeight } = useI18n();
   const isEn = language === 'en';
@@ -602,6 +616,11 @@ export const ProgressView: React.FC<ProgressViewProps> = ({
             healthLogs={logs}
             healthMetrics={bodyMetrics}
             healthPreviewMode={PREVIEW_SANDBOX_ENABLED ? healthPreviewMode : 'off'}
+            activePlan={activePlan}
+            atlasPaused={atlasPaused}
+            onOpenPlanVolume={!isPreviewReadOnly ? onOpenPlanVolume : undefined}
+            onOpenPlan={onOpenPlan}
+            onOpenBlockInPlan={onOpenBlockInPlan}
             onChooseLowSleep={onChooseLowSleep}
             exercises={exercisesMap}
             templates={sortedTemplates}
@@ -639,6 +658,50 @@ export const ProgressView: React.FC<ProgressViewProps> = ({
               scrollAppToTop('auto');
             }}
           />
+          {!isPreviewReadOnly &&
+            onOpenBlockInPlan &&
+            activePlan?.activeBlock?.status === 'active' &&
+            (() => {
+              const blk = activePlan.activeBlock;
+              const prog = evaluateBlockProgress({
+                block: blk,
+                logs: activeLogs,
+                profileId: activePlan.profileId,
+              });
+              return (
+                <button
+                  type="button"
+                  onClick={() => {
+                    haptics.selection();
+                    onOpenBlockInPlan();
+                  }}
+                  className="apple-surface w-full rounded-[22px] px-4 py-3 min-h-11 flex items-center justify-between gap-3 text-left active:scale-[0.99] transition-transform"
+                >
+                  <span className="inline-flex items-center gap-2.5 min-w-0">
+                    <Layers
+                      className="h-4 w-4 shrink-0"
+                      style={{
+                        color:
+                          blk.currentPhase === 'deload' ? '#FF9F0A' : 'var(--app-action)',
+                      }}
+                    />
+                    <span className="min-w-0">
+                      <span className="block text-[13.5px] font-semibold text-white truncate">
+                        {blk.name}
+                      </span>
+                      <span className="block text-[11.5px] text-ink-secondary tabular-nums">
+                        {blockPhaseLabel(blk.currentPhase, language)} ·{' '}
+                        {blk.currentPhase === 'deload'
+                          ? `${prog.deloadCompletedSessions}/${prog.deloadTargetSessions}`
+                          : `${prog.completedSessions}/${prog.targetSessions}`}{' '}
+                        {isEn ? 'sessions' : 'Einheiten'}
+                      </span>
+                    </span>
+                  </span>
+                  <ChevronRight className="h-4 w-4 text-ink-tertiary shrink-0" />
+                </button>
+              );
+            })()}
         </React.Suspense>
       )}
       {/* SEGMENT 1: OVERVIEW */}

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { ChevronLeft, ChevronRight, Rotate3D } from 'lucide-react';
 import { useAtlas } from './ui';
 // 2D-Ansicht (./Anatomy.tsx) bewusst im Repo behalten, aber in der Haupt-App
@@ -63,6 +63,8 @@ export function AtlasView({
   const [offScreen, setOffScreen] = useState(false);
   const autoRetriesRef = useRef(0);
   const [engine, ready] = useState<ReturnType<typeof renderAtlas>>();
+  const pauseRef = useRef(paused || offScreen);
+  pauseRef.current = paused || offScreen;
   const drag = useRef<{
     id: number;
     x: number;
@@ -88,7 +90,7 @@ export function AtlasView({
       return row.sets === 0 && row.involved > 0 ? 1 : 0;
     })
     .join('');
-  useEffect(() => {
+  useLayoutEffect(() => {
     const el = canvas.current;
     if (!el) return;
     if (el.closest('.sample')) return;
@@ -123,6 +125,7 @@ export function AtlasView({
       .then(({ renderAtlas }) => {
         if (aborted) return;
         view = renderAtlas(el, !!female, fallback, recreate);
+        view.setPaused(pauseRef.current);
         autoRetriesRef.current = 0;
         ready(view);
       })
@@ -150,7 +153,7 @@ export function AtlasView({
     return () => io.disconnect();
   }, []);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     engine?.setPaused(paused || offScreen);
   }, [engine, paused, offScreen]);
 

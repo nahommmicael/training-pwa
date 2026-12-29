@@ -1973,3 +1973,358 @@
 .atlas-detail-scroll { height: 100%; overflow-y: auto; overscroll-behavior: contain; }
 .atlas-detail-content, .atlas-detail-outgoing { display: grid; gap: 14px; padding-bottom: 18px; }
 .atlas-detail-outgoing { position: absolute; inset-inline: 0; pointer-events: none; }
+
+/* Personal local training review card & detail sheet */
+.progress-modern .review-card {
+  padding: 15px 16px 6px;
+  display: grid;
+  gap: 12px;
+}
+.progress-modern .review-card-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+}
+.progress-modern .review-card-head h2 {
+  font-size: 17px;
+  line-height: 1.24;
+  margin: 0 0 2px;
+}
+.progress-modern .review-card-head small {
+  font-size: 12px;
+  color: var(--secondary);
+}
+.progress-modern .review-scope-switch {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: 1fr;
+  gap: 4px;
+  padding: 3px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.05);
+  border: var(--hair);
+}
+.progress-modern .review-scope-switch button {
+  min-height: 44px;
+  border-radius: 999px;
+  padding: 0 10px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--secondary);
+  transition: background-color 140ms ease, color 140ms ease, opacity 120ms ease;
+}
+.progress-modern .review-scope-switch button[aria-pressed='true'] {
+  background: rgba(var(--app-action-rgb, 10, 132, 255), 0.16);
+  color: var(--ink);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.09);
+}
+.progress-modern .review-lead {
+  display: grid;
+  gap: 3px;
+}
+.progress-modern .review-epistemic {
+  display: block;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  color: var(--secondary);
+}
+.progress-modern .review-headline {
+  display: block;
+  font-size: 15.5px;
+  line-height: 1.32;
+  font-weight: 650;
+  letter-spacing: -0.015em;
+  color: var(--ink);
+}
+.progress-modern .review-summary {
+  margin: 2px 0 0;
+  font-size: 13px;
+  line-height: 1.44;
+  color: var(--secondary);
+}
+.progress-modern .review-limited-note {
+  margin-top: 4px;
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--secondary);
+  opacity: 0.92;
+}
+.progress-modern .review-kpi-list {
+  border-top: var(--hair);
+}
+.progress-modern .review-kpi-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 9px 0;
+}
+.progress-modern .review-kpi-row + .review-kpi-row {
+  border-top: var(--hair);
+}
+.progress-modern .review-kpi-label {
+  min-width: 0;
+  flex: 1;
+  font-size: 13.5px;
+  font-weight: 500;
+  color: var(--ink);
+}
+.progress-modern .review-kpi-label small {
+  font-size: 11.5px;
+  color: var(--secondary);
+  margin-top: 1px;
+}
+.progress-modern .review-kpi-val {
+  flex: none;
+  font-size: 13.5px;
+  font-weight: 650;
+  color: var(--ink);
+  text-align: right;
+  white-space: nowrap;
+}
+.progress-modern .review-kpi-val.is-positive {
+  color: var(--positive);
+}
+.progress-modern .review-kpi-val.is-caution {
+  color: #ff9f0a;
+}
+.progress-modern .review-next-step {
+  border-top: var(--hair);
+  padding-top: 10px;
+  display: grid;
+  gap: 2px;
+}
+.progress-modern .review-next-title {
+  margin: 2px 0 0;
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.35;
+  color: var(--ink);
+}
+.progress-modern .review-inline-action {
+  justify-content: flex-start;
+  padding: 0;
+  margin-top: 2px;
+  min-height: 44px;
+  font-size: 13px;
+}
+.progress-modern .review-detail-trigger {
+  width: 100%;
+  min-height: 44px;
+  border-top: var(--hair);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 4px 0 6px;
+  color: var(--action);
+  font-size: 13.5px;
+  font-weight: 600;
+}
+
+/* Detail sheet layout */
+.progress-modern.review-sheet {
+  gap: 16px;
+}
+.progress-modern .review-sheet-intro {
+  display: grid;
+  gap: 4px;
+}
+.progress-modern .review-sheet-section {
+  border-top: var(--hair);
+  padding-top: 14px;
+  display: grid;
+  gap: 8px;
+}
+.progress-modern .review-sheet-section-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+}
+.progress-modern .review-sheet-section-head h3 {
+  font-size: 15px;
+  font-weight: 650;
+  color: var(--ink);
+  margin: 0;
+}
+.progress-modern .review-section-sub {
+  font-size: 12px;
+  color: var(--secondary);
+  margin-top: -2px;
+}
+.progress-modern .review-sheet-empty {
+  margin: 0;
+  font-size: 13px;
+  color: var(--secondary);
+}
+.progress-modern .review-sheet-list {
+  display: grid;
+  border-radius: 16px;
+  background: rgba(255, 255, 255, 0.035);
+  border: var(--hair);
+  padding: 0 14px;
+}
+.progress-modern .review-stat-row,
+.progress-modern .review-exercise-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  min-height: 46px;
+  padding: 9px 0;
+  width: 100%;
+  text-align: left;
+}
+.progress-modern .review-stat-row + .review-stat-row,
+.progress-modern .review-exercise-row + .review-exercise-row {
+  border-top: var(--hair);
+}
+.progress-modern .review-stat-row > span {
+  min-width: 0;
+  flex: 1;
+  font-size: 13.5px;
+  color: var(--ink);
+}
+.progress-modern .review-stat-row > span small {
+  font-size: 11.5px;
+  color: var(--secondary);
+  margin-top: 1px;
+}
+.progress-modern .review-stat-row > strong {
+  flex: none;
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--ink);
+  text-align: right;
+  white-space: nowrap;
+}
+.progress-modern .review-ex-title {
+  display: block;
+  font-size: 13.5px;
+  font-weight: 550;
+  color: var(--ink);
+}
+.progress-modern .review-exercise-row small {
+  font-size: 11.5px;
+  color: var(--secondary);
+  margin-top: 2px;
+}
+.progress-modern .review-trend-val {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: none;
+  font-size: 13px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.progress-modern .review-trend-val.is-rising {
+  color: var(--positive);
+}
+.progress-modern .review-trend-val.is-falling {
+  color: #ff9f0a;
+}
+.progress-modern .review-trend-val.is-steady {
+  color: var(--secondary);
+}
+.progress-modern .review-vol-delta {
+  color: var(--secondary);
+  font-weight: 500;
+  font-size: 12px;
+}
+.progress-modern .review-block-focus {
+  display: grid;
+  gap: 8px;
+  margin-top: 4px;
+}
+.progress-modern .review-explanations {
+  margin: 2px 0 0;
+  padding-left: 16px;
+  display: grid;
+  gap: 5px;
+  color: var(--secondary);
+  font-size: 12.5px;
+  line-height: 1.44;
+  list-style: disc;
+}
+.progress-modern .review-body-context {
+  margin: 2px 0 0;
+  font-size: 12.5px;
+  line-height: 1.44;
+  color: var(--secondary);
+}
+.progress-modern .review-actions-list {
+  display: grid;
+  gap: 10px;
+}
+.progress-modern .review-action-item {
+  border-radius: 16px;
+  background: rgba(255, 255, 255, 0.035);
+  border: var(--hair);
+  padding: 12px 14px 4px;
+  display: grid;
+  gap: 3px;
+}
+.progress-modern .review-action-item:not(:has(button)) {
+  padding-bottom: 12px;
+}
+.progress-modern .review-disclosure-btn {
+  justify-content: flex-start;
+  padding: 0;
+  min-height: 44px;
+  font-size: 13px;
+}
+.progress-modern .review-disclosure-head {
+  width: 100%;
+  min-height: 44px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  color: var(--secondary);
+  font-size: 13.5px;
+  font-weight: 600;
+}
+.progress-modern .review-basis-body {
+  display: grid;
+  gap: 10px;
+  padding-top: 4px;
+}
+.progress-modern .review-methodology-note {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.48;
+  color: var(--secondary);
+}
+@media (prefers-reduced-motion: reduce) {
+  .progress-modern .review-scope-switch button,
+  .progress-modern .review-disclosure-btn svg,
+  .progress-modern .review-disclosure-head svg {
+    transition: none !important;
+  }
+}
+
+.progress-modern .atlas-plan-link {
+  width: 100%;
+  min-height: 44px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  text-align: left;
+  border-top: var(--hair);
+  color: var(--ink);
+  font-size: 0.875rem;
+  font-weight: 550;
+  touch-action: manipulation;
+}
+.progress-modern .atlas-plan-link svg { color: var(--secondary); }
+.progress-modern .atlas-plan-link:active { opacity: 0.72; }
+.planned-atlas-page { padding-bottom: max(24px, env(safe-area-inset-bottom, 0px)); }
+.planned-atlas-page[data-rest-timer='true'] { padding-bottom: calc(96px + env(safe-area-inset-bottom, 0px)); }
+.planned-atlas-page .progress-modern .atlas-card { margin: 0; }
+.planned-atlas-page .progress-modern .atlas-switch,
+.planned-atlas-page .progress-modern .atlas-help { min-height: 44px; }

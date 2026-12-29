@@ -1,5 +1,17 @@
 import { getHistoryForExercise, loadContext } from './exerciseHistory';
 import { isWorking, asLoggedSet } from './setDetails';
+import {
+  buildPersonalDurationEstimate,
+  calibratePersonalPace,
+  computePlannedCardioMinutes,
+  computeResolvedStrengthMinutes,
+  extractWorkoutTimingSummary,
+  solveTimeBudgetPlan,
+  type PersonalDurationEstimate,
+  type PersonalPaceCalibration,
+  type SessionTimeBudgetConfig,
+  type TimeBudgetPlan,
+} from './timeBudget';
 import { markLocalStateDirty } from '../cloud/syncEngine';
 import { db } from '../db/database';
 import { persistActiveWorkoutAtomic } from '../db/sqliteStorage';
@@ -97,39 +109,109 @@ export function estimateWorkoutMinutes(
   exercisesMap?: Map<string, Exercise>,
   cardioBlocks?: PlannedCardioBlock[],
 ): number {
-  const cardioMins = (cardioBlocks ?? []).reduce((sum, block) => sum +
-    (block.mode === 'intervals' && block.intervals
-      ? computeIntervalTotalMinutes(block.intervals) : Math.max(0, block.targetMinutes || 0)), 0);
-  const planTargetSets = slots.map(slot => slot.targetSets);
-  const active = slots.map((slot, index) => ({
-    slot, ...resolveSlotForSessionMode(slot, sessionMode, { index, planTargetSets }),
-  })).filter(item => item.targetSets > 0);
-  if (!active.length) return Math.ceil(cardioMins);
+  const cardioMins = computePlannedCardioMinutes(cardioBlocks);
+  const planTargetSets = slots.map((slot) => slot.targetSets);
+  const resolved = slots
+    .map((slot, index) => ({
+      primaryExerciseId: slot.primaryExerciseId,
+      minReps: slot.minReps,
+      maxReps: slot.maxReps,
+      supersetWithNext: slot.supersetWithNext,
+      ...resolveSlotForSessionMode(slot, sessionMode, { index, planTargetSets }),
+    }))
+    .filter((item) => item.targetSets > 0);
+  if (!resolved.length) return Math.ceil(cardioMins);
 
-  const express = sessionMode === 'express';
-  // General warm-up and a small realistic allowance for logging, water and equipment adjustments.
-  let minutes = express ? 2 : 7;
-  let warmups = 0;
-  for (const [index, item] of active.entries()) {
-    const { slot, targetSets, restSeconds, warmupEnabled } = item;
-    const exercise = exercisesMap?.get(slot.primaryExerciseId);
-    if (warmupEnabled) {
-      // Initial ramp-up takes longer; later warm-ups are exercise-specific, with a short preparatory rest.
-      minutes += express ? 1.5 : warmups === 0 ? 4 : 2.5;
-      warmups++;
-    }
-    const repetitions = ((slot.minReps ?? 8) + (slot.maxReps ?? 12)) / 2;
-    const setSeconds = exercise?.isTimeBased ? repetitions + 15 : Math.max(45, repetitions * 3 + 15);
-    const unilateralFactor = exercise?.isUnilateral ? 1.4 : 1;
-    minutes += targetSets * setSeconds * unilateralFactor / 60;
-    // All prescribed between-set pauses count. Supersets alternate stations and share part of the rest.
-    minutes += Math.max(0, targetSets - 1) * restSeconds / 60 * (slot.supersetWithNext ? 0.65 : 1);
-    if (index < active.length - 1) {
-      // Recovery after the last set overlaps with collecting weights, setting up and walking to the next station.
-      minutes += slot.supersetWithNext ? 0.5 : Math.max(restSeconds / 60, express ? 1 : 2.25);
-    }
-  }
+  const minutes = computeResolvedStrengthMinutes(resolved, {
+    express: sessionMode === 'express',
+    includeBaseOverhead: true,
+    exercisesMap,
+  });
   return Math.max(5, Math.ceil(minutes + cardioMins));
+}
+
+export function estimatePersonalWorkoutDuration(params: {
+  template: Pick<WorkoutTemplate, 'id' | 'slots' | 'cardioBlocks'>;
+  sessionMode?: SessionMode;
+  exercisesMap: ReadonlyMap<string, Exercise>;
+  logs: readonly WorkoutLog[];
+  templates?: readonly WorkoutTemplate[];
+  profileId?: string;
+  nowMs?: number;
+  calibrationOverride?: PersonalPaceCalibration;
+}): PersonalDurationEstimate {
+  const {
+    template,
+    sessionMode = 'normal',
+    exercisesMap,
+    logs,
+    templates,
+    profileId,
+    nowMs,
+    calibrationOverride,
+  } = params;
+  const calibration =
+    calibrationOverride ??
+    calibratePersonalPace({
+      logs,
+      templates,
+      exercisesMap,
+      targetTemplateId: template.id,
+      targetSessionMode: sessionMode,
+      profileId,
+      nowMs,
+    });
+  const planTargetSets = template.slots.map((s) => s.targetSets);
+  const resolvedSlots = template.slots.map((slot, index) => ({
+    slotId: slot.slotId,
+    primaryExerciseId: slot.primaryExerciseId,
+    minReps: slot.minReps,
+    maxReps: slot.maxReps,
+    supersetWithNext: slot.supersetWithNext,
+    ...resolveSlotForSessionMode(slot, sessionMode, { index, planTargetSets }),
+  }));
+  return buildPersonalDurationEstimate({
+    resolvedSlots,
+    cardioBlocks: template.cardioBlocks,
+    sessionMode,
+    exercisesMap,
+    calibration,
+  });
+}
+
+export function planSessionWithTimeBudget(params: {
+  template: WorkoutTemplate;
+  budget: SessionTimeBudgetConfig;
+  baseSessionMode?: SessionMode;
+  exercisesMap: ReadonlyMap<string, Exercise>;
+  logs: readonly WorkoutLog[];
+  templates?: readonly WorkoutTemplate[];
+  profileId?: string;
+  nowMs?: number;
+  lang?: 'de' | 'en';
+  calibrationOverride?: PersonalPaceCalibration;
+}): TimeBudgetPlan {
+  const baseSessionMode = params.baseSessionMode ?? 'normal';
+  const calibration =
+    params.calibrationOverride ??
+    calibratePersonalPace({
+      logs: params.logs,
+      templates: params.templates,
+      exercisesMap: params.exercisesMap,
+      targetTemplateId: params.template.id,
+      targetSessionMode: baseSessionMode,
+      profileId: params.profileId,
+      nowMs: params.nowMs,
+    });
+  return solveTimeBudgetPlan({
+    template: params.template,
+    budget: params.budget,
+    baseSessionMode,
+    resolveSlot: resolveSlotForSessionMode,
+    exercisesMap: params.exercisesMap,
+    calibration,
+    lang: params.lang,
+  });
 }
 
 export function getLatestUserBodyweightKg(
@@ -167,6 +249,7 @@ export function buildActiveSetsForExercise(params: {
   bodyForm?: CalibrationProfile;
   displayUnit?: 'kg' | 'lbs';
   comebackMode?: boolean;
+  deloadMode?: boolean;
   startWeightOverrideKg?: number;
 }): ActiveSet[] {
   const {
@@ -179,6 +262,7 @@ export function buildActiveSetsForExercise(params: {
     female = false,
     bodyForm,
     comebackMode = false,
+    deloadMode = false,
     startWeightOverrideKg,
   } = params;
   const calibrationProfile = resolveCalibrationProfile({ bodyForm, female });
@@ -194,6 +278,7 @@ export function buildActiveSetsForExercise(params: {
       baseKg: equipmentBaseKg(exercise, params.displayUnit, female),
       referenceOnly: params.referenceOnly,
       comebackMode,
+      deloadMode,
       sessionMode: params.sessionMode,
       progression: params.progression,
       planProgressionDefaults: params.planProgressionDefaults,
@@ -229,8 +314,10 @@ export function buildActiveSetsForExercise(params: {
 export async function startWorkoutFromTemplate(params: {
   template: WorkoutTemplate;
   sessionMode?: SessionMode;
+  budgetPlan?: TimeBudgetPlan;
   displayUnit?: 'kg' | 'lbs';
   comebackMode?: boolean;
+  deloadMode?: boolean;
   exercisesMap: Map<string, Exercise>;
   logs: WorkoutLog[];
   userBodyweightKg?: number;
@@ -240,6 +327,7 @@ export async function startWorkoutFromTemplate(params: {
   const {
     template,
     sessionMode = 'normal',
+    budgetPlan,
     comebackMode = false,
     exercisesMap,
     logs,
@@ -265,15 +353,51 @@ export async function startWorkoutFromTemplate(params: {
     plan.units.some((unit) => unit.id === template.id)
       ? plan
       : undefined;
+  const activeBlock =
+    currentPlan?.activeBlock && currentPlan.activeBlock.status === 'active'
+      ? currentPlan.activeBlock
+      : undefined;
+  const effectiveDeloadMode = Boolean(
+    params.deloadMode ?? (activeBlock?.currentPhase === 'deload'),
+  );
   const planTargetSets = template.slots.map((s) => s.targetSets);
 
-  const activeExercises: ActiveExerciseState[] = template.slots.map((slot, idx) => {
-    const exercise = exercisesMap.get(slot.primaryExerciseId);
-    const { targetSets: effectiveSets, restSeconds: effectiveRest, warmupEnabled } =
-      resolveSlotForSessionMode(slot, sessionMode, {
-        index: idx,
-        planTargetSets,
+  const effectiveEntries = budgetPlan
+    ? budgetPlan.slots.map((b) => ({
+        slot: b.slot,
+        effectiveSets: b.targetSets,
+        effectiveRest: b.restSeconds,
+        warmupEnabled: b.warmupEnabled,
+        supersetWithNext: b.supersetWithNext,
+        restCompressed: b.restCompressed,
+      }))
+    : template.slots.map((slot, idx) => {
+        const resolved = resolveSlotForSessionMode(slot, sessionMode, {
+          index: idx,
+          planTargetSets,
+        });
+        return {
+          slot,
+          effectiveSets: resolved.targetSets,
+          effectiveRest: resolved.restSeconds,
+          warmupEnabled: resolved.warmupEnabled,
+          supersetWithNext: slot.supersetWithNext,
+          restCompressed: false,
+        };
       });
+
+  const activeExercises: ActiveExerciseState[] = effectiveEntries.map((item) => {
+    const {
+      slot,
+      effectiveSets,
+      effectiveRest,
+      warmupEnabled,
+      supersetWithNext,
+      restCompressed,
+    } = item;
+    const exercise = exercisesMap.get(slot.primaryExerciseId);
+    const effectiveModeForProgression: SessionMode =
+      restCompressed && sessionMode === 'normal' ? 'express' : sessionMode;
 
     const context = exercise ? loadContext(exercise) : {};
     const evaluated = exercise
@@ -292,8 +416,9 @@ export async function startWorkoutFromTemplate(params: {
           profileId: profile?.id,
           planId: currentPlan?.id,
           templateId: template.id,
-          sessionMode,
+          sessionMode: effectiveModeForProgression,
           comebackMode,
+          deloadMode: effectiveDeloadMode,
           userBodyweightKg: resolvedBw,
           female,
           bodyForm: calibrationProfile,
@@ -312,11 +437,12 @@ export async function startWorkoutFromTemplate(params: {
           referenceOnly: evaluated.history.source === 'legacy',
           progression: evaluated.config,
           progressionResult: evaluated.progression,
-          sessionMode,
+          sessionMode: effectiveModeForProgression,
           userBodyweightKg: resolvedBw,
           female,
           bodyForm: calibrationProfile,
           comebackMode,
+          deloadMode: effectiveDeloadMode,
           displayUnit: params.displayUnit,
         })
       : Array.from({ length: effectiveSets }, (_, i) => ({
@@ -333,6 +459,7 @@ export async function startWorkoutFromTemplate(params: {
       planSlotId: slot.slotId,
       plannedWorkSets: effectiveSets,
       nominalTargetSets: slot.targetSets,
+      ...(restCompressed ? { restCompressed: true } : {}),
       ...(evaluated ? { progression: evaluated.config } : {}),
       exerciseId: slot.primaryExerciseId,
       targetSets: effectiveSets,
@@ -341,13 +468,14 @@ export async function startWorkoutFromTemplate(params: {
       restSeconds: effectiveRest,
       warmupEnabled,
       warmupDismissed: false,
-      supersetWithNext: slot.supersetWithNext,
+      supersetWithNext,
       transitionHint: slot.transitionHint,
       sets,
     };
   });
 
-  const activeCardio: ActiveCardioEntry[] = (template.cardioBlocks ?? []).map((b, idx) => ({
+  const plannedCardioBlocks = budgetPlan ? budgetPlan.cardioBlocks : (template.cardioBlocks ?? []);
+  const activeCardio: ActiveCardioEntry[] = plannedCardioBlocks.map((b, idx) => ({
     id: `ac_${Date.now()}_${idx}_${Math.random().toString(36).slice(2, 6)}`,
     machineId: b.machineId,
     mode: b.mode,
@@ -364,13 +492,33 @@ export async function startWorkoutFromTemplate(params: {
     profileId: owner?.activeProfileId,
     planId: currentPlan?.id,
     planRevision: currentPlan?.revision,
+    ...(activeBlock
+      ? {
+          blockId: activeBlock.id,
+          blockPhase: activeBlock.currentPhase,
+        }
+      : {}),
+    ...(effectiveDeloadMode ? { deloadMode: true } : {}),
     id: 'current',
     templateId: template.id,
-    templateTitle: `${template.code} · ${template.title}`,
+    templateTitle:
+      template.title && template.title.trim() !== template.code.trim()
+        ? `${template.code} · ${template.title}`
+        : template.code,
     startedAt: Date.now(),
     lowSleepMode: sessionMode === 'low_sleep',
     sessionMode,
     comebackMode,
+    ...(budgetPlan
+      ? {
+          timeBudget: {
+            targetMinutes: budgetPlan.budgetMinutes,
+            initialEstimatedMinutes: budgetPlan.estimate.estimatedMinutes,
+            includeCardio: !budgetPlan.cardioOmitted,
+            prioritySlotIds: budgetPlan.slots.filter((s) => s.isPinned).map((s) => s.slot.slotId),
+          },
+        }
+      : {}),
     currentExerciseIndex: 0,
     exercises: activeExercises,
     cardioEntries: activeCardio.length > 0 ? activeCardio : undefined,
@@ -530,14 +678,19 @@ export async function finishActiveWorkout(params: {
       bestE1Rm: bestSetE1Rm,
       isPr,
       finishedAt,
-      sessionMode: active.sessionMode,
+      sessionMode:
+        item.restCompressed && (!active.sessionMode || active.sessionMode === 'normal')
+          ? 'express'
+          : active.sessionMode,
       lowSleepMode: active.lowSleepMode,
       comebackMode: active.comebackMode,
+      ...(active.deloadMode ? { deloadMode: true } : {}),
     });
   }
 
   const plannedSets = active.exercises.reduce((sum, ex) => sum + ex.sets.filter(isWorking).length, 0);
   const isPartial = totalSets > 0 && plannedSets > 0 && totalSets < plannedSets;
+  const timing = extractWorkoutTimingSummary({ active, finishedAt, exercisesMap });
 
   const lang = settings.language === 'en' ? 'en' : 'de';
   const loggedCardio: LoggedCardioEntry[] = (active.cardioEntries ?? [])
@@ -570,6 +723,9 @@ export async function finishActiveWorkout(params: {
     profileId: active.profileId ?? settings.activeProfileId,
     planId: active.planId,
     planRevision: active.planRevision,
+    ...(active.blockId ? { blockId: active.blockId } : {}),
+    ...(active.blockPhase ? { blockPhase: active.blockPhase } : {}),
+    ...(active.deloadMode ? { deloadMode: true } : {}),
     templateId: active.templateId,
     templateTitle: active.templateTitle,
     startedAt: active.startedAt,
@@ -578,6 +734,7 @@ export async function finishActiveWorkout(params: {
     lowSleepMode: active.lowSleepMode,
     sessionMode: active.sessionMode,
     comebackMode: active.comebackMode,
+    ...(timing ? { timing } : {}),
     totalVolumeKg: Math.round(totalVolumeKg),
     totalSets,
     plannedSets,

@@ -1,5 +1,5 @@
 import { registerPlugin } from '@capacitor/core';
-import type { Table } from 'dexie';
+import Dexie, { type Table } from 'dexie';
 import { isNativeIos } from '../engine/nativeBridge';
 import type { ActiveWorkout } from '../types/training';
 import type { GymDatabase } from './database';
@@ -133,6 +133,21 @@ export function serializeRecordKey(table: TrackedTableName, primaryKey: unknown,
   if (typeof primaryKey === 'string' && primaryKey.length > 0) return primaryKey;
   const rec = obj as { id?: string } | undefined;
   return String(rec?.id ?? primaryKey ?? '');
+}
+
+function applyDexieModifications(
+  obj: Record<string, unknown>,
+  modifications: Record<string, unknown>,
+): Record<string, unknown> {
+  const clone = JSON.parse(JSON.stringify(obj)) as Record<string, unknown>;
+  for (const [keyPath, value] of Object.entries(modifications)) {
+    if (value === undefined) {
+      Dexie.delByKeyPath(clone, keyPath);
+    } else {
+      Dexie.setByKeyPath(clone, keyPath, value);
+    }
+  }
+  return clone;
 }
 
 function getDexieTable(database: GymDatabase, name: TrackedTableName): Table<unknown, unknown> {
@@ -323,7 +338,10 @@ export function attachSQLiteWriteHooks(
 
     table.hook('updating', function (modifications, primKey, obj) {
       if (hydrating) return;
-      const merged = { ...(obj as Record<string, unknown>), ...(modifications as Record<string, unknown>) };
+      const merged = applyDexieModifications(
+        obj as Record<string, unknown>,
+        modifications as Record<string, unknown>,
+      );
       const key = serializeRecordKey(tableName, primKey, merged);
       const payload = JSON.stringify(merged);
       this.onsuccess = () => {

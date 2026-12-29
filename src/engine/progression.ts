@@ -58,6 +58,7 @@ export type ProgressionReason =
   | 'reduced'
   | 'reduced_today'
   | 'comeback'
+  | 'block_deload'
   | 'fallback'
   | 'grid'
   | 'rir_hard'
@@ -676,6 +677,7 @@ export function referenceLoad(sets: LoggedExerciseEntry['sets']) {
 export function computeProgressionTarget(params: {
   bodyweightFactor?: number;
   comebackMode?: boolean;
+  deloadMode?: boolean;
   sessionMode?: SessionMode;
   referenceOnly?: boolean;
   baseKg?: number;
@@ -804,15 +806,20 @@ export function computeProgressionTarget(params: {
   ) {
     const pct =
       resolvedConfig.targetPercent1Rm ?? deriveTargetPercent1Rm(minReps, targetRir);
+    const reducedCold = Boolean(params.comebackMode || params.deloadMode);
     const rawTarget =
-      resolvedConfig.reference1RmKg * (pct / 100) * (params.comebackMode ? 0.9 : 1);
+      resolvedConfig.reference1RmKg * (pct / 100) * (reducedCold ? 0.9 : 1);
     const targetWeight = align(rawTarget);
     const pctText = `${formatWeight(pct, 'kg', lang)} % 1RM`;
     return {
       ...meta,
-      status: params.comebackMode ? 'decrease_weight' : 'consolidate',
-      direction: params.comebackMode ? 'down' : 'hold',
-      reason: params.comebackMode ? 'comeback' : 'percent_target',
+      status: reducedCold ? 'decrease_weight' : 'consolidate',
+      direction: reducedCold ? 'down' : 'hold',
+      reason: params.deloadMode
+        ? 'block_deload'
+        : params.comebackMode
+          ? 'comeback'
+          : 'percent_target',
       suggestedWeightKg: targetWeight,
       suggestedReps: minReps,
       badgeText: pctText,
@@ -1043,6 +1050,23 @@ export function computeProgressionTarget(params: {
         isLargeJump: false,
       };
 
+      if (params.deloadMode) {
+        const deloadWeight = align(ref1Rm * (pct / 100) * 0.9);
+        return {
+          ...pctMeta,
+          status: 'consolidate',
+          direction: 'down',
+          reason: 'block_deload',
+          suggestedWeightKg: deloadWeight,
+          suggestedReps: minReps,
+          badgeText: isEn ? 'Recovery' : 'Erholung',
+          headline: isEn
+            ? `Recovery · ${weightText(deloadWeight)}${unitSuffix} × ${repRange} (${pctText})`
+            : `Erholung · ${weightText(deloadWeight)}${unitSuffix} × ${repRange} (${pctText})`,
+          isPlateau: false,
+        };
+      }
+
       if (params.comebackMode) {
         const comebackWeight = align(ref1Rm * (pct / 100) * 0.9);
         return {
@@ -1159,6 +1183,52 @@ export function computeProgressionTarget(params: {
   }
 
   // COMMON SAFETY CHECKS FOR DOUBLE / LINEAR LOAD / LINEAR REPS
+  if (params.deloadMode) {
+    if (isTimeBased) {
+      return {
+        ...meta,
+        status: 'consolidate',
+        direction: 'hold',
+        reason: 'block_deload',
+        suggestedWeightKg: load,
+        suggestedReps: minReps,
+        badgeText: isEn ? 'Recovery' : 'Erholung',
+        headline: isEn
+          ? `Recovery · hold ${minReps} ${repWord} with reserve`
+          : `Erholung · ${minReps} ${repWord} mit Reserve halten`,
+        lastSummary: summary,
+        isPlateau: false,
+        isLargeJump: false,
+      };
+    }
+    const deloadWeight =
+      weightUnit === 'assisted'
+        ? step(load, 1)
+        : weightUnit === 'bodyweight_plus' && load <= 0
+          ? 0
+          : Math.max(base, Math.min(step(load, -1), align(load * 0.9)));
+    const changed = Math.abs(deloadWeight - load) > 0.0001;
+    return {
+      ...meta,
+      status: 'consolidate',
+      direction: changed ? 'down' : 'hold',
+      reason: 'block_deload',
+      suggestedWeightKg: deloadWeight,
+      suggestedReps: minReps,
+      badgeText: isEn ? 'Recovery' : 'Erholung',
+      headline:
+        (isEn ? 'Recovery' : 'Erholung') +
+        ' · ' +
+        (weightUnit === 'bodyweight_plus' && deloadWeight <= 0
+          ? isEn
+            ? `Bodyweight × ${repRange} ${repWord}`
+            : `Körpergewicht × ${repRange} ${repWord}`
+          : `${weightText(deloadWeight)}${unitSuffix} × ${repRange} ${repWord}`),
+      lastSummary: summary,
+      isPlateau: false,
+      isLargeJump: false,
+    };
+  }
   if (params.comebackMode && !isTimeBased) {
     const lighter =
       weightUnit === 'assisted'
@@ -1723,6 +1793,7 @@ export function evaluateExerciseProgression(params: {
   variantId?: string;
   sessionMode?: SessionMode;
   comebackMode?: boolean;
+  deloadMode?: boolean;
   userBodyweightKg?: number;
   female?: boolean;
   bodyForm?: CalibrationProfile;
@@ -1749,6 +1820,7 @@ export function evaluateExerciseProgression(params: {
     historyNewestFirst: history.entries,
     referenceOnly: history.source === 'legacy',
     comebackMode: params.comebackMode,
+    deloadMode: params.deloadMode,
     sessionMode: params.sessionMode,
     progression: config,
     baseKg: equipmentBaseKg(exercise, params.displayUnit, params.female),

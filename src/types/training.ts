@@ -194,6 +194,8 @@ export interface ActiveExerciseState extends LoadContext {
   planSlotId?: string;
   plannedWorkSets?: number;
   nominalTargetSets?: number;
+  /** True when a time budget compressed this exercise's rest below normal recovery guidelines. */
+  restCompressed?: boolean;
   /** Aufgelöster Progressions-Snapshot beim Workout-Start (optional für Alt-Sessions). */
   progression?: ProgressionConfig;
   slotId: string;
@@ -211,6 +213,28 @@ export interface ActiveExerciseState extends LoadContext {
   sets: ActiveSet[];
 }
 
+export interface ActiveTimeBudget {
+  targetMinutes: number;
+  initialEstimatedMinutes?: number;
+  includeCardio?: boolean;
+  prioritySlotIds?: string[];
+}
+
+export interface WorkoutTimingSummary {
+  /** Model baseline strength minutes for actually completed sets/exercises (excludes cardio). */
+  baselineStrengthMinutes?: number;
+  /** Detected idle pause gaps (> 8 min between sets, long start delay, or forgotten finish) in seconds. */
+  pauseGapSec?: number;
+  /** Effective strength duration in seconds after subtracting cardio and detected idle pause gaps. */
+  activeStrengthSec?: number;
+  /** Median intra-exercise interval between consecutive completed working sets (20–480 s). */
+  medianSetIntervalSec?: number;
+  /** Number of valid intra-exercise set intervals used for medianSetIntervalSec. */
+  countedSetIntervals?: number;
+  /** User-selected session time budget in minutes, if any. */
+  budgetMinutes?: number;
+}
+
 export interface RestTimerState {
   /** Stable across adjustments; absent in workouts saved by earlier versions. */
   instanceId?: string;
@@ -225,12 +249,16 @@ export interface ActiveWorkout {
   profileId?: string;
   planId?: string;
   planRevision?: number;
+  blockId?: string;
+  blockPhase?: BlockPhaseType;
+  deloadMode?: boolean;
   templateId: string;
   templateTitle: string;
   startedAt: number;
   lowSleepMode: boolean;
   sessionMode?: SessionMode;
   comebackMode?: boolean;
+  timeBudget?: ActiveTimeBudget;
   currentExerciseIndex: number;
   exercises: ActiveExerciseState[];
   cardioEntries?: ActiveCardioEntry[];
@@ -260,6 +288,7 @@ export interface LoggedExerciseEntry extends LoadContext {
   sessionMode?: SessionMode;
   lowSleepMode?: boolean;
   comebackMode?: boolean;
+  deloadMode?: boolean;
 }
 
 export interface WorkoutLog {
@@ -267,6 +296,9 @@ export interface WorkoutLog {
   profileId?: string;
   planId?: string;
   planRevision?: number;
+  blockId?: string;
+  blockPhase?: BlockPhaseType;
+  deloadMode?: boolean;
   templateId: string;
   templateTitle: string;
   startedAt: number;
@@ -275,6 +307,7 @@ export interface WorkoutLog {
   lowSleepMode: boolean;
   sessionMode?: SessionMode;
   comebackMode?: boolean;
+  timing?: WorkoutTimingSummary;
   totalVolumeKg: number;
   totalSets: number;
   plannedSets?: number;
@@ -431,6 +464,101 @@ export interface PlanScheduleState {
   preferredFreeWeekdays?: number[];
 }
 
+export type BlockGoal =
+  | 'hypertrophy'
+  | 'priority_focus'
+  | 'strength'
+  | 'consistency';
+
+export type BlockPhaseMode = 'steady' | 'accumulate_intensify';
+
+export type BlockRecoveryPolicy = 'on_demand' | 'planned_end' | 'none';
+
+export type BlockPhaseType = 'accumulation' | 'intensification' | 'deload';
+
+export type BlockMuscleFocus =
+  | 'chest'
+  | 'back'
+  | 'shoulders'
+  | 'arms'
+  | 'quads'
+  | 'glutes'
+  | 'hamstrings'
+  | 'core';
+
+export type BlockSnapshotTrigger =
+  | 'block_start'
+  | 'adaptation_applied'
+  | 'phase_transition'
+  | 'deload_start'
+  | 'deload_end'
+  | 'manual_edit'
+  | 'block_extended'
+  | 'block_closed';
+
+export interface BlockPlanSnapshot {
+  id: string;
+  planRevision: number;
+  createdAt: number;
+  trigger: BlockSnapshotTrigger;
+  phase: BlockPhaseType;
+  label: string;
+  note?: string;
+  progressionDefaults?: PlanProgressionDefaults;
+  units: WorkoutTemplate[];
+}
+
+export interface BlockDecisionRecord {
+  id: string;
+  createdAt: number;
+  kind: 'adaptation' | 'deload' | 'phase_transition' | 'extension';
+  outcome: 'accepted' | 'declined' | 'alternative_low_sleep';
+  summary: string;
+  planRevisionAfter?: number;
+  /** Completed working sessions in block when decision was recorded. */
+  atCompletedSessions: number;
+}
+
+export interface TrainingBlock {
+  id: string;
+  planId: string;
+  name: string;
+  goal: BlockGoal;
+  status: 'active' | 'completed' | 'cancelled';
+  phaseMode: BlockPhaseMode;
+  currentPhase: BlockPhaseType;
+  recoveryPolicy: BlockRecoveryPolicy;
+  /** Target working sessions for the block (flexible by calendar date). */
+  targetSessions: number;
+  /** Nominal weeks selected at setup (e.g. 4, 6, 8) for human context. */
+  plannedWeeks: number;
+  /** Sessions per rotation/week anchor when block started. */
+  sessionsPerCycle: number;
+  /** Optional 0–2 prioritized muscle buckets. */
+  priorityMuscles: BlockMuscleFocus[];
+  /** Optional soft cap in minutes per workout so volume adjustments respect time budget. */
+  maxSessionMinutes?: number;
+  /** Target recovery sessions when currentPhase === 'deload'. */
+  deloadTargetSessions?: number;
+  /** Timestamp when the current deload cycle started. */
+  deloadStartedAt?: number;
+  /** Working-session count when the current deload cycle started. */
+  deloadStartedAtSession?: number;
+  /** Snapshot ID of the regular pre-deload plan state for clean restoration. */
+  preDeloadSnapshotId?: string;
+  startedAt: number;
+  startedDateKey: string;
+  endedAt?: number;
+  endedDateKey?: string;
+  endReason?: 'completed' | 'manual_complete' | 'cancelled' | 'plan_switched' | 'plan_reset';
+  startPlanRevision: number;
+  endPlanRevision?: number;
+  /** Immutable checkpoints so earlier block states & prescriptions stay reconstructable. */
+  snapshots: BlockPlanSnapshot[];
+  /** Confirmed/declined adaptations and deload decisions. */
+  decisions: BlockDecisionRecord[];
+}
+
 export interface TrainingPlan {
   id: string;
   profileId: string;
@@ -457,6 +585,10 @@ export interface TrainingPlan {
   scheduleState: PlanScheduleState;
   /** Optionaler Planstandard für Progression (Standard wenn fehlend: Double Progression ohne RIR-Ziel). */
   progressionDefaults?: PlanProgressionDefaults;
+  /** Optionaler aktiver Trainingsblock auf diesem Plan. */
+  activeBlock?: TrainingBlock;
+  /** Abgeschlossene oder abgebrochene Blöcke dieses Plans (rekonstruierbar). */
+  blockHistory?: TrainingBlock[];
   createdAt: number;
   updatedAt: number;
 }

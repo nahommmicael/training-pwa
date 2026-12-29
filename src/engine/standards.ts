@@ -859,6 +859,7 @@ export function getTodayTargetsInReach(params: {
   planProgressionDefaults?: PlanProgressionDefaults;
   sessionMode?: SessionMode;
   comebackMode?: boolean;
+  deloadMode?: boolean;
   template: WorkoutTemplate;
   logs: WorkoutLog[];
   exercisesMap: Map<string, Exercise>;
@@ -901,13 +902,14 @@ export function getTodayTargetsInReach(params: {
       templateId: template.id,
       sessionMode: params.sessionMode,
       comebackMode: params.comebackMode,
+      deloadMode: params.deloadMode,
       userBodyweightKg,
       female,
       bodyForm: profile,
       lang,
       displayUnit,
     });
-    if (!hist.length || source === 'legacy' || params.comebackMode) continue;
+    if (!hist.length || source === 'legacy' || params.comebackMode || params.deloadMode) continue;
 
     if (prog.status === 'increase_weight' && prog.badgeText) {
       seenIds.add(ex.id);

@@ -59,14 +59,23 @@ import {
 import { evaluateCoachInsight, dismissCoachInsight } from '../../engine/insights';
 import { formatCardioBrief, type ActiveCardioEntry } from '../../engine/cardio';
 import {
-  estimateWorkoutMinutes,
+  estimatePersonalWorkoutDuration,
   getLatestUserBodyweightKg,
   logStandaloneCardioSession,
+  planSessionWithTimeBudget,
   resolveSlotForSessionMode,
   startWorkoutFromTemplate,
 } from '../../engine/workoutActions';
+import {
+  calibratePersonalPace,
+  formatDurationRange,
+  type SessionTimeBudgetConfig,
+} from '../../engine/timeBudget';
 import type { CardioActivityState } from '../../engine/workoutLiveActivity';
 import { CardioLiveRunner, CardioPickerSheet, type CardioSavePayload } from './CardioSheet';
+import { TimeBudgetSheet } from './TimeBudgetSheet';
+import { TrainingBlockSheet } from '../plan/TrainingBlockSheet';
+import { blockPhaseLabel, evaluateBlockStatus } from '../../engine/trainingBlock';
 import { isNativeIos, haptics } from '../../engine/nativeBridge';
 import {
   CIRCUMFERENCE_META,
@@ -75,8 +84,10 @@ import {
   type BodyMetric,
   type CircumferenceKey,
   type Exercise,
+  type ExercisePreference,
   type PlanProgressionDefaults,
   type SessionMode,
+  type TrainingPlan,
   type WorkoutLog,
   type WorkoutTemplate,
 } from '../../types/training';
@@ -94,11 +105,16 @@ import {
 interface HomeViewProps {
   previewReadOnly?: boolean;
   templates: WorkoutTemplate[];
+  exercises?: Exercise[];
   exercisesMap: Map<string, Exercise>;
   logs: WorkoutLog[];
   bodyMetrics: BodyMetric[];
   settings: AppSettings;
+  activePlan?: TrainingPlan | null;
   planProgressionDefaults?: PlanProgressionDefaults;
+  excludedExerciseIds?: string[];
+  excludedMovements?: string[];
+  exercisePrefs?: ExercisePreference[];
   female?: boolean;
   bodyForm?: 'male' | 'female' | 'neutral';
   activeWorkout?: ActiveWorkout | null;
@@ -121,12 +137,17 @@ function isStandaloneMode(): boolean {
 
 export const HomeView: React.FC<HomeViewProps> = ({
   templates,
+  exercises: exercisesProp,
   exercisesMap,
   logs,
   bodyMetrics,
   previewReadOnly = false,
   settings,
+  activePlan,
   planProgressionDefaults,
+  excludedExerciseIds,
+  excludedMovements,
+  exercisePrefs,
   female: femaleProp,
   bodyForm: bodyFormProp,
   activeWorkout = null,
@@ -165,6 +186,29 @@ export const HomeView: React.FC<HomeViewProps> = ({
     if (chooseLowSleep) { setSessionMode('low_sleep'); onLowSleepConsumed?.(); }
   }, [chooseLowSleep, onLowSleepConsumed]);
   const [comebackEnabled, setComebackEnabled] = useTabValue<boolean | null>('comebackEnabled', null);
+  const [sessionTimeBudgetRaw, setSessionTimeBudgetRaw] = useTabValue<string | null>('sessionTimeBudget', null);
+  const sessionTimeBudget = useMemo<SessionTimeBudgetConfig | null>(() => {
+    if (!sessionTimeBudgetRaw) return null;
+    try {
+      const parsed = JSON.parse(sessionTimeBudgetRaw) as Partial<SessionTimeBudgetConfig>;
+      if (typeof parsed?.targetMinutes === 'number' && Number.isFinite(parsed.targetMinutes)) {
+        return {
+          targetMinutes: parsed.targetMinutes,
+          prioritySlotIds: Array.isArray(parsed.prioritySlotIds) ? parsed.prioritySlotIds : [],
+          keepCardio: parsed.keepCardio ?? true,
+          allowSupersets: parsed.allowSupersets ?? true,
+        };
+      }
+      return null;
+    } catch {
+      return null;
+    }
+  }, [sessionTimeBudgetRaw]);
+  const setSessionTimeBudget = (cfg: SessionTimeBudgetConfig | null) => {
+    setSessionTimeBudgetRaw(cfg ? JSON.stringify(cfg) : null);
+  };
+  const [budgetSheetOpen, setBudgetSheetOpen] = useState(false);
+  const [blockSheetOpen, setBlockSheetOpen] = useState(false);
   const [pickerOpen, setPickerOpen] = useState(false);
   const [weekPlannerOpen, setWeekPlannerOpen] = useState(false);
   const [cardioLogOpen, setCardioLogOpen] = useState(false);
@@ -302,6 +346,40 @@ export const HomeView: React.FC<HomeViewProps> = ({
   const isComebackActive =
     comebackInfo.isComeback && (comebackEnabled ?? true);
 
+  const isActiveBlockDeload =
+    activePlan?.activeBlock?.status === 'active' &&
+    activePlan.activeBlock.currentPhase === 'deload';
+
+  const blockEvaluation = useMemo(() => {
+    if (previewReadOnly || !activePlan?.activeBlock || activePlan.activeBlock.status !== 'active') {
+      return null;
+    }
+    return evaluateBlockStatus({
+      plan: activePlan,
+      logs,
+      exercises: exercisesProp ?? [...exercisesMap.values()],
+      exercisesMap,
+      excludedExerciseIds,
+      excludedMovements,
+      exercisePrefs,
+      userBodyweightKg,
+      nowMs: now.getTime(),
+      lang: language,
+    });
+  }, [
+    previewReadOnly,
+    activePlan,
+    logs,
+    exercisesProp,
+    exercisesMap,
+    excludedExerciseIds,
+    excludedMovements,
+    exercisePrefs,
+    userBodyweightKg,
+    now,
+    language,
+  ]);
+
   const todayMissions = useMemo(() => {
     if (!activeTemplate) return [];
     return getTodayTargetsInReach({
@@ -310,6 +388,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
       planProgressionDefaults,
       sessionMode,
       comebackMode: isComebackActive,
+      deloadMode: isActiveBlockDeload,
       template: activeTemplate,
       logs,
       exercisesMap,
@@ -319,7 +398,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
       lang: language,
       displayUnit: massUnit,
     });
-  }, [activeTemplate, logs, exercisesMap, userBodyweightKg, isFemale, calibrationBodyForm, language, massUnit, activeProfile?.id, activeProfile?.activePlanId, settings.activeProfileId, planProgressionDefaults, sessionMode, isComebackActive]);
+  }, [activeTemplate, logs, exercisesMap, userBodyweightKg, isFemale, calibrationBodyForm, language, massUnit, activeProfile?.id, activeProfile?.activePlanId, settings.activeProfileId, planProgressionDefaults, sessionMode, isComebackActive, isActiveBlockDeload]);
 
   const [coachDismissed, setCoachDismissed] = useState<Record<string, number>>({});
   const coachInsight = useMemo(() => {
@@ -334,6 +413,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
       userBodyweightKg,
       dismissedMap: coachDismissed,
       lang: language,
+      isDeloadActive: isActiveBlockDeload,
     });
   }, [
     activeWorkout,
@@ -346,6 +426,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
     coachDismissed,
     userBodyweightKg,
     language,
+    isActiveBlockDeload,
   ]);
 
   const todayIsSunday =
@@ -396,12 +477,66 @@ export const HomeView: React.FC<HomeViewProps> = ({
     ? 'radial-gradient(120% 90% at 80% 0%, rgba(255,255,255,0.05) 0%, rgba(21,21,23,0) 65%)'
     : 'radial-gradient(120% 90% at 85% 0%, rgba(var(--app-action-rgb), 0.16) 0%, rgba(21,21,23,0) 68%)';
 
+  const paceCalibration = useMemo(
+    () =>
+      calibratePersonalPace({
+        logs,
+        templates: sortedTemplates,
+        exercisesMap,
+        targetTemplateId: activeTemplate?.id,
+        targetSessionMode: sessionMode,
+        profileId: activeProfile?.id ?? settings.activeProfileId,
+        nowMs: now.getTime(),
+      }),
+    [logs, sortedTemplates, exercisesMap, activeTemplate?.id, sessionMode, activeProfile?.id, settings.activeProfileId, now],
+  );
+
+  const personalEstimate = useMemo(() => {
+    if (!activeTemplate) return null;
+    return estimatePersonalWorkoutDuration({
+      template: activeTemplate,
+      sessionMode,
+      exercisesMap,
+      logs,
+      templates: sortedTemplates,
+      profileId: activeProfile?.id ?? settings.activeProfileId,
+      nowMs: now.getTime(),
+      calibrationOverride: paceCalibration,
+    });
+  }, [activeTemplate, sessionMode, exercisesMap, logs, sortedTemplates, activeProfile?.id, settings.activeProfileId, now, paceCalibration]);
+
+  const sanitizedSessionBudget = useMemo<SessionTimeBudgetConfig | null>(() => {
+    if (!sessionTimeBudget || !activeTemplate) return null;
+    const validIds = new Set(activeTemplate.slots.map((s) => s.slotId));
+    return {
+      ...sessionTimeBudget,
+      prioritySlotIds: (sessionTimeBudget.prioritySlotIds ?? []).filter((id) => validIds.has(id)),
+    };
+  }, [sessionTimeBudget, activeTemplate]);
+
+  const activeBudgetPlan = useMemo(() => {
+    if (!activeTemplate || !sanitizedSessionBudget) return null;
+    return planSessionWithTimeBudget({
+      template: activeTemplate,
+      budget: sanitizedSessionBudget,
+      baseSessionMode: sessionMode,
+      exercisesMap,
+      logs,
+      templates: sortedTemplates,
+      profileId: activeProfile?.id ?? settings.activeProfileId,
+      nowMs: now.getTime(),
+      lang: language,
+      calibrationOverride: paceCalibration,
+    });
+  }, [activeTemplate, sanitizedSessionBudget, sessionMode, exercisesMap, logs, sortedTemplates, activeProfile?.id, settings.activeProfileId, now, language, paceCalibration]);
+
   const handleStart = async () => {
     if (!activeTemplate) return;
     unlockAudio();
     await startWorkoutFromTemplate({
       template: activeTemplate,
       sessionMode,
+      budgetPlan: activeBudgetPlan ?? undefined,
       comebackMode: isComebackActive,
       displayUnit: massUnit,
       exercisesMap,
@@ -888,6 +1023,73 @@ export const HomeView: React.FC<HomeViewProps> = ({
             </button>
           </div>
         )}
+        {activePlan?.activeBlock?.status === 'active' && blockEvaluation && (
+          <button
+            type="button"
+            onClick={() => {
+              haptics.selection();
+              setBlockSheetOpen(true);
+            }}
+            className="w-full min-h-11 -mb-1 border-t border-white/[0.07] pt-2.5 flex items-center justify-between gap-2 text-left text-[12px] active:opacity-75 transition-opacity"
+          >
+            <span className="inline-flex items-center gap-2 min-w-0">
+              <Layers
+                className="h-3.5 w-3.5 shrink-0"
+                style={{
+                  color:
+                    activePlan.activeBlock.currentPhase === 'deload'
+                      ? '#FF9F0A'
+                      : 'var(--app-action)',
+                }}
+              />
+              <span className="text-white/90 font-medium truncate">
+                {activePlan.activeBlock.name}
+              </span>
+              <span className="text-ink-secondary tabular-nums shrink-0">
+                ·{' '}
+                {activePlan.activeBlock.currentPhase === 'deload'
+                  ? `${blockEvaluation.progress.deloadCompletedSessions}/${blockEvaluation.progress.deloadTargetSessions} ${
+                      language === 'en' ? 'recovery' : 'Erholung'
+                    }`
+                  : `${blockEvaluation.progress.completedSessions}/${blockEvaluation.progress.targetSessions}`}
+              </span>
+            </span>
+            <span className="inline-flex items-center gap-1.5 shrink-0">
+              {blockEvaluation.proposal ? (
+                <span
+                  className="rounded-full px-2 py-0.5 text-[10.5px] font-semibold"
+                  style={{
+                    backgroundColor:
+                      blockEvaluation.proposal.kind === 'deload_suggestion'
+                        ? 'rgba(255, 159, 10, 0.18)'
+                        : blockEvaluation.proposal.kind === 'block_complete'
+                          ? 'rgba(48, 209, 88, 0.18)'
+                          : 'rgba(var(--app-action-rgb), 0.18)',
+                    color:
+                      blockEvaluation.proposal.kind === 'deload_suggestion'
+                        ? '#FF9F0A'
+                        : blockEvaluation.proposal.kind === 'block_complete'
+                          ? '#30D158'
+                          : 'var(--app-action)',
+                  }}
+                >
+                  {blockEvaluation.proposal.kind === 'block_complete'
+                    ? language === 'en'
+                      ? 'Complete'
+                      : 'Ziel erreicht'
+                    : language === 'en'
+                      ? 'Preview'
+                      : 'Vorschau'}
+                </span>
+              ) : (
+                <span className="text-ink-tertiary">
+                  {blockPhaseLabel(activePlan.activeBlock.currentPhase, language)}
+                </span>
+              )}
+              <ChevronRight className="h-3.5 w-3.5 text-ink-tertiary" />
+            </span>
+          </button>
+        )}
       </section>
 
       {/* iPhone Safari Homescreen hint */}
@@ -1137,24 +1339,67 @@ export const HomeView: React.FC<HomeViewProps> = ({
               )}
 
             {/* Compact Labor Metrics Strip */}
-            <div className="pt-2 flex flex-wrap items-center gap-x-3.5 gap-y-1 text-[12.5px] text-ink-secondary tabular-nums">
-              <span className="inline-flex items-center gap-1.5">
-                <Clock3 className="h-3.5 w-3.5 opacity-80" />~
-                {estimateWorkoutMinutes(activeTemplate.slots, sessionMode, exercisesMap, activeTemplate.cardioBlocks)} {m.common.minShort}
-              </span>
-              <span className="inline-flex items-center gap-1.5">
-                <Layers className="h-3.5 w-3.5 opacity-80" />
-                {activeTemplate.slots.reduce(
-                  (sum, slot) => sum + resolveSlotForSessionMode(slot, sessionMode).targetSets,
-                  0,
-                )}{' '}
-                {m.common.setPlural}
-              </span>
-              <span>
-                {activeTemplate.slots.length} {m.common.exercises}
-              </span>
-              {lastPerformedForTemplate && <span>· {lastPerformedForTemplate}</span>}
-            </div>
+            {(() => {
+              const shownEstimate = activeBudgetPlan?.estimate ?? personalEstimate;
+              const planTargetSets = activeTemplate.slots.map((s) => s.targetSets);
+              const totalSetsCount = activeBudgetPlan
+                ? activeBudgetPlan.slots.reduce((sum, item) => sum + item.targetSets, 0)
+                : activeTemplate.slots.reduce(
+                    (sum, slot, index) =>
+                      sum +
+                      resolveSlotForSessionMode(slot, sessionMode, { index, planTargetSets })
+                        .targetSets,
+                    0,
+                  );
+              const exercisesCount = activeBudgetPlan
+                ? activeBudgetPlan.slots.length
+                : activeTemplate.slots.length;
+              return (
+                <div className="pt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-[12.5px] text-ink-secondary tabular-nums">
+                  <button
+                    type="button"
+                    onClick={() => setBudgetSheetOpen(true)}
+                    aria-label={
+                      language === 'en'
+                        ? 'Adjust session duration or time budget'
+                        : 'Trainingsdauer prüfen oder Zeitbudget festlegen'
+                    }
+                    className={`inline-flex min-h-[44px] -my-2.5 items-center gap-1.5 rounded-full active:opacity-75 transition-opacity ${
+                      activeBudgetPlan
+                        ? activeBudgetPlan.fitsBudget
+                          ? 'font-semibold'
+                          : 'font-semibold text-status-warn'
+                        : 'text-white/85'
+                    }`}
+                    style={
+                      activeBudgetPlan && activeBudgetPlan.fitsBudget
+                        ? { color: 'var(--app-action)' }
+                        : undefined
+                    }
+                  >
+                    <Clock3 className="h-3.5 w-3.5 opacity-85" />
+                    <span>
+                      {shownEstimate
+                        ? formatDurationRange(
+                            shownEstimate.minMinutes,
+                            shownEstimate.maxMinutes,
+                            language,
+                          )
+                        : `${activeTemplate.estimatedMinutes} ${m.common.minShort}`}
+                    </span>
+                    <ChevronDown className="h-3 w-3 opacity-65" />
+                  </button>
+                  <span className="inline-flex items-center gap-1.5">
+                    <Layers className="h-3.5 w-3.5 opacity-80" />
+                    {totalSetsCount} {m.common.setPlural}
+                  </span>
+                  <span>
+                    {exercisesCount} {m.common.exercises}
+                  </span>
+                  {lastPerformedForTemplate && <span>· {lastPerformedForTemplate}</span>}
+                </div>
+              );
+            })()}
           </div>
 
           {/* 3-Way Labor Session Mode Selector with Sliding Pill */}
@@ -1220,7 +1465,75 @@ export const HomeView: React.FC<HomeViewProps> = ({
             </button>
           </SlidingSegmentedControl>
 
-          {sessionMode === 'low_sleep' && <p className="text-[13px] leading-snug text-ink-secondary">{m.home.lowSleepHint}</p>}
+          {sessionMode === 'low_sleep' && !activeBudgetPlan && (
+            <p className="text-[13px] leading-snug text-ink-secondary">{m.home.lowSleepHint}</p>
+          )}
+          {sessionMode === 'express' && !activeBudgetPlan && (
+            <div className="flex items-center justify-between gap-2 text-[12.5px] text-ink-secondary">
+              <span className="leading-snug">
+                {language === 'en'
+                  ? 'Shorter rests & trimmed late sets.'
+                  : 'Kürzere Pausen & gestraffte späte Sätze.'}
+              </span>
+              <button
+                type="button"
+                onClick={() => setBudgetSheetOpen(true)}
+                className="inline-flex min-h-[44px] -my-2.5 shrink-0 items-center font-semibold active:opacity-75"
+                style={{ color: 'var(--app-action)' }}
+              >
+                {language === 'en' ? 'Set budget' : 'Zeitbudget'}
+              </button>
+            </div>
+          )}
+          {activeBudgetPlan && (
+            <div
+              className={`rounded-2xl px-3 py-2 flex items-center justify-between gap-2 border ${
+                activeBudgetPlan.fitsBudget
+                  ? 'bg-black/35 border-white/[0.08]'
+                  : 'bg-status-warn/10 border-status-warn/25'
+              }`}
+            >
+              <button
+                type="button"
+                onClick={() => setBudgetSheetOpen(true)}
+                className="min-w-0 flex-1 min-h-[36px] text-left active:opacity-75"
+              >
+                <p
+                  className={`text-[12.5px] font-semibold truncate ${
+                    activeBudgetPlan.fitsBudget ? 'text-white' : 'text-status-warn'
+                  }`}
+                >
+                  {language === 'en'
+                    ? `Time budget ${activeBudgetPlan.budgetMinutes} min${activeBudgetPlan.fitsBudget ? '' : ` · min. ~${activeBudgetPlan.minFeasibleMinutes} min`}`
+                    : `Zeitbudget ${activeBudgetPlan.budgetMinutes} Min.${activeBudgetPlan.fitsBudget ? '' : ` · mind. ~${activeBudgetPlan.minFeasibleMinutes} Min.`}`}
+                </p>
+                <p className="text-[11.5px] text-ink-secondary truncate">
+                  {activeBudgetPlan.summaryChanges.slice(0, 2).join(' · ')}
+                </p>
+              </button>
+              <div className="flex items-center gap-1 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => setBudgetSheetOpen(true)}
+                  className="min-h-[44px] -my-2 px-2 text-[12px] font-semibold active:opacity-75"
+                  style={{ color: 'var(--app-action)' }}
+                >
+                  {m.common.change}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    haptics.selection();
+                    setSessionTimeBudget(null);
+                  }}
+                  aria-label={language === 'en' ? 'Clear time budget' : 'Zeitbudget zurücksetzen'}
+                  className="flex h-9 w-9 items-center justify-center rounded-full bg-white/[0.07] text-ink-secondary active:bg-white/[0.15]"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              </div>
+            </div>
+          )}
 
           {/* Optional Comeback Mode (>= 10 days break) */}
           {comebackInfo.isComeback && (
@@ -1322,11 +1635,25 @@ export const HomeView: React.FC<HomeViewProps> = ({
 
           {/* Labor-Style Exercise Preview (initial 3 + expandable) */}
           <div className="space-y-1">
-            <div className="divide-y divide-white/[0.06]">
-              {(() => {
-                const rows = activeTemplate.slots.map((slot, idx) => {
+            {(() => {
+              const planTargetSets = activeTemplate.slots.map((s) => s.targetSets);
+              const previewItems = activeBudgetPlan
+                ? activeBudgetPlan.slots.map((item) => ({
+                    slot: item.slot,
+                    setsCount: item.targetSets,
+                    supersetWithNext: item.supersetWithNext,
+                  }))
+                : activeTemplate.slots.map((slot, index) => ({
+                    slot,
+                    setsCount: resolveSlotForSessionMode(slot, sessionMode, {
+                      index,
+                      planTargetSets,
+                    }).targetSets,
+                    supersetWithNext: Boolean(slot.supersetWithNext),
+                  }));
+              const rows = previewItems.map((item, idx) => {
+                const { slot, setsCount, supersetWithNext } = item;
                 const ex = exercisesMap.get(slot.primaryExerciseId);
-                const { targetSets: setsCount } = resolveSlotForSessionMode(slot, sessionMode);
 
                 return (
                   <div
@@ -1344,6 +1671,14 @@ export const HomeView: React.FC<HomeViewProps> = ({
                           language,
                         )}
                       </span>
+                      {supersetWithNext && (
+                        <span
+                          className="shrink-0 text-[11px] font-semibold text-ink-tertiary"
+                          title={language === 'en' ? 'Superset' : 'Supersatz'}
+                        >
+                          ⇄
+                        </span>
+                      )}
                     </div>
                     <span className="shrink-0 text-[12px] text-ink-secondary tabular-nums">
                       {setsCount} × {slot.minReps}–{slot.maxReps}
@@ -1351,39 +1686,75 @@ export const HomeView: React.FC<HomeViewProps> = ({
                   </div>
                 );
               });
-              return <>{rows.slice(0,3)}{rows.length>3&&<MotionDisclosure open={exercisePreviewExpanded}><div className="divide-y divide-white/[0.06]">{rows.slice(3)}</div></MotionDisclosure>}</>;
-              })()}
-            </div>
-            {activeTemplate.slots.length > 3 && (
-              <button
-                type="button"
-                onClick={() => setExercisePreviewExpanded((expanded) => !expanded)}
-                aria-expanded={exercisePreviewExpanded}
-                className="inline-flex min-h-10 items-center gap-1.5 text-[12.5px] font-medium text-ink-secondary active:opacity-75"
-              >
-                {exercisePreviewExpanded
-                  ? m.home.showLess
-                  : `${m.home.showMore} (${activeTemplate.slots.length - 3})`}
-                {exercisePreviewExpanded ? (
-                  <ChevronUp className="h-3.5 w-3.5" />
-                ) : (
-                  <ChevronDown className="h-3.5 w-3.5" />
-                )}
-              </button>
-            )}
-            {activeTemplate.cardioBlocks && activeTemplate.cardioBlocks.length > 0 && (
-              <div className="pt-1.5 flex flex-wrap gap-1.5">
-                {activeTemplate.cardioBlocks.map((cb) => (
-                  <span
-                    key={cb.id}
-                    className="inline-flex items-center gap-1.5 rounded-full bg-white/[0.06] border border-white/[0.08] px-2.5 py-1 text-[11.5px] font-medium text-white/85"
-                  >
-                    <Activity className="h-3 w-3 shrink-0" style={{ color: 'var(--app-action)' }} />
-                    {formatCardioBrief(cb, language)}
-                  </span>
-                ))}
-              </div>
-            )}
+              const activeCardioBlocks = activeBudgetPlan
+                ? activeBudgetPlan.cardioBlocks
+                : activeTemplate.cardioBlocks ?? [];
+
+              return (
+                <>
+                  <div className="divide-y divide-white/[0.06]">
+                    {rows.slice(0, 3)}
+                    {rows.length > 3 && (
+                      <MotionDisclosure open={exercisePreviewExpanded}>
+                        <div className="divide-y divide-white/[0.06]">{rows.slice(3)}</div>
+                      </MotionDisclosure>
+                    )}
+                  </div>
+                  {rows.length > 3 && (
+                    <button
+                      type="button"
+                      onClick={() => setExercisePreviewExpanded((expanded) => !expanded)}
+                      aria-expanded={exercisePreviewExpanded}
+                      className="inline-flex min-h-10 items-center gap-1.5 text-[12.5px] font-medium text-ink-secondary active:opacity-75"
+                    >
+                      {exercisePreviewExpanded
+                        ? m.home.showLess
+                        : `${m.home.showMore} (${rows.length - 3})`}
+                      {exercisePreviewExpanded ? (
+                        <ChevronUp className="h-3.5 w-3.5" />
+                      ) : (
+                        <ChevronDown className="h-3.5 w-3.5" />
+                      )}
+                    </button>
+                  )}
+                  {activeBudgetPlan && activeBudgetPlan.omittedSlots.length > 0 && (
+                    <p className="pt-1 text-[11.5px] text-ink-tertiary leading-snug">
+                      {language === 'en' ? 'Skipped today (plan unchanged): ' : 'Heute ausgelassen (Plan unverändert): '}
+                      {activeBudgetPlan.omittedSlots
+                        .map((o) =>
+                          localizeExerciseName(
+                            o.slot.primaryExerciseId,
+                            exercisesMap.get(o.slot.primaryExerciseId)?.name ??
+                              o.slot.primaryExerciseId,
+                            language,
+                          ),
+                        )
+                        .join(', ')}
+                    </p>
+                  )}
+                  {activeCardioBlocks.length > 0 && (
+                    <div className="pt-1.5 flex flex-wrap gap-1.5">
+                      {activeCardioBlocks.map((cb) => (
+                        <span
+                          key={cb.id}
+                          className="inline-flex items-center gap-1.5 rounded-full bg-white/[0.06] border border-white/[0.08] px-2.5 py-1 text-[11.5px] font-medium text-white/85"
+                        >
+                          <Activity className="h-3 w-3 shrink-0" style={{ color: 'var(--app-action)' }} />
+                          {formatCardioBrief(cb, language)}
+                        </span>
+                      ))}
+                    </div>
+                  )}
+                  {activeBudgetPlan?.cardioOmitted && (
+                    <p className="pt-1 text-[11.5px] text-ink-tertiary">
+                      {language === 'en'
+                        ? 'Planned cardio skipped today.'
+                        : 'Geplantes Cardio heute ausgelassen.'}
+                    </p>
+                  )}
+                </>
+              );
+            })()}
           </div>
 
         </section>
@@ -1530,6 +1901,15 @@ export const HomeView: React.FC<HomeViewProps> = ({
           {sortedTemplates.map((tpl) => {
             const isSelected = activeTemplate?.id === tpl.id;
             const queueIdx = schedule.templateQueue.indexOf(tpl.id);
+            const tplEst = estimatePersonalWorkoutDuration({
+              template: tpl,
+              sessionMode,
+              exercisesMap,
+              logs,
+              templates: sortedTemplates,
+              profileId: activeProfile?.id ?? settings.activeProfileId,
+              nowMs: now.getTime(),
+            });
             return (
               <button
                 key={tpl.id}
@@ -1538,21 +1918,21 @@ export const HomeView: React.FC<HomeViewProps> = ({
                   void handleSelectTemplateForToday(tpl.id, true);
                   setPickerOpen(false);
                 }}
-                className="w-full rounded-2xl p-3.5 text-left flex items-center justify-between transition-colors"
+                className="w-full rounded-2xl p-3.5 text-left flex items-center justify-between gap-2 transition-colors"
                 style={{
                   backgroundColor: isSelected
                     ? 'rgba(var(--app-action-rgb), 0.15)'
                     : 'rgba(255, 255, 255, 0.06)',
                 }}
               >
-                <div>
+                <div className="min-w-0">
                   <div className="flex items-center gap-2">
-                    <span className="text-[15px] font-semibold text-white">
+                    <span className="text-[15px] font-semibold text-white truncate">
                       {localizeTemplateText(tpl.code, language)}
                     </span>
                     {queueIdx === 0 && (
                       <span
-                        className="rounded-full px-2 py-0.5 text-[10px] font-semibold"
+                        className="rounded-full px-2 py-0.5 text-[10px] font-semibold shrink-0"
                         style={{
                           backgroundColor: 'rgba(var(--app-action-rgb), 0.2)',
                           color: 'var(--app-action)',
@@ -1562,18 +1942,23 @@ export const HomeView: React.FC<HomeViewProps> = ({
                       </span>
                     )}
                     {queueIdx === 1 && (
-                      <span className="rounded-full bg-white/[0.08] px-2 py-0.5 text-[10px] font-medium text-ink-secondary">
+                      <span className="rounded-full bg-white/[0.08] px-2 py-0.5 text-[10px] font-medium text-ink-secondary shrink-0">
                         {language === 'en' ? 'After' : 'Danach'}
                       </span>
                     )}
                   </div>
                   {tpl.title && tpl.title.trim() !== tpl.code.trim() && (
-                    <p className="text-[13px] text-ink-secondary">
+                    <p className="text-[13px] text-ink-secondary truncate">
                       {localizeTemplateText(tpl.title, language)}
                     </p>
                   )}
                 </div>
-                {isSelected && <Check className="h-5 w-5" style={{ color: 'var(--app-action)' }} />}
+                <div className="flex items-center gap-2 shrink-0">
+                  <span className="text-[12px] text-ink-secondary tabular-nums">
+                    {formatDurationRange(tplEst.minMinutes, tplEst.maxMinutes, language)}
+                  </span>
+                  {isSelected && <Check className="h-5 w-5" style={{ color: 'var(--app-action)' }} />}
+                </div>
               </button>
             );
           })}
@@ -1972,6 +2357,25 @@ export const HomeView: React.FC<HomeViewProps> = ({
         )}
       </div>
 
+      {activeTemplate && personalEstimate && (
+        <TimeBudgetSheet
+          open={budgetSheetOpen}
+          onClose={() => setBudgetSheetOpen(false)}
+          template={activeTemplate}
+          sessionMode={sessionMode}
+          exercisesMap={exercisesMap}
+          logs={logs}
+          templates={sortedTemplates}
+          profileId={activeProfile?.id ?? settings.activeProfileId}
+          nowMs={now.getTime()}
+          baseEstimate={personalEstimate}
+          calibration={paceCalibration}
+          currentBudget={sanitizedSessionBudget}
+          lang={language}
+          onApply={(cfg) => setSessionTimeBudget(cfg)}
+        />
+      )}
+
       <CardioPickerSheet
         open={cardioLogOpen}
         onClose={() => setCardioLogOpen(false)}
@@ -1991,6 +2395,26 @@ export const HomeView: React.FC<HomeViewProps> = ({
           onComplete={(mins) => {
             void commitStandaloneCardio({ ...runningCardio, durationMinutes: mins });
             setRunningCardio(null);
+          }}
+        />
+      )}
+
+      {activePlan && !previewReadOnly && (
+        <TrainingBlockSheet
+          open={blockSheetOpen}
+          onClose={() => setBlockSheetOpen(false)}
+          plan={activePlan}
+          logs={logs}
+          exercises={exercisesProp ?? [...exercisesMap.values()]}
+          exercisesMap={exercisesMap}
+          excludedExerciseIds={excludedExerciseIds}
+          excludedMovements={excludedMovements}
+          exercisePrefs={exercisePrefs}
+          userBodyweightKg={userBodyweightKg}
+          onChooseLowSleepForToday={() => setSessionMode('low_sleep')}
+          onStatusMessage={(msg) => {
+            setCardioToast(msg);
+            window.setTimeout(() => setCardioToast(null), 3200);
           }}
         />
       )}

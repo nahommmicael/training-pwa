@@ -77,6 +77,81 @@ export const dayText = (n: number, lang: 'de' | 'en' = 'de') =>
       ? '1 Trainingstag'
       : `${n} Trainingstage`;
 
+const planNumber = (n: number, lang: 'de' | 'en') =>
+  n.toLocaleString(lang === 'en' ? 'en-US' : 'de-DE', { maximumFractionDigits: 1 });
+
+type PlannedAtlasContext = { scopeLabel: string; average: boolean };
+
+function PlannedAreaDetails({ row, summary, planned, lang, close, onNeighbor, formatExerciseName }: {
+  row: Area;
+  summary: Summary;
+  planned: PlannedAtlasContext;
+  lang: 'de' | 'en';
+  close: () => void;
+  onNeighbor: (id: Region) => void;
+  formatExerciseName: (name: string) => string;
+}) {
+  const en = lang === 'en';
+  const focus = buildFocusBreakdown(row.id, summary, lang);
+  const contributions = new Map<string, { direct: number; secondary: number }>();
+  for (const [kind, sources] of [['direct', row.direct], ['secondary', row.indirect]] as const) {
+    for (const { entry } of sources) {
+      const current = contributions.get(entry.name) ?? { direct: 0, secondary: 0 };
+      current[kind] += entry.sets;
+      contributions.set(entry.name, current);
+    }
+  }
+  return (
+    <SheetFrame title={regionName(row.id, lang)} onClose={close}>
+      <small>{planned.scopeLabel}</small>
+      {atlasCluster(row.id).length > 0 && (
+        <div className="atlas-region-pills" role="group" aria-label={en ? 'Muscles' : 'Muskeln'}>
+          {atlasCluster(row.id).map(id => (
+            <button type="button" key={id} aria-pressed={id === row.id} onClick={() => onNeighbor(id)}>
+              {regionName(id, lang)}
+            </button>
+          ))}
+        </div>
+      )}
+      <div className="grid grid-cols-2 gap-3 my-4">
+        <div><strong className="text-[26px] tabular-nums">{planNumber(row.sets, lang)}</strong><small>{en ? 'Direct sets' : 'Direkte Sätze'}</small></div>
+        <div><strong className="text-[26px] tabular-nums">{planNumber(row.effectiveSets, lang)}</strong><small>{en ? 'Weighted · model estimate' : 'Gewichtet · Modellschätzung'}</small></div>
+      </div>
+      <small>{en ? 'Secondary sets count at half weight.' : 'Mitbeteiligte Sätze zählen zur Hälfte.'}</small>
+      {focus && focus.rows.some(item => item.sets > 0) && (
+        <div className="atlas-focus-section">
+          <h3>{focus.title}</h3>
+          <small>{focus.subtitle}</small>
+          <div className="region-sources list">
+            {focus.rows.map(item => (
+              <div className="row atlas-focus-row" key={item.key}>
+                <div className="atlas-focus-top"><span>{item.label}</span><strong>{planNumber(item.sets, lang)}</strong></div>
+                <div className="atlas-focus-bar"><div className="atlas-focus-fill" style={{ width: `${item.sets / focus.maxSets * 100}%` }} /></div>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+      <h3>{en ? 'Planned exercises' : 'Geplante Übungen'}</h3>
+      {contributions.size ? (
+        <div className="region-sources list">
+          {[...contributions].map(([name, value]) => (
+            <div className="row atlas-focus-row" key={name}>
+              <div className="atlas-focus-top"><span>{formatExerciseName(name)}</span>
+                <strong className="text-right tabular-nums">
+                  {value.direct > 0 && `${planNumber(value.direct, lang)} ${en ? 'direct' : 'direkt'}`}
+                  {value.direct > 0 && value.secondary > 0 && ' · '}
+                  {value.secondary > 0 && `${planNumber(value.secondary, lang)} ${en ? 'secondary' : 'mitbeteiligt'}`}
+                </strong>
+              </div>
+            </div>
+          ))}
+        </div>
+      ) : <small>{en ? 'No sets planned for this region.' : 'Für diese Region sind keine Sätze geplant.'}</small>}
+    </SheetFrame>
+  );
+}
+
 const EQUIPMENT_ORDER: EquipmentCategory[] = [
   'machine',
   'dumbbell',
@@ -869,6 +944,9 @@ export function MuscleAtlas({
   onRotateSnap,
   onRegionSelect,
   onNeighborSelect,
+  planned,
+  paused = false,
+  onOpenPlanVolume,
 }: {
   summary: Summary;
   previous?: Summary;
@@ -900,6 +978,9 @@ export function MuscleAtlas({
   onRotateSnap?: () => void;
   onRegionSelect?: () => void;
   onNeighborSelect?: () => void;
+  planned?: PlannedAtlasContext;
+  paused?: boolean;
+  onOpenPlanVolume?: () => void;
 }) {
   const isEn = lang === 'en';
   const [list, setList] = useState(initialList);
@@ -945,13 +1026,15 @@ export function MuscleAtlas({
       </div>
       <div className="atlas-meta" style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', columnGap: 12, rowGap: 0 }}>
         <small style={{ margin: 0 }}>
-          {summary.hasData
+          {planned
+            ? `${planNumber(summary.total, lang)} ${isEn ? 'planned working sets' : 'geplante Arbeitssätze'}`
+            : summary.hasData
             ? isEn
               ? `${summary.total} ${summary.total === 1 ? 'set' : 'sets'}` + (period === 'all' ? ' total' : ` in ${period} days`)
               : setText(summary.total) + (period === 'all' ? ' gesamt' : ' in ' + period + ' Tagen')
             : gaps ? (isEn ? 'Incomplete set data' : 'Satzdaten unvollständig') : (isEn ? 'No workout data yet' : 'Noch keine Trainingsdaten')}
         </small>
-        {prestigeTier >= 1 && (() => {
+        {!planned && prestigeTier >= 1 && (() => {
           const t = Math.min(4, Math.max(1, Math.round(prestigeTier)));
           const material = (isEn ? ['Basalt', 'Jade', 'Bronze', 'Silver', 'Gold'] : ['Basalt', 'Jade', 'Bronze', 'Silber', 'Gold'])[t];
           const rank = (isEn ? ['Beginner', 'Average', 'Intermediate', 'Athletic', 'Elite'] : ['Einsteiger', 'Durchschnitt', 'Fortgeschritten', 'Athletisch', 'Elite'])[t];
@@ -984,8 +1067,8 @@ export function MuscleAtlas({
         <p className="dash-note">
           {summary.unknown > 0 &&
             (isEn
-              ? `${setText(summary.unknown, 'en')} without muscle mapping. `
-              : `${setText(summary.unknown)} ohne Zuordnung. `)}
+              ? `${planned ? planNumber(summary.unknown, lang) + ' sets' : setText(summary.unknown, 'en')} without muscle mapping. `
+              : `${planned ? planNumber(summary.unknown, lang) + ' Sätze' : setText(summary.unknown)} ohne Zuordnung. `)}
           {summary.gaps &&
             (isEn
               ? 'Details are missing for some older workouts.'
@@ -994,6 +1077,7 @@ export function MuscleAtlas({
       )}
       {list && (
         <div className="atlas-list">
+          {planned && <div className="between pb-2"><small>{isEn ? 'Muscle region' : 'Muskelregion'}</small><small>{isEn ? 'Direct sets' : 'Direkte Sätze'}</small></div>}
           {summary.rows.map((row) => (
             <button
               key={row.id}
@@ -1002,7 +1086,9 @@ export function MuscleAtlas({
             >
               <span>
                 {regionName(row.id, lang)}
-                {row.involved > 0 && (
+                {planned ? (
+                  row.involved > 0 && <small>{planNumber(row.effectiveSets, lang)} {isEn ? 'weighted · model estimate' : 'gewichtet · Modellschätzung'}</small>
+                ) : row.involved > 0 && (
                   <small>
                     {isEn
                       ? `Secondary in ${setText(row.involved, lang)}`
@@ -1024,7 +1110,7 @@ export function MuscleAtlas({
                 return (
                   <span className="region-value" data-tier={tierAttr}>
                     <i style={{ background: bg }} />
-                    {!summary.hasData || (!row.sets && gaps) ? '–' : mode === 'recovery' ? Math.round(readiness?.[row.id]?.readiness ?? 100) + ' %' : row.sets}
+                    {planned ? planNumber(row.sets, lang) : !summary.hasData || (!row.sets && gaps) ? '–' : mode === 'recovery' ? Math.round(readiness?.[row.id]?.readiness ?? 100) + ' %' : row.sets}
                   </span>
                 );
               })()}
@@ -1049,7 +1135,7 @@ export function MuscleAtlas({
               surfaceRoughness={surfaceRoughness}
               surfaceContrast={surfaceContrast}
               lang={lang}
-              paused={list}
+              paused={list || paused}
               onRotateSnap={onRotateSnap}
               select={handleAtlasSelect}
             />
@@ -1080,12 +1166,10 @@ export function MuscleAtlas({
                           ? ['Taxed', 'Tired', 'Recovering', 'Ready', 'Fresh']
                           : ['Belegt', 'Müde', 'Regenerierend', 'Bereit', 'Frisch'])[i]
                       : i === 0
-                        ? gaps
-                          ? '–'
-                          : '0'
+                        ? planned?.average ? '<1' : gaps ? '–' : '0'
                         : i === 4
                           ? n + '+'
-                          : n + '–' + (limits[i] - 1)}
+                          : planned?.average ? n + '–<' + limits[i] : n + '–' + (limits[i] - 1)}
                   </span>
                 ))}
               </div>
@@ -1096,7 +1180,7 @@ export function MuscleAtlas({
               )}
             </div>
           )}
-          {summary.hasData && (split.pushPull > 0 || split.upperLower > 0) && (
+          {!planned && summary.hasData && (split.pushPull > 0 || split.upperLower > 0) && (
             <details className="distribution">
               <summary>
                 {isEn ? 'Training balance' : 'Trainingsverteilung'} <ChevronRight size={16} />
@@ -1144,7 +1228,9 @@ export function MuscleAtlas({
           )}
           {!summary.hasData && (
             <p className="dash-note">
-              {mode === 'recovery'
+              {planned
+                ? (isEn ? 'No strength working sets planned for this period.' : 'Für diesen Zeitraum sind keine Kraft-Arbeitssätze geplant.')
+                : mode === 'recovery'
                 ? isEn
                   ? 'All muscles are fresh. After your first workout the atlas tracks your recovery.'
                   : 'Alle Muskeln sind frisch. Nach deiner ersten Einheit zeigt der Atlas deine Erholung.'
@@ -1154,6 +1240,11 @@ export function MuscleAtlas({
             </p>
           )}
       </div>
+      {onOpenPlanVolume && mode === 'volume' && (
+        <button type="button" className="atlas-plan-link" onClick={onOpenPlanVolume}>
+          <span>{isEn ? 'Planned muscle distribution' : 'Geplante Muskelverteilung'}</span><ChevronRight size={16} aria-hidden="true" />
+        </button>
+      )}
       <button className="atlas-help text" onClick={() => select('info')}>
         <Info size={15} />
         {isEn ? 'How sets are counted' : 'So zählen die Sätze'}
@@ -1234,18 +1325,22 @@ export function MuscleAtlas({
       })() : selected === 'info' ? (
         <SheetFrame title={isEn ? 'How the atlas counts' : 'So zählt der Atlas'} onClose={close}>
           <p>
-            {isEn
+            {planned ? (isEn ? 'Every planned working set counts once for its main target. Left and right together count as one set for unilateral exercises.' : 'Jeder geplante Arbeitssatz zählt einmal für seinen Hauptmuskel. Bei einseitigen Übungen zählen links und rechts zusammen als ein Satz.') : isEn
               ? 'Every logged working set counts once toward its main target muscle. On single-arm or single-leg exercises, left and right together count as one set.'
               : 'Jeder geloggte Arbeitssatz zählt einmal für seinen Hauptmuskel. Bei einseitigen Übungen gelten links und rechts zusammen als ein Satz.'}
           </p>
           <p>
-            {isEn
+            {planned ? (isEn ? 'Weighted volume is a model estimate: 1.0 per primary set, 0.5 per distinct secondary region. The heatmap uses direct sets.' : 'Das gewichtete Volumen ist eine Modellschätzung: 1,0 je direktem Satz, 0,5 je zusätzlicher Muskelregion. Die Heatmap zeigt direkte Sätze.') : isEn
               ? 'Muscles that assist during a lift (such as triceps on chest presses) are tracked separately and count at half weight toward weekly volume and symmetry.'
               : 'Muskeln, die bei einer Übung mithelfen (etwa der Trizeps beim Brustdrücken), werden separat erfasst und zählen für Wochenvolumen und Symmetrie zur Hälfte mit.'}
           </p>
         </SheetFrame>
       ) : (
-        selected && (
+        selected && (planned ? (
+          <PlannedAreaDetails row={summary.rows.find(r => r.id === selected)!} summary={summary} planned={planned}
+            close={close} lang={lang} formatExerciseName={formatExerciseName}
+            onNeighbor={id => { onNeighborSelect?.(); select(id); }} />
+        ) : (
           <AreaDetails
             onNeighbor={id => { onNeighborSelect?.(); select(id); }}
             prior={
@@ -1269,7 +1364,7 @@ export function MuscleAtlas({
             getRecommendedTemplateId={getRecommendedTemplateId}
             onAddExerciseToTemplate={onAddExerciseToTemplate}
           />
-        )
+        ))
       )}
     </section>
   );

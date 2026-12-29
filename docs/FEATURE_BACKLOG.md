@@ -28,10 +28,18 @@ Status-Legende: `Implementiert` · `Teilweise implementiert` · `Offen` · `Gepl
 | **Phase B1 — Hevy-/Strong-CSV-Importer & eigener CSV-Export:** Auto-Erkennung (Hevy, Strong, App-CSV, `,`/`;`, kg/lbs, Warmup-Filter, Duplikatschutz), 80er-Katalog-Matching inkl. interaktiver Vorschau & Zuordnung in `Plan & Daten` | **Implementiert** | `src/engine/csvTransfer.ts`, `PlanAndDataView.tsx`, `csvTransfer.test.ts` |
 | **Phase B2 — Supabase Auth & Offline-First Cloud-Sync:** Optionales Login (Magic Link, E-Mail/Passwort, Google), 3-Tabellen-RLS-Schema (`user_state`, `workout_logs`, `body_metrics`), deterministischer Multi-Device-Merge (`±2 Min.`-Duplikatschutz, Custom-Exercise-Union) & Auto-Sync | **Implementiert & verbunden** | `src/cloud/*`, `CloudAccountSection.tsx`, `supabase/schema.sql`, `syncEngine.test.ts`, Supabase EU-Projekt `training-app` (`eu-central-1`) |
 | **Phase B3 — Capacitor iOS (SPM), Taptic Haptics & native Satzpausen-Notifications:** Eigenständiger iOS-Wrapper (`ios/App/App.xcodeproj`), `src/engine/nativeBridge.ts`, Haptik (Set-Check, Timer, PR, Tab-Wechsel, Drag-&-Drop) & lokale iOS-Background-Notification (`REST_TIMER_NOTIFICATION_ID = 1001`) | **Implementiert** | `@capacitor/ios` (SPM, kein CocoaPods), `capacitor.config.ts`, `nativeBridge.test.ts`; PWA unverändert |
+| **Phase-1-Querschnittsprüfung (29.12.2026):** Abgleich Progression/Plateau, Gerätekontext, Block/Deload, Tausch, Zeitbudget, Backup & Report — 6 konkrete Regressionen behoben (Dauer-Tausch `reference1RmKg`-Bereinigung, Drop-Set-/Kontext-Konsistenz in Plateau & Review, variantenbewusste Block-Regression/lbs-Summary, Deload-/Modus-Schutz im Coach-Impuls, `stepKgOverride`-Sync in `exercisePrefs`, bereinigter `templateTitle`, Best-Set-Anzeige im Dashboard) | **Implementiert** | `phase1Integration.test.ts` (66/66 Testdateien, 652/652 Tests grün) |
 | Automatisierte Unit-Tests (Vitest) | **Implementiert** | `src/engine/__tests__/*`, `src/db/__tests__/*`, `src/i18n/__tests__/*`, `ux-lab/tests/*` |
 
 ## B. Bekannte Einschränkungen & Offene Probleme
 | Thema | Status | Beschreibung |
+| :--- | :--- | :--- |
+| **Phase-1-Verbleibende Risiken (konkrete Aufgaben):** | | |
+| 1. `ActiveWorkoutView`: dauerhafter Tausch + `slot_swap_exercise` aktualisieren `template.estimatedMinutes` nicht sofort | **Offen** *(Niedrig)* | Home & Plan berechnen bereits dynamisch über `estimatePersonalWorkoutDuration`; nur Fallback-Felder auf dem gespeicherten Template bleiben alt, bis der Plan neu berechnet wird. |
+| 2. `ProgressView` / `Dashboard`: aktive Block-Verknüpfung liegt am Seitenende statt direkt unter Atlas/Review | **Offen** *(UX-Feinschliff)* | Im Überblick-Tab erscheint die aktive Block-Zeile ganz unten nach „Seit Tag 1“, während `TrainingReviewCard` den Block-Scope bereits unterhalb des Atlas zeigt — Position vereinheitlichen, um Scrollweg zu sparen. |
+| 3. `Dashboard` / `TrainingReviewCard`: Kartendichte im Überblick-Tab für Power-User (Atlas + Review + Health + Symmetrie + Kraft + Körper + Seit Tag 1) | **Offen** *(UX-Feinschliff)* | Alle Einzelkarten sind ruhig, in Summe entsteht bei aktiven Daten jedoch eine lange Scroll-Strecke; mittelfristig prüfen, ob „Kraftentwicklung“ und „Trainingsauswertung“ noch stärker entdoppelt werden können. |
+| 4. Offline- & Kaltstart-Verifikation im echten iOS-Flugmodus + TestFlight | **Offen** *(Gerätetest)* | Browser-Vorschau konnte keinen Netzwerk-Abbruch (`setOffline`) emulieren; echter Kaltstart ohne Netz, SQLite-WAL-Recovery nach App-Kill, StoreKit-Sandbox, Live Activity, Haptik-Presets und Safe Areas auf echtem iPhone/TestFlight erforderlich. |
+| 5. `Dashboard` Faktenzeile `aria-label` vs. sichtbare Zahl / `body` Bounding-Width (`638px`) prüfen | **Offen** *(Niedrig)* | In der WebView-Inspektion fiel eine leicht abweichende `aria-label`-Lesart und eine erweiterte `body`-Box (ohne sichtbaren Horizontal-Scroll) auf — bei nächstem A11y-/CSS-Pass gezielt bereinigen. |
 | :--- | :--- | :--- |
 | Hintergrund-Timer-Ton auf iOS (Instagram / Sperrbildschirm) | **Offen** *(Plattform-Limit)* | iOS friert WebKit/PWAs im Hintergrund ein (`endsAt` läuft exakt weiter, aber kein aktiver Ton ohne native App / lokale iOS-Notification). |
 | `Fitness_App_Produkt_und_UX_Planung.md` | **Offen** | Angekündigte Planungsdatei liegt noch nicht im Repo — Abgleich steht aus. |
@@ -49,6 +57,10 @@ Status-Legende: `Implementiert` · `Teilweise implementiert` · `Offen` · `Gepl
 - **Modus-Anzeige immer sichtbar** *(Priorität Mittel)* — Im `ActiveWorkoutView`-Header dauerhaft `Normal`, `Wenig Schlaf` oder `Express` anzeigen.
 - **System für unvollständige/abgebrochene Trainings (`TRAIN-001`)** *(Priorität Mittel)* — Saubere Trennung zwischen regulär erledigt, bewusst gekürzt und offen gelassen ohne verzerrte Progression.
 - **Neue Übung in `Plan & Daten` direkt in Trainingseinheit einfügen** *(Implementiert)* — Beim Anlegen über `+ Übung` direkt Ziel-Einheit auswählbar; zusätzlich `+ Übung zu dieser Einheit hinzufügen` (mit eigenen Übungen ganz oben) und `Aus dieser Einheit entfernen` pro Slot in `PlanAndDataView.tsx`.
+
+## C.1 Geplante Erweiterungen — Phase 2 (3D-Muskelatlas)
+- **Geplantes Muskelvolumen & Planvorschau** *(Implementiert)* — Lokale, typisierte Slot-Beiträge, direkte Heatmap und fraktionale Modellschätzung; Rotations-/Wochenbasis, aktuelle Kalenderzuordnungen und Deload. Die gemeinsame Detailansicht ist vor dem ersten Workout aus Plan und Fortschritt erreichbar.
+- **Weitere Atlas-Roadmap** *(Offen)* — Soll-Ist-Ansicht, Plan-A/B-Vergleich, Blockverlauf und Simulator auf derselben Berechnungsgrundlage.
 
 ## D. Geplante Erweiterungen — Phase 3 (Ernährung)
 - **Ernährungs-Tracking (Dexie `version(3)`)** *(Geplant)* — Neue Tabellen nach `version(2)` (Profile/Pläne), ohne Trainingsdaten zu gefährden.

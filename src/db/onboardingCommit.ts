@@ -1,4 +1,5 @@
 import { db, DEFAULT_SETTINGS, CURRENT_PLAN_CALIBRATION_VERSION } from './database';
+import { closeBlockState } from '../engine/trainingBlock';
 import { getTemplateShortCode, toLocalDateKey } from '../engine/schedule';
 import { SEED_TEMPLATES } from './seedPlanV2';
 import type {
@@ -239,7 +240,27 @@ export async function commitOnboardingPlan(draft: OnboardingDraft): Promise<{
       const existingPlans = await db.plans.where('profileId').equals(profileId).toArray();
       for (const oldPlan of existingPlans) {
         if (oldPlan.status === 'active') {
-          await db.plans.put({ ...oldPlan, status: 'archived', updatedAt: now });
+          let nextHistory = oldPlan.blockHistory ? [...oldPlan.blockHistory] : [];
+          if (oldPlan.activeBlock && oldPlan.activeBlock.status === 'active') {
+            nextHistory = [
+              ...nextHistory,
+              closeBlockState({
+                block: oldPlan.activeBlock,
+                reason: 'plan_switched',
+                planRevision: oldPlan.revision || 1,
+                units: oldPlan.units,
+                progressionDefaults: oldPlan.progressionDefaults,
+                nowMs: now,
+              }),
+            ];
+          }
+          await db.plans.put({
+            ...oldPlan,
+            status: 'archived',
+            activeBlock: undefined,
+            ...(nextHistory.length > 0 ? { blockHistory: nextHistory } : {}),
+            updatedAt: now,
+          });
         }
       }
 

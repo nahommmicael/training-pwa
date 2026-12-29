@@ -82,6 +82,7 @@ export function progressionCopy(
         reduced: en ? 'Reduced session' : 'Reduzierte Einheit',
         reduced_today: en ? 'Today reduced' : 'Heute reduziert',
         comeback: en ? 'Return to training' : 'Wiedereinstieg',
+        block_deload: en ? 'Recovery phase' : 'Erholungsphase',
         fallback: en ? 'Confirm load' : 'Last bestätigen',
         grid: en ? 'Adjusted to equipment' : 'An Gewichtsschritte angepasst',
         rir_hard: en ? 'Harder than target RIR' : 'Härter als Ziel-RIR',
@@ -129,6 +130,9 @@ export function progressionCopy(
         comeback: en
           ? 'OMUS eases the load for your return.'
           : 'Für den Wiedereinstieg plant OMUS eine leichtere Last ein.',
+        block_deload: en
+          ? 'Deload session: reduced load (~90%) and clear reserve so fatigue drops while your regular working weights stay protected.'
+          : 'Erholungseinheit im Block: ca. 90 % Last mit klarer Reserve, damit Ermüdung abklingt und deine regulären Arbeitsgewichte erhalten bleiben.',
         fallback: en
           ? 'The previous prescription is unknown. Use this load as a guide.'
           : 'Das frühere Trainingsziel ist unbekannt. Die Last dient als Orientierung.',

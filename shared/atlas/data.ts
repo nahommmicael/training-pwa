@@ -20,12 +20,41 @@ export const regions = {
 };
 export type Region = keyof typeof regions;
 export const regionKeys = Object.keys(regions) as Region[];
+/** The catalogue uses a separate upper-chest group; the atlas has one chest region. */
+export function atlasRegion(id: string): Region | undefined {
+  return id === 'chest_upper' ? 'chest' : Object.hasOwn(regions, id) ? id as Region : undefined;
+}
+
+export function distinctSecondary<T>(main: T | undefined, secondary: readonly (T | undefined)[]): T[] {
+  return Array.from(new Set(secondary)).filter((id): id is T => id !== undefined && id !== main);
+}
 export type Period = 7 | 28 | 90 | 'all';
 export type ChestSection = 'upper' | 'middle' | 'lower' | 'unknown';
+export type AtlasEntry = { name: string; main?: Region; secondary?: Region[]; sets: number; chestSection?: ChestSection };
 export type AtlasSession = {
   day: number;
-  entries: { name: string; main?: Region; secondary?: Region[]; sets: number; chestSection?: ChestSection }[];
+  entries: AtlasEntry[];
 };
+
+/** Shared catalogue mapping for actual and planned work. Legacy fallback is caller-specific. */
+export function atlasEntry(input: {
+  name: string;
+  exerciseId: string;
+  sets: number;
+  exercise?: { name: string; primaryMuscle: string; secondaryMuscles?: readonly string[] };
+  fallbackPrimary?: string;
+}): AtlasEntry {
+  const { name, exerciseId, sets, exercise, fallbackPrimary } = input;
+  const primary = exercise?.primaryMuscle ?? fallbackPrimary;
+  const main = primary === undefined ? undefined : atlasRegion(primary);
+  return {
+    name,
+    main,
+    secondary: distinctSecondary(main, (exercise?.secondaryMuscles ?? []).map(atlasRegion)),
+    sets,
+    chestSection: main === 'chest' ? chestSection(exercise?.name ?? name, exerciseId, primary === 'chest_upper') : undefined,
+  };
+}
 export function within<T extends AtlasSession>(logs: T[], end: number, period: Period) {
   if (period === 'all') return logs.filter((log) => log.day <= end);
   return logs.filter((log) => log.day > end - period && log.day <= end);
@@ -35,7 +64,9 @@ export function spanDays(logs: AtlasSession[], end: number, period: Period) {
   const first = logs.find((l) => l.day <= end)?.day;
   return first === undefined ? 28 : Math.max(7, end - first + 1);
 }
-export function summarize(logs: AtlasSession[]) {
+export function summarize(logs: AtlasSession[], scale = 1) {
+  const scaledEntries = (sources: { day: number; entry: AtlasEntry }[]) =>
+    scale === 1 ? sources : sources.map(({ day, entry }) => ({ day, entry: { ...entry, sets: entry.sets * scale } }));
   const rows = regionKeys
     .map((id) => {
       const direct = logs.flatMap((log) =>
@@ -43,16 +74,18 @@ export function summarize(logs: AtlasSession[]) {
       );
       const indirect = logs.flatMap((log) =>
         log.entries
-          .filter((e) => e.secondary?.includes(id))
+          .filter((e) => e.main !== id && e.secondary?.includes(id))
           .map((entry) => ({ day: log.day, entry })),
       );
-      const sets = direct.reduce((sum, r) => sum + r.entry.sets, 0);
-      const involved = indirect.reduce((sum, r) => sum + r.entry.sets, 0);
-      const effectiveSets = Math.round((sets + involved * 0.5) * 10) / 10;
+      const directTotal = direct.reduce((sum, r) => sum + r.entry.sets, 0);
+      const secondaryTotal = indirect.reduce((sum, r) => sum + r.entry.sets, 0);
+      const sets = directTotal * scale;
+      const involved = secondaryTotal * scale;
+      const effectiveSets = Math.round((directTotal + secondaryTotal * 0.5) * scale * 10) / 10;
       return {
         id,
-        direct,
-        indirect,
+        direct: scaledEntries(direct),
+        indirect: scaledEntries(indirect),
         sets,
         involved,
         effectiveSets,
@@ -60,9 +93,10 @@ export function summarize(logs: AtlasSession[]) {
       };
     })
     .sort((a, b) => b.sets - a.sets);
-  const unknown = logs.flatMap((l) => l.entries).reduce((sum, e) => sum + (e.main ? 0 : e.sets), 0);
+  const entries = logs.flatMap((l) => l.entries);
+  const unknown = entries.reduce((sum, e) => sum + (e.main ? 0 : e.sets), 0) * scale;
   const gaps = logs.some((l) => !l.entries.length);
-  const total = unknown + rows.reduce((sum, r) => sum + r.sets, 0);
+  const total = entries.reduce((sum, e) => sum + (!e.main || regionKeys.includes(e.main) ? e.sets : 0), 0) * scale;
   return { rows, unknown, gaps, total, hasData: total > 0 };
 }
 export type Summary = ReturnType<typeof summarize>;

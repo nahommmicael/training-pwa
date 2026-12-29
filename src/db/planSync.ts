@@ -1,4 +1,6 @@
-import { db, type GymDatabase } from './database';
+import { db, DEFAULT_SETTINGS, type GymDatabase } from './database';
+import { SEED_EXERCISES } from './seedPlanV2';
+import { recordManualEditOnActiveBlock } from '../engine/trainingBlock';
 import type {
   Exercise,
   MuscleGroup,
@@ -353,12 +355,23 @@ export async function mirrorTemplateToActivePlan(
       : undefined,
   };
 
+  const nextUnits = plan.units.map((u) =>
+    u.id === updatedTemplate.id ? clonedTemplate : u,
+  );
+  const nowMs = Date.now();
+  const revUpdate = recordManualEditOnActiveBlock({
+    plan,
+    nextUnits,
+    nextProgressionDefaults: plan.progressionDefaults,
+    nowMs,
+  });
+
   await database.plans.put({
     ...plan,
-    updatedAt: Date.now(),
-    units: plan.units.map((u) =>
-      u.id === updatedTemplate.id ? clonedTemplate : u,
-    ),
+    revision: revUpdate.revision,
+    ...(revUpdate.activeBlock ? { activeBlock: revUpdate.activeBlock } : {}),
+    updatedAt: nowMs,
+    units: nextUnits,
   });
 }
 
@@ -429,9 +442,138 @@ export async function updateActivePlanProgressionDefaults(
         }
       : undefined;
 
+  const nowMs = Date.now();
+  const revUpdate = recordManualEditOnActiveBlock({
+    plan,
+    nextUnits: plan.units,
+    nextProgressionDefaults: cleaned,
+    nowMs,
+  });
+
   await database.plans.put({
     ...plan,
-    updatedAt: Date.now(),
+    revision: revUpdate.revision,
+    ...(revUpdate.activeBlock ? { activeBlock: revUpdate.activeBlock } : {}),
+    updatedAt: nowMs,
     progressionDefaults: cleaned,
   });
+}
+
+/**
+ * Atomically switches the active local profile (`settings.activeProfileId`),
+ * saving the outgoing profile's live schedule state into its active `TrainingPlan`
+ * and hydrating `db.templates`, `db.settings`, and `exercisePrefs` from the target profile.
+ */
+export async function switchActiveProfile(
+  targetProfileId: string,
+  database: GymDatabase = db,
+): Promise<{ switched: boolean; reason?: 'active_workout_running' | 'profile_not_found' }> {
+  let outcome: { switched: boolean; reason?: 'active_workout_running' | 'profile_not_found' } = {
+    switched: false,
+  };
+
+  await database.transaction(
+    'rw',
+    [
+      database.settings,
+      database.profiles,
+      database.plans,
+      database.templates,
+      database.exercises,
+      database.exercisePrefs,
+      database.activeWorkout,
+    ],
+    async () => {
+      const currentActive = await database.activeWorkout.get('current');
+      if (currentActive && currentActive.profileId && currentActive.profileId !== targetProfileId) {
+        outcome = { switched: false, reason: 'active_workout_running' };
+        return;
+      }
+
+      const targetProfile = await database.profiles.get(targetProfileId);
+      if (!targetProfile) {
+        outcome = { switched: false, reason: 'profile_not_found' };
+        return;
+      }
+
+      const settings = (await database.settings.get('app')) ?? DEFAULT_SETTINGS;
+      const prevProfileId = settings.activeProfileId;
+
+      if (prevProfileId && prevProfileId !== targetProfileId) {
+        const prevProfile = await database.profiles.get(prevProfileId);
+        const prevPlans = await database.plans.where('profileId').equals(prevProfileId).toArray();
+        const prevActivePlan =
+          prevPlans.find((p) => p.id === prevProfile?.activePlanId) ??
+          prevPlans.find((p) => p.status === 'active');
+        if (prevActivePlan) {
+          await database.plans.put({
+            ...prevActivePlan,
+            scheduleState: {
+              ...prevActivePlan.scheduleState,
+              nextTemplateId: settings.nextTemplateId,
+              templateQueue: settings.templateQueue ?? prevActivePlan.scheduleState.templateQueue,
+              hasCustomQueue: settings.hasCustomQueue,
+              planStartDateKey: settings.planStartDateKey,
+              trainingWeekdays: settings.trainingWeekdays,
+              weeklyOverride: settings.weeklyOverride,
+              postponedDates: settings.postponedDates,
+              forcedTrainingDates: settings.forcedTrainingDates,
+              preferredFreeWeekdays: settings.preferredFreeWeekdays,
+            },
+            updatedAt: Date.now(),
+          });
+        }
+      }
+
+      const targetPlans = await database.plans.where('profileId').equals(targetProfileId).toArray();
+      const targetPlan =
+        targetPlans.find((p) => p.id === targetProfile.activePlanId) ??
+        targetPlans.find((p) => p.status === 'active') ??
+        targetPlans[0];
+
+      if (targetPlan) {
+        await database.templates.clear();
+        await database.templates.bulkPut(targetPlan.units);
+      }
+
+      const targetPrefs = await database.exercisePrefs
+        .where('profileId')
+        .equals(targetProfileId)
+        .toArray();
+      const prefsByEx = new Map(targetPrefs.map((p) => [p.exerciseId, p]));
+      const defaults = new Map(SEED_EXERCISES.map((ex) => [ex.id, ex.stepKg]));
+      for (const ex of await database.exercises.toArray()) {
+        if (ex.isCustom && ex.profileId && ex.profileId !== targetProfileId) continue;
+        const pref = prefsByEx.get(ex.id);
+        const step = pref?.stepKgOverride;
+        const custom = typeof step === 'number' && Number.isFinite(step) && step > 0;
+        const stepKg = custom ? step : defaults.get(ex.id);
+        await database.exercises.update(ex.id, {
+          setup: pref?.setup ?? {},
+          ...(!ex.isCustom && stepKg ? { stepKg, customWeightStep: custom } : {}),
+        });
+      }
+
+      await database.settings.put({
+        ...settings,
+        activeProfileId: targetProfileId,
+        nextTemplateId:
+          targetPlan?.scheduleState.nextTemplateId ?? DEFAULT_SETTINGS.nextTemplateId,
+        templateQueue:
+          targetPlan?.scheduleState.templateQueue ?? DEFAULT_SETTINGS.templateQueue,
+        hasCustomQueue: targetPlan?.scheduleState.hasCustomQueue,
+        planStartDateKey: targetPlan?.scheduleState.planStartDateKey,
+        trainingWeekdays: targetPlan?.scheduleState.trainingWeekdays,
+        weeklyOverride: targetPlan?.scheduleState.weeklyOverride,
+        postponedDates: targetPlan?.scheduleState.postponedDates ?? [],
+        forcedTrainingDates: targetPlan?.scheduleState.forcedTrainingDates ?? [],
+        preferredFreeWeekdays: targetPlan?.scheduleState.preferredFreeWeekdays,
+        creatineStartDate: targetProfile.creatineStartDate,
+      });
+
+      outcome = { switched: true };
+    },
+  );
+
+  return outcome;
 }

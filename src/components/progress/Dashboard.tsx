@@ -5,6 +5,7 @@ import { useWeightData } from '../WeightProvider';
 import { saveBodyMetric } from '../../db/saveBodyMetric';
 import { calculateE1Rm } from '../../engine/progression';
 import { HealthFusionCard } from './HealthFusionCard';
+import { TrainingReviewCard } from './TrainingReviewCard';
 import type { PreviewHealthMode } from '../../config/previewFlags';
 import { ShareCardSheet } from '../ui/ShareCardSheet';
 import { loadStoneTheme } from '../ui/StoneAppBackground';
@@ -67,10 +68,12 @@ import {
   type BodyMetric,
   type CircumferenceKey,
   type Exercise,
+  type TrainingPlan,
   type WorkoutLog,
   type WorkoutTemplate,
 } from '../../types/training';
 import {
+  bestWorkingSet,
   dashboardData,
   measurements,
   weeklyInsightsList,
@@ -148,6 +151,11 @@ type Props = {
   healthPreviewMode?: PreviewHealthMode;
   healthLogs?: WorkoutLog[];
   healthMetrics?: BodyMetric[];
+  activePlan?: TrainingPlan | null;
+  atlasPaused?: boolean;
+  onOpenPlanVolume?: () => void;
+  onOpenPlan?: () => void;
+  onOpenBlockInPlan?: () => void;
   onChooseLowSleep?: () => void;
 };
 
@@ -376,7 +384,7 @@ export default function Dashboard({
   veinIntensity = 0.25,
   surfaceRoughness = 0.5,
   surfaceContrast = 1.0,
-  healthPreviewMode, healthLogs, healthMetrics, onChooseLowSleep,
+  healthPreviewMode, healthLogs, healthMetrics, activePlan, onOpenPlan, onOpenBlockInPlan, onChooseLowSleep, atlasPaused, onOpenPlanVolume,
 }: Props) {
   const { m, language, locale, massUnit, weightText: formatWeight, numberText, displayWeight } = useI18n();
   const isEn = language === 'en';
@@ -808,27 +816,30 @@ export default function Dashboard({
           </div>
         )}
 
-        {record && (
-          <button
-            type="button"
-            className="progress-highlight"
-            aria-label={`${isEn ? 'Record' : 'Rekord'}: ${localizeExerciseName(record.exerciseId, record.exerciseName, language)}, ${formatWeight(record.sets[0].weightKg)} ${massUnit} × ${record.sets[0].reps}`}
-            onClick={() => showStrength(record.exerciseId)}
-          >
-            <Award size={16} className="best" aria-hidden="true" />
-            <MarqueeText
-              text={localizeExerciseName(
-                record.exerciseId,
-                record.exerciseName,
-                language,
-              ).replace(/ am Gerät$/, '')}
-            />
-            <span className="record-value best">
-              {formatWeight(record.sets[0].weightKg)} {massUnit} × {record.sets[0].reps}
-            </span>
-            <ChevronRight size={16} />
-          </button>
-        )}
+        {record && (() => {
+          const bestRecSet = bestWorkingSet(record, exercises.get(record.exerciseId)) ?? record.sets[0];
+          return (
+            <button
+              type="button"
+              className="progress-highlight"
+              aria-label={`${isEn ? 'Record' : 'Rekord'}: ${localizeExerciseName(record.exerciseId, record.exerciseName, language)}, ${formatWeight(bestRecSet.weightKg)} ${massUnit} × ${bestRecSet.reps}`}
+              onClick={() => showStrength(record.exerciseId)}
+            >
+              <Award size={16} className="best" aria-hidden="true" />
+              <MarqueeText
+                text={localizeExerciseName(
+                  record.exerciseId,
+                  record.exerciseName,
+                  language,
+                ).replace(/ am Gerät$/, '')}
+              />
+              <span className="record-value best">
+                {formatWeight(bestRecSet.weightKg)} {massUnit} × {bestRecSet.reps}
+              </span>
+              <ChevronRight size={16} />
+            </button>
+          );
+        })()}
 
         {insights.length > 1 ? (
           <button
@@ -936,6 +947,8 @@ export default function Dashboard({
           initialList={atlasList} onListChange={setAtlasList}
           profile={profile}
           summary={summary}
+          paused={atlasPaused}
+          onOpenPlanVolume={onOpenPlanVolume}
           previous={previous}
           period={period}
           days={days}
@@ -960,6 +973,22 @@ export default function Dashboard({
           onAddExerciseToTemplate={handleAddAtlasExerciseToTemplate}
         />
       </AtlasContext.Provider>
+
+      <TrainingReviewCard
+        logs={logs}
+        exercises={exercises}
+        templates={templates}
+        settings={settings}
+        activePlan={isDemo ? null : activePlan}
+        bodyMetrics={metrics}
+        hideBodyMetrics={options.hidden === true}
+        userBodyweightKg={userBw}
+        previewReadOnly={isDemo}
+        onOpenExercise={showStrength}
+        onOpenPlan={onOpenPlan}
+        onOpenBlockInPlan={onOpenBlockInPlan}
+        onChooseLowSleep={onChooseLowSleep}
+      />
 
       <HealthFusionCard key={profile} profile={profile} logs={healthLogs ?? logs} metrics={healthMetrics ?? metrics}
         exercises={exercises} creatineStartDate={settings.creatineStartDate} hidden={options.hidden === true}
@@ -1096,8 +1125,9 @@ export default function Dashboard({
           </p>
         )}
         {visibleLifts.map((item) => {
-          const lastSet = item.entry.sets[0];
-          const unit = exercises.get(item.entry.exerciseId)?.weightUnit;
+          const ex = exercises.get(item.entry.exerciseId);
+          const lastSet = bestWorkingSet(item.entry, ex) ?? item.entry.sets[0];
+          const unit = ex?.weightUnit;
           const unitHint =
             unit === 'assisted'
               ? isEn

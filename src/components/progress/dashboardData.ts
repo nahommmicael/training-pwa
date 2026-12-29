@@ -5,7 +5,6 @@ import {
   type BodyMetric,
   type CircumferenceKey,
   type Exercise,
-  type MuscleGroup,
   type WorkoutLog,
 } from '../../types/training';
 
@@ -25,7 +24,9 @@ import {
   within,
   spanDays,
   summarize,
-  chestSection,
+  atlasEntry,
+  atlasRegion as region,
+  distinctSecondary,
   regions,
   type Period,
   type Region,
@@ -59,9 +60,6 @@ export function dateLabel(day: number, lang: 'de' | 'en' = 'de') {
   });
 }
 export const localDay = (ts: number) => dayNumber(toLocalDateKey(new Date(ts)));
-function region(id: MuscleGroup): Region | undefined {
-  return id === 'chest_upper' ? 'chest' : Object.hasOwn(regions, id) ? id : undefined;
-}
 
 /** Besten Arbeitssatz einer Einheit wählen: bei assisted die niedrigste Hilfe, sonst das höchste Gewicht (Tie-Break mehr Reps). */
 export function bestWorkingSet(
@@ -120,9 +118,7 @@ export function muscleReadiness(
       if (!entry.sets.length) continue;
       const ex = exercises.get(entry.exerciseId);
       const main = ex ? region(ex.primaryMuscle) : undefined;
-      const secondary = Array.from(
-        new Set((ex?.secondaryMuscles ?? []).map(region)),
-      ).filter((r): r is Region => !!r && r !== main);
+      const secondary = distinctSecondary(main, (ex?.secondaryMuscles ?? []).map(region));
 
       const targets: Array<{ id: Region; weight: number }> = [];
       if (main) targets.push({ id: main, weight: 1 });
@@ -300,11 +296,7 @@ export function dashboardData(
         .map((e) => {
           const ex = exercises.get(e.exerciseId);
           // Exercise IDs are authoritative; legacy entries can carry a stale primary muscle.
-          const main = ex ? region(ex.primaryMuscle) : undefined;
-          const secondary = Array.from(new Set((ex?.secondaryMuscles ?? []).map(region))).filter(
-            (r): r is Region => !!r && r !== main,
-          );
-          return { name: e.exerciseName, main, secondary, sets: e.sets.length, chestSection: main === 'chest' ? chestSection(ex?.name ?? e.exerciseName, e.exerciseId, ex?.primaryMuscle === 'chest_upper') : undefined };
+          return atlasEntry({ name: e.exerciseName, exerciseId: e.exerciseId, sets: e.sets.length, exercise: ex });
         }),
     }))
     .filter((s) => s.day <= today)

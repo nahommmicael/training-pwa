@@ -36,7 +36,13 @@ import { SupplementRoutine } from '../ui/SupplementRoutine';
 import { useSortableRows } from '../ui/useSortableRows';
 import { MotionDisclosure } from '../ui/MotionDisclosure';
 import { SlidingSegmentedControl } from '../ui/SlidingSegmentedControl';
-import React, { useMemo, useRef, useState } from 'react';
+import { TrainingBlockSheet } from './TrainingBlockSheet';
+import {
+  blockPhaseLabel,
+  closeBlockState,
+  evaluateBlockStatus,
+} from '../../engine/trainingBlock';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Activity,
   ChevronDown,
@@ -47,6 +53,7 @@ import {
   FileSpreadsheet,
   Globe,
   GripVertical,
+  Layers,
   Plus,
   RotateCcw,
   SlidersHorizontal,
@@ -80,10 +87,11 @@ import { hapticNotification, haptics, setHapticsEnabled } from '../../engine/hap
 import { playTimerChime, unlockAudio } from '../../engine/hardware';
 import { toLocalDateKey } from '../../engine/schedule';
 import {
-  estimateWorkoutMinutes,
+  estimatePersonalWorkoutDuration,
   exportFullBackup,
   importFullBackup,
 } from '../../engine/workoutActions';
+import { formatDurationRange } from '../../engine/timeBudget';
 import {
   inferExerciseEquipment,
   rankExercisesBySearch,
@@ -135,6 +143,12 @@ interface PlanAndDataViewProps {
   exercises: Exercise[];
   exercisesMap: Map<string, Exercise>;
   logs?: WorkoutLog[];
+  activePlan?: TrainingPlan | null;
+  onOpenPlanVolume?: () => void;
+  plannedVolumeSubtitle?: string;
+  userBodyweightKg?: number;
+  openBlockSignal?: number;
+  onChooseLowSleep?: () => void;
   planProgressionDefaults?: PlanProgressionDefaults;
   sourceTemplateKey?: TrainingPlan['sourceTemplateKey'];
   excludedExerciseIds?: string[];
@@ -184,6 +198,12 @@ export const PlanAndDataView: React.FC<PlanAndDataViewProps> = ({
   exercises,
   exercisesMap,
   logs = [],
+  activePlan,
+  onOpenPlanVolume,
+  plannedVolumeSubtitle,
+  userBodyweightKg = 80,
+  openBlockSignal = 0,
+  onChooseLowSleep,
   planProgressionDefaults,
   sourceTemplateKey,
   excludedExerciseIds,
@@ -265,6 +285,33 @@ export const PlanAndDataView: React.FC<PlanAndDataViewProps> = ({
   const [slotAltsOpen, setSlotAltsOpen] = useState(false);
   const [slotAltSearch, setSlotAltSearch] = useState('');
   const [planProgOpen, setPlanProgOpen] = useState(false);
+  const [blockSheetOpen, setBlockSheetOpen] = useState(false);
+  const lastConsumedBlockSignal = useRef(0);
+
+  const blockEvaluation = useMemo(() => {
+    if (!activePlan?.activeBlock || activePlan.activeBlock.status !== 'active') return null;
+    return evaluateBlockStatus({
+      plan: activePlan,
+      logs,
+      exercises,
+      exercisesMap,
+      excludedExerciseIds,
+      excludedMovements,
+      exercisePrefs,
+      userBodyweightKg,
+      lang: language,
+    });
+  }, [
+    activePlan,
+    logs,
+    exercises,
+    exercisesMap,
+    excludedExerciseIds,
+    excludedMovements,
+    exercisePrefs,
+    userBodyweightKg,
+    language,
+  ]);
   const [planProgDraft, setPlanProgDraft] = useState<{
     strategy: Exclude<ProgressionStrategy, 'percent_1rm'>;
     targetRir: number | null;
@@ -442,6 +489,14 @@ export const PlanAndDataView: React.FC<PlanAndDataViewProps> = ({
   const section = hasAccess(pro.isPro, 'plans') ? requestedSection : 'settings';
   const sortable = useSortableRows();
 
+  useEffect(() => {
+    if (openBlockSignal > 0 && openBlockSignal !== lastConsumedBlockSignal.current) {
+      lastConsumedBlockSignal.current = openBlockSignal;
+      setSection('plan');
+      setBlockSheetOpen(true);
+    }
+  }, [openBlockSignal, setSection]);
+
   const openPlanProgressionSheet = () => {
     const curStrategy =
       planProgressionDefaults?.strategy && planProgressionDefaults.strategy !== 'percent_1rm'
@@ -572,12 +627,26 @@ export const PlanAndDataView: React.FC<PlanAndDataViewProps> = ({
     const updatedTpl: WorkoutTemplate = { ...template, slots: updatedSlots };
     await db.transaction(
       'rw',
-      [db.templates, db.exercises, db.settings, db.profiles, db.plans],
+      [db.templates, db.exercises, db.exercisePrefs, db.settings, db.profiles, db.plans],
       async () => {
         await db.templates.put(updatedTpl);
         await mirrorTemplateToActivePlan(updatedTpl);
         if (ex && (ex.stepKg !== slotDraft.stepKg || hasCustomWeightStep(ex) !== !!slotDraft.customWeightStep)) {
           await db.exercises.put({ ...ex, customWeightStep: slotDraft.customWeightStep, stepKg: slotDraft.stepKg });
+          const profileId =
+            (await db.settings.get('app'))?.activeProfileId ??
+            (await db.profiles.toCollection().first())?.id;
+          if (profileId) {
+            const prevPref = await db.exercisePrefs.get([profileId, ex.id]);
+            await db.exercisePrefs.put({
+              ...prevPref,
+              profileId,
+              exerciseId: ex.id,
+              setup: prevPref?.setup ?? ex.setup ?? {},
+              stepKgOverride: slotDraft.customWeightStep ? slotDraft.stepKg : null,
+              updatedAt: Date.now(),
+            });
+          }
         }
       },
     );
@@ -889,10 +958,31 @@ export const PlanAndDataView: React.FC<PlanAndDataViewProps> = ({
 
   const handleResetPlanOnly = async () => {
     if (!pro.isPro) return pro.openPaywall();
+    const nowMs = Date.now();
     await db.transaction(
       'rw',
       [db.templates, db.exercises, db.settings, db.profiles, db.plans],
       async () => {
+        if (activePlan?.activeBlock && activePlan.activeBlock.status === 'active') {
+          const current = await db.plans.get(activePlan.id);
+          if (current?.activeBlock && current.activeBlock.status === 'active') {
+            const closed = closeBlockState({
+              block: current.activeBlock,
+              reason: 'plan_reset',
+              planRevision: current.revision || 1,
+              units: current.units,
+              progressionDefaults: current.progressionDefaults,
+              nowMs,
+              lang: language,
+            });
+            await db.plans.put({
+              ...current,
+              activeBlock: undefined,
+              blockHistory: [...(current.blockHistory ?? []), closed],
+              updatedAt: nowMs,
+            });
+          }
+        }
         await db.exercises.bulkPut(SEED_EXERCISES);
         await db.templates.bulkPut(SEED_TEMPLATES);
         for (const seedTpl of SEED_TEMPLATES) {
@@ -970,6 +1060,16 @@ export const PlanAndDataView: React.FC<PlanAndDataViewProps> = ({
       {/* ——— PLAN ——— */}
       {section === 'plan' && (
       <>
+      {onOpenPlanVolume && (
+        <button type="button" onClick={onOpenPlanVolume}
+          className="apple-surface w-full min-h-11 rounded-[24px] py-3 px-4 flex items-center justify-between gap-3 text-left active:bg-white/[0.05]">
+          <span>
+            <span className="block text-[15px] font-semibold text-white">{language === 'en' ? 'Muscle distribution' : 'Muskelverteilung'}</span>
+            {plannedVolumeSubtitle && <span className="block mt-0.5 text-[12px] text-ink-secondary">{plannedVolumeSubtitle}</span>}
+          </span>
+          <ChevronRight className="h-4 w-4 text-ink-tertiary shrink-0" aria-hidden="true" />
+        </button>
+      )}
       <div className="flex items-center justify-between gap-3 px-1 pt-1 cascade-2">
         <h2 className="text-[14px] font-semibold tracking-[-0.01em] text-white/80">
           {language === 'en' ? 'Your workouts' : 'Deine Einheiten'}
@@ -1019,8 +1119,18 @@ export const PlanAndDataView: React.FC<PlanAndDataViewProps> = ({
                           0,
                         )} ${m.common.minShort} Cardio`
                       : ''}{' '}
-                    · ~{estimateWorkoutMinutes(tpl.slots, 'normal', exercisesMap, tpl.cardioBlocks)}{' '}
-                    {m.common.minShort}
+                    ·{' '}
+                    {(() => {
+                      const est = estimatePersonalWorkoutDuration({
+                        template: tpl,
+                        sessionMode: 'normal',
+                        exercisesMap,
+                        logs,
+                        templates,
+                        profileId: settings.activeProfileId,
+                      });
+                      return formatDurationRange(est.minMinutes, est.maxMinutes, language);
+                    })()}
                   </p>
                 </div>
                 {isOpen ? (
@@ -1217,6 +1327,92 @@ export const PlanAndDataView: React.FC<PlanAndDataViewProps> = ({
         </div>
         <ChevronRight className="h-4 w-4 text-ink-tertiary shrink-0" />
       </button>
+
+      {/* Optional Multi-Week Training Block (Progressive Disclosure) */}
+      {activePlan && (
+        <button
+          type="button"
+          onClick={() => {
+            haptics.selection();
+            setBlockSheetOpen(true);
+          }}
+          className="apple-surface w-full rounded-[24px] p-4 flex items-center justify-between gap-3.5 text-left active:scale-[0.99] transition-transform cascade-3"
+        >
+          <div className="flex items-center gap-3.5 min-w-0">
+            <span
+              className="h-10 w-10 rounded-full flex items-center justify-center shrink-0"
+              style={{
+                backgroundColor:
+                  activePlan.activeBlock?.currentPhase === 'deload'
+                    ? 'rgba(255, 159, 10, 0.16)'
+                    : 'rgba(var(--app-action-rgb, 126, 178, 232), 0.14)',
+              }}
+            >
+              <Layers
+                className="h-5 w-5"
+                style={{
+                  color:
+                    activePlan.activeBlock?.currentPhase === 'deload'
+                      ? '#FF9F0A'
+                      : 'var(--app-action)',
+                }}
+              />
+            </span>
+            <div className="min-w-0 space-y-0.5">
+              <div className="flex items-center gap-2">
+                <p className="text-[15px] font-semibold text-white truncate">
+                  {language === 'en' ? 'Training block' : 'Trainingsblock'}
+                </p>
+                {blockEvaluation?.proposal && (
+                  <span
+                    className="shrink-0 rounded-full px-2 py-0.5 text-[10.5px] font-semibold"
+                    style={{
+                      backgroundColor:
+                        blockEvaluation.proposal.kind === 'deload_suggestion'
+                          ? 'rgba(255, 159, 10, 0.18)'
+                          : 'rgba(var(--app-action-rgb, 126, 178, 232), 0.18)',
+                      color:
+                        blockEvaluation.proposal.kind === 'deload_suggestion'
+                          ? '#FF9F0A'
+                          : 'var(--app-action)',
+                    }}
+                  >
+                    {language === 'en' ? 'Preview' : 'Vorschau'}
+                  </span>
+                )}
+              </div>
+              <p className="text-[12px] leading-snug text-ink-secondary tabular-nums truncate">
+                {activePlan.activeBlock && activePlan.activeBlock.status === 'active' && blockEvaluation
+                  ? [
+                      activePlan.activeBlock.name,
+                      activePlan.activeBlock.currentPhase === 'deload'
+                        ? `${blockEvaluation.progress.deloadCompletedSessions}/${blockEvaluation.progress.deloadTargetSessions} ${
+                            language === 'en' ? 'recovery' : 'Erholung'
+                          }`
+                        : `${blockEvaluation.progress.completedSessions}/${blockEvaluation.progress.targetSessions} ${
+                            language === 'en' ? 'sessions' : 'Einheiten'
+                          }`,
+                      blockPhaseLabel(activePlan.activeBlock.currentPhase, language),
+                    ].join(' · ')
+                  : (activePlan.blockHistory?.length ?? 0) > 0
+                    ? language === 'en'
+                      ? `Optional · ${activePlan.blockHistory!.length} previous ${
+                          activePlan.blockHistory!.length === 1 ? 'block' : 'blocks'
+                        } saved`
+                      : `Optional · ${activePlan.blockHistory!.length} ${
+                          activePlan.blockHistory!.length === 1
+                            ? 'früherer Block'
+                            : 'frühere Blöcke'
+                        } im Verlauf`
+                    : language === 'en'
+                      ? 'Optional · Multi-week goal, focus & recovery phase'
+                      : 'Optional · Ziel, Fokus & Erholungsphase über mehrere Wochen'}
+              </p>
+            </div>
+          </div>
+          <ChevronRight className="h-4 w-4 text-ink-tertiary shrink-0" />
+        </button>
+      )}
 
       <SupplementRoutine placement="plan" lang={language} />
 
@@ -3807,6 +4003,21 @@ export const PlanAndDataView: React.FC<PlanAndDataViewProps> = ({
           </button>
         </div>
       </ModalSheet>
+
+      <TrainingBlockSheet
+        open={blockSheetOpen}
+        onClose={() => setBlockSheetOpen(false)}
+        plan={activePlan}
+        logs={logs}
+        exercises={exercises}
+        exercisesMap={exercisesMap}
+        excludedExerciseIds={excludedExerciseIds}
+        excludedMovements={excludedMovements}
+        exercisePrefs={exercisePrefs}
+        userBodyweightKg={userBodyweightKg}
+        onChooseLowSleepForToday={onChooseLowSleep}
+        onStatusMessage={setStatusMessage}
+      />
       </>}
     </div>
   );

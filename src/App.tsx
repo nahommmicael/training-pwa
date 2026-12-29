@@ -19,7 +19,7 @@ import {
 } from './db/sqliteStorage';
 import { syncSupplementNotifications } from './engine/supplements';
 import { profileRows } from './components/progress/dashboardData';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { DEFAULT_SETTINGS, db } from './db/database';
 import {
@@ -32,7 +32,8 @@ import {
   calculateWeeklyStreak,
   compareWithPreviousTemplateSession,
 } from './engine/standards';
-import { computeWeeklySchedule } from './engine/schedule';
+import { computeWeeklySchedule, toLocalDateKey } from './engine/schedule';
+import { buildPlannedMuscleVolume } from './engine/plannedMuscleVolume';
 import type { Exercise, LocalProfile } from './types/training';
 import { BottomTabBar, type AppTab } from './components/layout/BottomTabBar';
 import { FloatingRestTimer } from './components/layout/FloatingRestTimer';
@@ -99,12 +100,15 @@ const STONE_THEME_COLORS: Record<StoneTheme, string> = {
   beige: '#3f3833',
   rose: '#413135',
 };
+const PlannedMuscleVolumeView = lazy(() => import('./components/plan/PlannedMuscleVolumeView'));
 
 function AppInner() {
   const { isPro, openPaywall, override: proOverride, setOverride: setProOverride } = usePro();
   const { syncNow } = useAuth();
   const [seeded, setSeeded] = useState(false);
   const [activeTab, setActiveTab] = useState<AppTab>('training');
+  const [planVolumeOpen, setPlanVolumeOpen] = useState(false);
+  const [planVolumeDay, setPlanVolumeDay] = useState(() => toLocalDateKey(new Date()));
   const [summary, setSummary] = useState<WorkoutSummaryData | null>(null);
   const [stone, setStone] = useState<StoneTheme>(() => loadStoneTheme());
   const [lookOpen, setLookOpen] = useState(false);
@@ -169,6 +173,7 @@ function AppInner() {
   const [previewLoadPreset, setPreviewLoadPreset] = useState<PreviewLoadPreset>('auto');
   const [healthPreviewMode, setHealthPreviewMode] = useState<PreviewHealthMode>('off');
   const [chooseLowSleep, setChooseLowSleep] = useState(false);
+  const [openBlockSignal, setOpenBlockSignal] = useState(0);
 
   const hasAnyPreviewOverride =
     PREVIEW_SANDBOX_ENABLED &&
@@ -298,7 +303,7 @@ function AppInner() {
       const byId = activeProfile.activePlanId
         ? await db.plans.get(activeProfile.activePlanId)
         : undefined;
-      if (byId) return byId;
+      if (byId && byId.profileId === activeProfile.id) return byId;
       const plans = await db.plans.where('profileId').equals(activeProfile.id).toArray();
       return plans.find((p) => p.status === 'active') ?? plans[0] ?? null;
     },
@@ -435,10 +440,58 @@ function AppInner() {
   }, [hasActiveWorkout]);
 
   const memory = useMemo(() => new TabMemory(), [progressProfile]);
+  const planVolumeReady = activePlan !== undefined && (!activePlan || activePlan.profileId === activeProfile?.id);
+  const plannedVolume = useMemo(() => {
+    if (!planVolumeReady || !activePlan || activePlan.status !== 'active' || activeTab === 'training') return undefined;
+    return buildPlannedMuscleVolume({
+      plan: activePlan,
+      exercises: exercisesMap,
+      logs: profileRows(logs, activePlan.profileId, profileIds?.length === 1 && profileIds[0] === activePlan.profileId),
+      scheduleState: settings,
+      now: new Date(planVolumeDay + 'T12:00:00'),
+    });
+  }, [planVolumeReady, activePlan, activeTab, exercisesMap, logs, profileIds, settings, planVolumeDay]);
+  useEffect(() => {
+    if (activeTab === 'training') return;
+    const refresh = () => setPlanVolumeDay(toLocalDateKey(new Date()));
+    refresh();
+    const interval = window.setInterval(refresh, 30000);
+    document.addEventListener('visibilitychange', refresh);
+    return () => {
+      window.clearInterval(interval);
+      document.removeEventListener('visibilitychange', refresh);
+    };
+  }, [activeTab]);
+  useEffect(() => { setPlanVolumeOpen(false); }, [activeProfile?.id, activePlan?.id, activePlan?.status, activeTab, isPro]);
   useEffect(() => {
     if (document.activeElement instanceof HTMLButtonElement) document.activeElement.blur();
   }, [activeTab, onboardingMode, isActiveWorkoutScreen]);
   const tabScreen = isActiveWorkoutScreen ? 'workout' : activeTab;
+  const openPlanVolume = () => {
+    if (!planVolumeReady) return;
+    if (!hasAccess(isPro, 'plans')) return openPaywall();
+    if (!plannedVolume) {
+      setOnboardingMode('manual');
+      return;
+    }
+    const scroller = scrollContainerRef.current;
+    if (scroller) memory.save('scroll:' + tabScreen, Math.max(0, scroller.scrollTop));
+    memory.save('scroll:planned-volume', 0);
+    haptics.selection();
+    setPlanVolumeOpen(true);
+  };
+  const closePlanVolume = () => {
+    haptics.selection();
+    setPlanVolumeOpen(false);
+  };
+  const adjustPlanFromVolume = () => {
+    closePlanVolume();
+    if (activeTab !== 'plan') {
+      memory.save('section', 'plan');
+      memory.save('scroll:plan', 0);
+      setActiveTab('plan');
+    }
+  };
   const handleTabChange = useCallback(
     (tab: AppTab) => {
       if (tab === activeTab) {
@@ -465,6 +518,7 @@ function AppInner() {
       hasActiveWorkout,
     });
   const showOnboarding = (onboardingMode !== 'closed' && (onboardingMode !== 'manual' || isPro)) || autoOnboarding;
+  const showPlanVolume = planVolumeOpen && !!plannedVolume && !showOnboarding && isPro;
   useEffect(() => {
     if (!isPro && onboardingMode === 'manual') {
       setOnboardingMode('closed');
@@ -481,12 +535,13 @@ function AppInner() {
     meta.content = isActiveWorkoutScreen ? '#08090c' : STONE_THEME_COLORS[stone];
   }, [stone, isActiveWorkoutScreen]);
 
-  useTabScroll(memory, showOnboarding ? 'onboarding' : tabScreen, bootReady);
+  useTabScroll(memory, showOnboarding ? 'onboarding' : showPlanVolume ? 'planned-volume' : tabScreen, bootReady);
   useEdgeBack(isNativeIos());
   useEffect(() => {
     if (!activeWorkout) return;
     memory.save('sessionMode', 'normal');
     memory.save('comebackEnabled', null);
+    memory.save('sessionTimeBudget', null);
     memory.save('scroll:training', 0);
     memory.save('scroll:workout', 0);
   }, [memory, activeWorkout?.startedAt]);
@@ -518,6 +573,23 @@ function AppInner() {
       activeProfile?.bodyForm ?? 'neutral'),
     [bodyMetrics, activeProfile?.bodyForm, trainingProfile, profileIds],
   );
+  const planVolumePrestige = useMemo(() => {
+    if (!showPlanVolume || !activePlan) return 0;
+    if (PREVIEW_SANDBOX_ENABLED && devPrestigeTier != null) return devPrestigeTier;
+    const includeLegacy = profileIds?.length === 1 && profileIds[0] === activePlan.profileId;
+    const bodyweight = getLatestUserBodyweightKg(profileRows(bodyMetrics, activePlan.profileId, includeLegacy), bodyForm);
+    const levels = calculateMuscleGroupLevels(
+      profileRows(logs, activePlan.profileId, includeLegacy),
+      exercises, bodyweight, selectedAtlasFemale, bodyForm,
+    );
+    return levels.ratedGroupsCount ? levels.overallTier.index : 0;
+  }, [showPlanVolume, activePlan, devPrestigeTier, logs, profileIds, exercises, bodyMetrics, selectedAtlasFemale, bodyForm]);
+  const planVolumeLang = settings.language ?? 'de';
+  const planVolumeSubtitle = plannedVolume
+    ? plannedVolume.regularWeek.summary.total > 0
+      ? `${Number.isInteger(plannedVolume.regularWeek.scale) ? '' : 'Ø '}${plannedVolume.regularWeek.summary.total.toLocaleString(planVolumeLang === 'en' ? 'en-US' : 'de-DE', { maximumFractionDigits: 1 })} ${planVolumeLang === 'en' ? 'working sets / week' : 'Arbeitssätze / Woche'}`
+      : undefined
+    : planVolumeLang === 'en' ? 'Create a plan' : 'Plan erstellen';
 
   // Stilles Preloading (3D-Mesh + Dashboard-Chunk) nach dem ersten Paint auf dem Startscreen
   useEffect(() => {
@@ -821,8 +893,8 @@ function AppInner() {
       <div
         ref={scrollContainerRef}
         data-app-scroll
-        data-tab-clearance={!showOnboarding && !hasActiveWorkout ? 'true' : undefined}
-        data-progress-tab={!showOnboarding && activeTab === 'progress' ? 'true' : undefined}
+        data-tab-clearance={!showOnboarding && !showPlanVolume && !hasActiveWorkout ? 'true' : undefined}
+        data-progress-tab={!showOnboarding && !showPlanVolume && activeTab === 'progress' ? 'true' : undefined}
         data-training-home={!showOnboarding && activeTab === 'training' && !hasActiveWorkout ? 'true' : undefined}
         className={`app-scroll-container no-scrollbar relative z-10 ${isActiveWorkoutScreen && !showOnboarding ? 'workout-glass-context' : 'app-glass-context'}`}
       >
@@ -889,12 +961,17 @@ function AppInner() {
               ) : (
                 <HomeView
                   templates={templates}
+                  exercises={exercises}
                   exercisesMap={exercisesMap}
                   logs={demoPreview ? demoPreview.logs : trainingLogs}
                   bodyMetrics={demoPreview ? demoPreview.metrics : profileRows(bodyMetrics, progressProfile, (profileIds?.length ?? 0) <= 1)}
                   previewReadOnly={!!demoPreview}
                   settings={settings}
+                  activePlan={demoPreview ? null : activePlan}
                   planProgressionDefaults={activePlan?.progressionDefaults}
+                  excludedExerciseIds={activeProfile?.excludedExerciseIds}
+                  excludedMovements={activeProfile?.excludedMovements}
+                  exercisePrefs={exercisePrefs}
                   female={
                     devDemoMode === 'female'
                       ? true
@@ -919,6 +996,7 @@ function AppInner() {
                 />
               ))}
 
+            <div style={{ display: showPlanVolume ? 'none' : 'contents' }}>
             {activeTab === 'progress' && (
               <ProgressView
                 key={progressProfile}
@@ -953,6 +1031,26 @@ function AppInner() {
                 }
                 overrideLogs={presetPreviewLogs}
                 healthPreviewMode={PREVIEW_SANDBOX_ENABLED ? healthPreviewMode : 'off'}
+                activePlan={activePlan}
+                atlasPaused={showPlanVolume}
+                onOpenPlanVolume={planVolumeReady ? openPlanVolume : undefined}
+                onOpenPlan={
+                  isPro
+                    ? () => {
+                        setActiveTab('plan');
+                        scrollAppToTop('auto');
+                      }
+                    : undefined
+                }
+                onOpenBlockInPlan={
+                  isPro
+                    ? () => {
+                        setOpenBlockSignal((s) => s + 1);
+                        setActiveTab('plan');
+                        scrollAppToTop('auto');
+                      }
+                    : undefined
+                }
                 onChooseLowSleep={!hasActiveWorkout ? () => { setChooseLowSleep(true); setActiveTab('training'); } : undefined}
               />
             )}
@@ -963,6 +1061,12 @@ function AppInner() {
                 exercises={exercises}
                 exercisesMap={exercisesMap}
                 logs={trainingLogs}
+                activePlan={activePlan}
+                onOpenPlanVolume={planVolumeReady ? openPlanVolume : undefined}
+                plannedVolumeSubtitle={planVolumeSubtitle}
+                userBodyweightKg={userBodyweightKg}
+                openBlockSignal={openBlockSignal}
+                onChooseLowSleep={!hasActiveWorkout ? () => { setChooseLowSleep(true); setActiveTab('training'); } : undefined}
                 planProgressionDefaults={activePlan?.progressionDefaults}
                 sourceTemplateKey={activePlan?.sourceTemplateKey}
                 excludedExerciseIds={activeProfile?.excludedExerciseIds}
@@ -1031,6 +1135,21 @@ function AppInner() {
                 onOpenOnboarding={() => setOnboardingMode('manual')}
               />
             )}
+            </div>
+            {showPlanVolume && plannedVolume && (
+              <Suspense fallback={<div className="mx-auto max-w-md px-4 pt-safe">
+                <button type="button" className="min-h-11 text-app-action" onClick={closePlanVolume}>{planVolumeLang === 'en' ? 'Back' : 'Zurück'}</button>
+                <p role="status" className="text-ink-secondary">{planVolumeLang === 'en' ? 'Loading muscle distribution…' : 'Muskelverteilung lädt …'}</p>
+              </div>}>
+                <PlannedMuscleVolumeView data={plannedVolume} lang={planVolumeLang} female={selectedAtlasFemale}
+                  profile={plannedVolume.planId} prestigeTier={planVolumePrestige}
+                  veinIntensity={PREVIEW_SANDBOX_ENABLED ? devVeinIntensity : 0.25}
+                  surfaceRoughness={PREVIEW_SANDBOX_ENABLED ? devSurfaceRoughness : 0.5}
+                  surfaceContrast={PREVIEW_SANDBOX_ENABLED ? devSurfaceContrast : 1}
+                  restTimerVisible={!!restTimer}
+                  onBack={closePlanVolume} onAdjustPlan={adjustPlanFromVolume} />
+              </Suspense>
+            )}
           </>
         )}
       </div>
@@ -1042,13 +1161,13 @@ function AppInner() {
             notificationAccess={notificationAccess}
             soundEnabled={settings.soundEnabled}
             soundVolume={settings.soundVolume ?? 0.45}
-            compactBottom={isActiveWorkoutScreen}
+            compactBottom={isActiveWorkoutScreen || showPlanVolume}
             onAdjustSeconds={handleAdjustRestTimer}
             onDismiss={handleDismissTimer}
             onToggleSound={handleToggleSound}
           />
 
-          {!isActiveWorkoutScreen && (
+          {!isActiveWorkoutScreen && !showPlanVolume && (
             <BottomTabBar
               activeTab={activeTab}
               hasActiveWorkout={Boolean(activeWorkout)}

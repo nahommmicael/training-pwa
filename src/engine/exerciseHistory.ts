@@ -1,7 +1,7 @@
 import type { EquipmentSetup, Exercise, LoadContext, LoggedExerciseEntry, LoggedSet, WorkoutLog } from '../types/training';
-import { workingEntry } from './setDetails';
+import { isPrimaryWorking, workingEntry } from './setDetails';
 
-type Session = Pick<LoggedExerciseEntry, 'sessionMode' | 'lowSleepMode' | 'comebackMode'>;
+type Session = Pick<LoggedExerciseEntry, 'sessionMode' | 'lowSleepMode' | 'comebackMode' | 'deloadMode'>;
 type Location = Partial<Pick<WorkoutLog, 'planId' | 'templateId' | 'templateTitle' | 'profileId'>>;
 export type HistoryEntry = LoggedExerciseEntry & Location & { logId?: string };
 type Target = Location & LoadContext & {
@@ -42,11 +42,18 @@ export function withSessionMode(entry: LoggedExerciseEntry, log: Session & Locat
     sessionMode: entry.sessionMode ?? log.sessionMode,
     lowSleepMode: !!(entry.lowSleepMode || log.lowSleepMode),
     comebackMode: !!(entry.comebackMode || log.comebackMode),
+    ...(entry.deloadMode || log.deloadMode ? { deloadMode: true } : {}),
   };
 }
 
 export function isRegularStrengthSession(entry: Session) {
-  return !entry.lowSleepMode && !entry.comebackMode && entry.sessionMode !== 'low_sleep' && entry.sessionMode !== 'express';
+  return (
+    !entry.lowSleepMode &&
+    !entry.comebackMode &&
+    !entry.deloadMode &&
+    entry.sessionMode !== 'low_sleep' &&
+    entry.sessionMode !== 'express'
+  );
 }
 
 export function validPerformance(set: LoggedSet) {
@@ -119,8 +126,13 @@ export function selectExerciseHistory(history: HistoryEntry[], target: Target) {
 // A plateau needs repeated observations of one prescription, at most one per workout.
 export function plateauHistory(history: HistoryEntry[]) {
   const seen = new Set<string>();
-  const complete = history.filter(e => isRegularStrengthSession(e) &&
-    e.sets.filter(validPerformance).length >= Math.max(1, e.plannedWorkSets ?? 1));
+  const complete = history.filter(e => {
+    if (!isRegularStrengthSession(e)) return false;
+    const valid = e.sets.filter(validPerformance);
+    const primary = valid.filter(isPrimaryWorking);
+    const countable = primary.length > 0 ? primary : valid;
+    return countable.length >= Math.max(1, e.plannedWorkSets ?? 1);
+  });
   const latest = complete[0];
   if (!latest) return [];
   return complete.filter(entry => {

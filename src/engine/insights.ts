@@ -8,7 +8,7 @@ import type {
 } from '../types/training';
 import type { WeeklyScheduleResult } from './schedule';
 import { computeTemplateMuscleOverlap, toLocalDateKey } from './schedule';
-import { calculateE1Rm, withSessionMode, evaluateExercisePlateau } from './progression';
+import { calculateE1Rm, isRegularStrengthSession, withSessionMode, evaluateExercisePlateau } from './progression';
 import { localizeExerciseName } from '../i18n/catalog';
 
 export type CoachInsightKind =
@@ -100,6 +100,7 @@ export function evaluateCoachInsight(params: {
   nowMs?: number;
   dismissedMap?: Record<string, number>;
   lang?: 'de' | 'en';
+  isDeloadActive?: boolean;
 }): CoachInsight | null {
   const {
     logs,
@@ -109,6 +110,7 @@ export function evaluateCoachInsight(params: {
     nowMs = Date.now(),
     dismissedMap = {},
     lang = 'de',
+    isDeloadActive = false,
   } = params;
 
   const isEn = lang === 'en';
@@ -196,25 +198,31 @@ export function evaluateCoachInsight(params: {
 
   // ---- Regel 2: Ermüdungs-/Deload-Hinweis (Bell et al.) ----
   const recent14 = sorted.filter((l) => l.finishedAt >= nowMs - 14 * 86400000);
-  const limitSets = recent14
-    .flatMap((l) => l.entries.map(workingEntry))
+  const regularRecentEntries = recent14.flatMap((l) =>
+    l.entries
+      .map((raw) => withSessionMode(workingEntry(raw), l))
+      .filter((e) => isRegularStrengthSession(e)),
+  );
+  const limitSets = regularRecentEntries
     .flatMap((e) => e.sets.filter((s) => isLimitForTarget(s, e.targetRir))).length;
-  const totalSets = recent14
-    .flatMap((l) => l.entries.map(workingEntry))
-    .flatMap((e) => e.sets).length;
+  const totalSets = regularRecentEntries.flatMap((e) => e.sets).length;
   const limitRatio = totalSets > 0 ? limitSets / totalSets : 0;
 
   const regressions: string[] = [];
   const pctByEx = new Map<string, Array<{ ts: number; e1: number }>>();
+  const pctByContext = new Map<string, { exId: string; points: Array<{ ts: number; e1: number }> }>();
   for (const log of sorted) {
-    for (const entry of log.entries.map(workingEntry)) {
+    for (const raw of log.entries) {
+      const entry = withSessionMode(workingEntry(raw), log);
+      if (!isRegularStrengthSession(entry)) continue;
       const ex = exercisesMap.get(entry.exerciseId);
       if (ex?.isTimeBased) continue;
       const e1 = entry.bestE1Rm || Math.max(
         0,
         ...entry.sets.map((s) =>
           calculateE1Rm(s.weightKg, s.reps, {
-            weightUnit: ex?.weightUnit,
+            weightUnit: entry.weightUnit ?? ex?.weightUnit,
+            userBodyweightKg: params.userBodyweightKg,
             bodyweightFactor: ex?.bodyweightFactor,
             isTimeBased: ex?.isTimeBased,
           }),
@@ -224,21 +232,25 @@ export function evaluateCoachInsight(params: {
         const list = pctByEx.get(entry.exerciseId) ?? [];
         list.push({ ts: log.finishedAt, e1 });
         pctByEx.set(entry.exerciseId, list);
+        const ctxKey = `${entry.exerciseId}::${entry.variantId ?? 'default'}::${entry.weightUnit ?? ex?.weightUnit ?? 'total'}`;
+        const bucket = pctByContext.get(ctxKey) ?? { exId: entry.exerciseId, points: [] };
+        bucket.points.push({ ts: log.finishedAt, e1 });
+        pctByContext.set(ctxKey, bucket);
       }
     }
   }
-  for (const [id, list] of pctByEx) {
-    if (list.length < 2) continue;
+  for (const { exId, points } of pctByContext.values()) {
+    if (points.length < 2) continue;
     const twoWeeksAgo = nowMs - 14 * 86400000;
-    const recent = list.filter((p) => p.ts >= twoWeeksAgo);
-    const before = list.filter((p) => p.ts < twoWeeksAgo);
+    const recent = points.filter((p) => p.ts >= twoWeeksAgo);
+    const before = points.filter((p) => p.ts < twoWeeksAgo);
     if (!recent.length || !before.length) continue;
     const beforeBest = Math.max(...before.map((p) => p.e1));
     const recentBest = Math.max(...recent.map((p) => p.e1));
-    if (recentBest < beforeBest * 0.95) regressions.push(id);
+    if (recentBest < beforeBest * 0.95 && !regressions.includes(exId)) regressions.push(exId);
   }
 
-  if (limitRatio >= 0.4 || regressions.length >= 2) {
+  if (!isDeloadActive && (limitRatio >= 0.4 || regressions.length >= 2)) {
     const insight: CoachInsight = {
       kind: 'deload',
       headline: isEn ? 'High fatigue' : 'Hohe Ermüdung',
@@ -253,36 +265,38 @@ export function evaluateCoachInsight(params: {
   }
 
   // ---- Regel 3: Plateau-Coach ----
-  const histories = new Map<string, WorkoutLog['entries']>();
-  for (const log of [...sorted].reverse()) {
-    for (const entry of log.entries) {
-      const history = histories.get(entry.exerciseId) ?? [];
-      history.push(withSessionMode(entry, log));
-      histories.set(entry.exerciseId, history);
+  if (!isDeloadActive) {
+    const histories = new Map<string, WorkoutLog['entries']>();
+    for (const log of [...sorted].reverse()) {
+      for (const entry of log.entries) {
+        const history = histories.get(entry.exerciseId) ?? [];
+        history.push(withSessionMode(entry, log));
+        histories.set(entry.exerciseId, history);
+      }
     }
-  }
-  const plateauCandidates = [...histories]
-    .map(([id, history]) => {
-      const ex = exercisesMap.get(id);
-      if (!ex || ex.isTimeBased) return null;
-      const assessment = evaluateExercisePlateau(history, ex.weightUnit, params.userBodyweightKg, {
-        bodyweightFactor: ex.bodyweightFactor,
-      });
-      return assessment.isPlateau ? { id, count: assessment.sessionsCount } : null;
-    })
-    .filter((item): item is { id: string; count: number } => item !== null);
-  if (plateauCandidates.length > 0) {
-    const { id: exId, count } = plateauCandidates[0];
-    const rawName = exercisesMap.get(exId)?.name ?? (isEn ? 'An exercise' : 'Eine Übung');
-    const exName = localizeExerciseName(exId, rawName, lang);
-    const insight: CoachInsight = {
-      kind: 'plateau',
-      headline: isEn ? 'Break the plateau' : 'Plateau lösen',
-      body: isEn
-        ? `${exName} has held steady for ${count} regular sessions in the same context. Aim for one extra rep next time or review rest and setup.`
-        : `${exName} stagniert im gleichen Kontext seit ${count} regulären Einheiten. Peile beim nächsten Mal eine Wiederholung mehr an oder prüfe Pause und Technik.`,
-    };
-    if (!dismissedMap[insight.kind]) return insight;
+    const plateauCandidates = [...histories]
+      .map(([id, history]) => {
+        const ex = exercisesMap.get(id);
+        if (!ex || ex.isTimeBased) return null;
+        const assessment = evaluateExercisePlateau(history, ex.weightUnit, params.userBodyweightKg, {
+          bodyweightFactor: ex.bodyweightFactor,
+        });
+        return assessment.isPlateau ? { id, count: assessment.sessionsCount } : null;
+      })
+      .filter((item): item is { id: string; count: number } => item !== null);
+    if (plateauCandidates.length > 0) {
+      const { id: exId, count } = plateauCandidates[0];
+      const rawName = exercisesMap.get(exId)?.name ?? (isEn ? 'An exercise' : 'Eine Übung');
+      const exName = localizeExerciseName(exId, rawName, lang);
+      const insight: CoachInsight = {
+        kind: 'plateau',
+        headline: isEn ? 'Break the plateau' : 'Plateau lösen',
+        body: isEn
+          ? `${exName} has held steady for ${count} regular sessions in the same context. Aim for one extra rep next time or review rest and setup.`
+          : `${exName} stagniert im gleichen Kontext seit ${count} regulären Einheiten. Peile beim nächsten Mal eine Wiederholung mehr an oder prüfe Pause und Technik.`,
+      };
+      if (!dismissedMap[insight.kind]) return insight;
+    }
   }
 
   // ---- Regel 4: 28-Tage-Symmetrie (0.5× fractional) ----
