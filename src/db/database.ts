@@ -173,17 +173,24 @@ export async function seedDatabase(db: GymDatabase): Promise<void> {
 
       const owner = (await db.settings.get('app'))?.activeProfileId;
       const prefs = owner ? await db.exercisePrefs.where('profileId').equals(owner).toArray() : [];
-      const setups = new Map(prefs.map(p => [p.exerciseId, p.setup]));
+      const preferences = new Map(prefs.map(p => [p.exerciseId, p]));
       const mergedSeed = SEED_EXERCISES.flatMap((seedEx) => {
         const prev = existingMap.get(seedEx.id);
-        if (!prev) return [{ ...seedEx, setup: setups.get(seedEx.id) ?? seedEx.setup }];
+        const pref = preferences.get(seedEx.id);
+        if (!prev) {
+          const step = pref?.stepKgOverride;
+          return [{
+            ...seedEx, setup: pref?.setup ?? seedEx.setup,
+            ...(step && Number.isFinite(step) && step > 0 ? { stepKg: step, customWeightStep: true } : {}),
+          }];
+        }
         if (prev.isCustom) return [];
         return [
           {
             ...seedEx,
             ...(prev.customWeightStep || (prev.customWeightStep === undefined && prev.stepKg > 0 && prev.stepKg !== seedEx.stepKg)
               ? { stepKg: prev.stepKg, customWeightStep: true } : {}),
-            setup: prev.setup ?? setups.get(seedEx.id) ?? seedEx.setup,
+            setup: prev.setup ?? pref?.setup ?? seedEx.setup,
           },
         ];
       });

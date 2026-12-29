@@ -22,6 +22,7 @@
 - **D-14 · `endsAt`-Timestamp für Pausen-Timer:** Übersteht Sperrbildschirm/App-Wechsel sekundengenau (ohne Drift).
 - **D-15 · React Portals für Sheets:** `ModalSheet` & `NumberPadSheet` rendern in `document.body`, damit kein Parent-`transform` den `z-index` unter `FloatingRestTimer` drückt.
 - **D-16 · `toLocalDateKey` statt UTC-ISO:** Verhindert Datumsfehler zwischen 00:00 und 02:00 Uhr deutscher Zeit.
+- **D-18 · Progressionsstrategien als optionaler Planstandard + gezielte Slot-Überschreibung:** Double Progression bleibt verpflichtungsfreier Standard. Planweit stehen `Double`, `Lineare Last`, `Wdh.-Ausbau` und optionales Ziel-RIR zur Wahl; `% 1RM` ist bewusst auf geeignete gewichtete Slots begrenzt (nicht als globaler Planstandard), damit Dauer-, Körpergewichts- und Assistenzübungen keine scheinpräzisen Prozente erhalten. Strategiewechsel lassen `workoutLogs` und die kontextabhängige Historie vollständig intakt.
 
 ## Offene Fragen & Entscheidungen
 1. **`Fitness_App_Produkt_und_UX_Planung.md`:** Wann wird die Datei bereitgestellt und welche Punkte weichen ggf. vom aktuellen Code ab?

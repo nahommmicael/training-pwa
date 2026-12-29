@@ -30,7 +30,7 @@ import { db } from '../../db/database';
 import {
   calculateE1Rm,
   calibrateStartWeight,
-  detectPlateau,
+  evaluateExercisePlateau,
 } from '../../engine/progression';
 import {
   calculateRolling7DayWeight,
@@ -449,11 +449,12 @@ export const ProgressView: React.FC<ProgressViewProps> = ({
   const activePlateau = useMemo(
     () =>
       activeExercise?.isTimeBased
-        ? false
-        : detectPlateau(
+        ? { isPlateau: false, sessionsCount: 0, scope: 'same_context' as const }
+        : evaluateExercisePlateau(
             activeExerciseHistoryNewest,
             activeExercise?.weightUnit ?? 'total',
             userBw,
+            { bodyweightFactor: activeExercise?.bodyweightFactor },
           ),
     [activeExerciseHistoryNewest, activeExercise, userBw],
   );
@@ -788,7 +789,7 @@ export const ProgressView: React.FC<ProgressViewProps> = ({
               });
               const reference = latest && bestSet ? strengthReference(ex.id, calibrationBodyForm, lvl.e1Rm, weights.latest?.weightKg) : undefined;
               const exSeries = isSelected ? exerciseStrengthSeries : [];
-              const exPlateau = isSelected ? activePlateau : false;
+              const exPlateau = isSelected ? activePlateau.isPlateau : false;
 
               return (
                 <div
@@ -882,8 +883,8 @@ export const ProgressView: React.FC<ProgressViewProps> = ({
                         <div className="rounded-2xl bg-status-warn/12 px-3.5 py-2.5 text-[12px] text-status-warn flex items-center gap-2">
                           <AlertCircle className="h-4 w-4 shrink-0" />
                           {isEn
-                            ? '3 sessions without weight or rep progression.'
-                            : '3 Einheiten ohne Kraft- oder Wiederholungs-Plus.'}
+                            ? `${activePlateau.sessionsCount} regular sessions in the same context without load or rep gain.`
+                            : `${activePlateau.sessionsCount} reguläre Einheiten im selben Kontext ohne Kraft- oder Wdh.-Plus.`}
                         </div>
                       )}
 

@@ -2,6 +2,7 @@ import { db, type GymDatabase } from './database';
 import type {
   Exercise,
   MuscleGroup,
+  PlanProgressionDefaults,
   PlanScheduleState,
   TemplateSlot,
   WorkoutTemplate,
@@ -342,6 +343,7 @@ export async function mirrorTemplateToActivePlan(
     slots: updatedTemplate.slots.map((s) => ({
       ...s,
       alternativeExerciseIds: [...s.alternativeExerciseIds],
+      progression: s.progression ? { ...s.progression } : undefined,
     })),
     cardioBlocks: updatedTemplate.cardioBlocks
       ? updatedTemplate.cardioBlocks.map((b) => ({
@@ -390,5 +392,46 @@ export async function mirrorScheduleStateToActivePlan(
       ...plan.scheduleState,
       ...patch,
     },
+  });
+}
+
+/**
+ * Updates the active plan's optional progression defaults (`strategy`, `targetRir`).
+ * Passing `undefined` or an empty object restores the standard OMUS default (Double Progression).
+ */
+export async function updateActivePlanProgressionDefaults(
+  defaults: PlanProgressionDefaults | undefined,
+  database: GymDatabase = db,
+): Promise<void> {
+  const owner = await database.settings.get('app');
+  const profile = owner?.activeProfileId
+    ? await database.profiles.get(owner.activeProfileId)
+    : await database.profiles.toCollection().first();
+  if (!profile) return;
+
+  const byActiveId = profile.activePlanId
+    ? await database.plans.get(profile.activePlanId)
+    : undefined;
+  const plan =
+    byActiveId ??
+    (await database.plans.where('profileId').equals(profile.id).toArray()).find(
+      (p) => p.status === 'active',
+    );
+  if (!plan) return;
+
+  const cleaned: PlanProgressionDefaults | undefined =
+    defaults && (defaults.strategy || typeof defaults.targetRir === 'number')
+      ? {
+          ...(defaults.strategy ? { strategy: defaults.strategy } : {}),
+          ...(typeof defaults.targetRir === 'number'
+            ? { targetRir: defaults.targetRir }
+            : {}),
+        }
+      : undefined;
+
+  await database.plans.put({
+    ...plan,
+    updatedAt: Date.now(),
+    progressionDefaults: cleaned,
   });
 }

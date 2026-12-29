@@ -1,3 +1,4 @@
+import { selectExerciseHistory } from './engine/exerciseHistory';
 import { hasAccess } from './engine/releaseAccess';
 import { ProProvider, usePro } from './engine/storekit/ProProvider';
 import { OMUSProPaywall } from './components/ui/OMUSProPaywall';
@@ -291,10 +292,33 @@ function AppInner() {
     },
     [seeded, settings.activeProfileId],
   );
+  const activePlan = useLiveQuery(
+    async () => {
+      if (!seeded || !activeProfile) return null;
+      const byId = activeProfile.activePlanId
+        ? await db.plans.get(activeProfile.activePlanId)
+        : undefined;
+      if (byId) return byId;
+      const plans = await db.plans.where('profileId').equals(activeProfile.id).toArray();
+      return plans.find((p) => p.status === 'active') ?? plans[0] ?? null;
+    },
+    [seeded, activeProfile?.id, activeProfile?.activePlanId],
+  );
+  const exercisePrefs = useLiveQuery(
+    async () => {
+      if (!seeded || !activeProfile) return [];
+      return db.exercisePrefs.where('profileId').equals(activeProfile.id).toArray();
+    },
+    [seeded, activeProfile?.id],
+    [],
+  );
 
   const profileIds = useLiveQuery(() => db.profiles.toCollection().primaryKeys(), [seeded]);
   const progressProfile =
     settings.activeProfileId ?? (profileIds?.length === 1 ? profileIds[0] : undefined);
+  const trainingProfile = activeWorkout?.profileId ?? progressProfile;
+  const trainingLogs = useMemo(() => profileRows(logs, trainingProfile,
+    profileIds?.length === 1 && profileIds[0] === trainingProfile), [logs, trainingProfile, profileIds]);
   const hasActiveWorkout = Boolean(activeWorkout);
   const isActiveWorkoutScreen = isPro && activeTab === 'training' && hasActiveWorkout && !workoutMinimized;
 
@@ -490,8 +514,9 @@ function AppInner() {
     PREVIEW_SANDBOX_ENABLED ? devDemoMode : 'real',
   ) === 'female';
   const userBodyweightKg = useMemo(
-    () => getLatestUserBodyweightKg(bodyMetrics, activeProfile?.bodyForm ?? 'neutral'),
-    [bodyMetrics, activeProfile?.bodyForm],
+    () => getLatestUserBodyweightKg(profileRows(bodyMetrics, trainingProfile, profileIds?.length === 1),
+      activeProfile?.bodyForm ?? 'neutral'),
+    [bodyMetrics, activeProfile?.bodyForm, trainingProfile, profileIds],
   );
 
   // Stilles Preloading (3D-Mesh + Dashboard-Chunk) nach dem ersten Paint auf dem Startscreen
@@ -631,7 +656,7 @@ function AppInner() {
     const res = await finishActiveWorkout({
       active: activeWorkout,
       exercisesMap,
-      previousLogs: logs,
+      previousLogs: tierLogs,
       templates,
       settings,
       userBodyweightKg,
@@ -642,7 +667,7 @@ function AppInner() {
       const comparison = hasStrength
         ? compareWithPreviousTemplateSession({
             currentLog: res.log,
-            previousLogs: logs,
+            previousLogs: tierLogs,
             exercisesMap,
           })
         : {
@@ -655,7 +680,13 @@ function AppInner() {
       let ghostWinsCount = 0;
       for (const entry of res.log.entries) {
         const ex = exercisesMap.get(entry.exerciseId);
-        const prevEntry = getHistoryForExercise(entry.exerciseId, logs)[0];
+        if (entry.minReps === undefined || entry.maxReps === undefined) continue;
+        const { entries, source } = selectExerciseHistory(getHistoryForExercise(entry.exerciseId, tierLogs), {
+          ...entry, minReps: entry.minReps, maxReps: entry.maxReps,
+          templateId: res.log.templateId, planId: res.log.planId,
+        });
+        if (source === 'legacy') continue;
+        const prevEntry = entries[0];
         if (!prevEntry) continue;
         const isAssisted = ex?.weightUnit === 'assisted';
 
@@ -673,7 +704,7 @@ function AppInner() {
         });
       }
 
-      const nextLogs = [...logs, res.log];
+      const nextLogs = [...tierLogs, res.log];
       const latestSettings = (await db.settings.get('app')) ?? settings;
       const weekSchedule = computeWeeklySchedule({
         now: new Date(res.log.finishedAt),
@@ -841,7 +872,12 @@ function AppInner() {
                   templates={templates}
                   exercisesMap={exercisesMap}
                   allExercises={exercises}
-                  logs={logs}
+                  logs={trainingLogs}
+                  planProgressionDefaults={activePlan?.progressionDefaults}
+                  sourceTemplateKey={activePlan?.sourceTemplateKey}
+                  excludedExerciseIds={activeProfile?.excludedExerciseIds}
+                  excludedMovements={activeProfile?.excludedMovements}
+                  exercisePrefs={exercisePrefs}
                   userBodyweightKg={userBodyweightKg}
                   female={female}
                   bodyForm={bodyForm}
@@ -854,10 +890,11 @@ function AppInner() {
                 <HomeView
                   templates={templates}
                   exercisesMap={exercisesMap}
-                  logs={demoPreview ? demoPreview.logs : logs}
+                  logs={demoPreview ? demoPreview.logs : trainingLogs}
                   bodyMetrics={demoPreview ? demoPreview.metrics : profileRows(bodyMetrics, progressProfile, (profileIds?.length ?? 0) <= 1)}
                   previewReadOnly={!!demoPreview}
                   settings={settings}
+                  planProgressionDefaults={activePlan?.progressionDefaults}
                   female={
                     devDemoMode === 'female'
                       ? true
@@ -925,6 +962,12 @@ function AppInner() {
                 templates={templates}
                 exercises={exercises}
                 exercisesMap={exercisesMap}
+                logs={trainingLogs}
+                planProgressionDefaults={activePlan?.progressionDefaults}
+                sourceTemplateKey={activePlan?.sourceTemplateKey}
+                excludedExerciseIds={activeProfile?.excludedExerciseIds}
+                excludedMovements={activeProfile?.excludedMovements}
+                exercisePrefs={exercisePrefs}
                 settings={settings}
                 trainingReminders={trainingReminders}
                 notificationAccess={notificationAccess}

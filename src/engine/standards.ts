@@ -1,16 +1,17 @@
-import { hasCustomWeightStep } from './progression';
 import { workingEntry } from './setDetails';
 import type { MassUnit } from './weightUnits';
 import type {
   Exercise,
   MuscleGroup,
+  PlanProgressionDefaults,
+  SessionMode,
   WorkoutLog,
   WorkoutTemplate,
 } from '../types/training';
 import {
   calculateE1Rm,
   calculateEffectiveLoadKg,
-  computeProgressionTarget,
+  evaluateExerciseProgression,
   formatWeight,
   getReferenceBodyweightKg,
   getStrengthScaleFactor,
@@ -853,6 +854,11 @@ export interface TodayMission {
  * Top 1-2 closest progression targets for the upcoming workout (deduplicated per exerciseId)
  */
 export function getTodayTargetsInReach(params: {
+  profileId?: string;
+  planId?: string;
+  planProgressionDefaults?: PlanProgressionDefaults;
+  sessionMode?: SessionMode;
+  comebackMode?: boolean;
   template: WorkoutTemplate;
   logs: WorkoutLog[];
   exercisesMap: Map<string, Exercise>;
@@ -885,34 +891,39 @@ export function getTodayTargetsInReach(params: {
   for (const slot of template.slots) {
     const ex = exercisesMap.get(slot.primaryExerciseId);
     if (!ex || ex.isTimeBased || seenIds.has(ex.id)) continue;
-    const hist = getHistoryForExercise(ex.id, logs);
-    if (hist.length === 0) continue;
-
-    const prog = computeProgressionTarget({
-      historyNewestFirst: hist,
-      targetSets: slot.targetSets,
-      minReps: slot.minReps,
-      maxReps: slot.maxReps,
-      stepKg: ex.stepKg,
-      customWeightStep: hasCustomWeightStep(ex),
-      weightUnit: ex.weightUnit,
-      defaultStartKg: ex.defaultStartKg,
+    const { history: { entries: hist, source }, progression: prog } = evaluateExerciseProgression({
+      exercise: ex,
+      logs,
+      slot,
+      planDefaults: params.planProgressionDefaults,
+      profileId: params.profileId,
+      planId: params.planId,
+      templateId: template.id,
+      sessionMode: params.sessionMode,
+      comebackMode: params.comebackMode,
       userBodyweightKg,
       female,
       bodyForm: profile,
-      primaryMuscle: ex.primaryMuscle,
-      isTimeBased: ex.isTimeBased,
       lang,
       displayUnit,
     });
+    if (!hist.length || source === 'legacy' || params.comebackMode) continue;
 
     if (prog.status === 'increase_weight' && prog.badgeText) {
       seenIds.add(ex.id);
+      const detail =
+        prog.reason === 'linear_hit'
+          ? isEn ? 'Linear target met' : 'Lineares Ziel erreicht'
+          : prog.reason === 'rir_easy'
+            ? isEn ? 'High RIR reserve' : 'Hohe Reserve (RIR)'
+            : prog.strategy === 'percent_1rm'
+              ? isEn ? '%1RM load target' : '%1RM-Ziel'
+              : isEn ? 'Rep target reached' : 'Wdh.-Ziel erreicht';
       missions.push({
         exerciseId: ex.id,
         exerciseName: ex.name,
-        tag: `↑ ${prog.badgeText}`,
-        detail: isEn ? 'Rep target reached' : 'Wdh.-Ziel erreicht',
+        tag: prog.strategy === 'percent_1rm' ? prog.badgeText : `↑ ${prog.badgeText}`,
+        detail,
         accent: 'green',
       });
       continue;

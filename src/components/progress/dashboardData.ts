@@ -20,7 +20,7 @@ import {
   summarizeCardioLogs,
   type LoggedCardioEntry,
 } from '../../engine/cardio';
-import { formatWeight, plateauRun, PLATEAU_SESSIONS, withSessionMode } from '../../engine/progression';
+import { evaluateExercisePlateau, formatWeight, PLATEAU_SESSIONS, withSessionMode } from '../../engine/progression';
 import {
   within,
   spanDays,
@@ -373,8 +373,15 @@ export function dashboardData(
       ? (bestWorkingSet(prevRec.entry, ex) ?? prevRec.entry.sets[0])
       : undefined;
 
-    // Count consecutive sessions without e1RM or rep improvement
-    const stallCount = ex?.isTimeBased ? 0 : plateauRun(hist.map(item => item.entry).reverse(), ex?.weightUnit, userBodyweightKg);
+    // Count consecutive regular sessions in the same context without load, e1RM, rep or RIR improvement
+    const stallCount = ex?.isTimeBased
+      ? 0
+      : evaluateExercisePlateau(
+          hist.map((item) => item.entry).reverse(),
+          ex?.weightUnit,
+          userBodyweightKg,
+          { bodyweightFactor: ex?.bodyweightFactor },
+        ).sessionsCount;
 
     let deltaLabel = isEn ? '1 entry' : '1 Wert';
     let deltaKind: LiftSummary['deltaKind'] = 'neutral';

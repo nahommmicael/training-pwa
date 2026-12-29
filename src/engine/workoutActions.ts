@@ -1,4 +1,5 @@
-import { workingEntry, isWorking, asLoggedSet } from './setDetails';
+import { getHistoryForExercise, loadContext } from './exerciseHistory';
+import { isWorking, asLoggedSet } from './setDetails';
 import { markLocalStateDirty } from '../cloud/syncEngine';
 import { db } from '../db/database';
 import { persistActiveWorkoutAtomic } from '../db/sqliteStorage';
@@ -12,13 +13,15 @@ import {
   type PlannedCardioBlock,
 } from './cardio';
 import {
-  hasCustomWeightStep, withSessionMode, calculateE1Rm,
+  hasCustomWeightStep, calculateE1Rm,
   calculateEffectiveLoadKg,
   computeProgressionTarget,
+  evaluateExerciseProgression,
   getReferenceBodyweightKg,
   resolveCalibrationProfile,
-  roundWorkingWeight, nextWorkingWeight,
+  equipmentBaseKg,
   type CalibrationProfile,
+  type ProgressionResult,
 } from './progression';
 import { advanceQueueAfterCompletion } from './schedule';
 import type {
@@ -29,6 +32,8 @@ import type {
   BodyMetric,
   Exercise,
   LoggedExerciseEntry,
+  PlanProgressionDefaults,
+  ProgressionConfig,
   SessionMode,
   TemplateSlot,
   WorkoutLog,
@@ -143,25 +148,7 @@ export function getLatestUserBodyweightKg(
   return withWeight[0]?.weightKg ?? getReferenceBodyweightKg(profile);
 }
 
-export function getHistoryForExercise(
-  exerciseId: string,
-  logs: WorkoutLog[],
-): LoggedExerciseEntry[] {
-  const sortedLogs = [...logs].sort((a, b) => b.finishedAt - a.finishedAt);
-  const results: LoggedExerciseEntry[] = [];
-  for (const log of sortedLogs) {
-    for (const raw of log.entries) {
-      if (raw.exerciseId !== exerciseId) continue;
-      const entry = workingEntry(raw);
-      if (entry.sets.length > 0) {
-        results.push({ ...withSessionMode(entry, log),
-          plannedWorkSets: entry.plannedWorkSets ?? (log.isPartial === false && (log.lowSleepMode || log.sessionMode === 'express')
-            ? entry.sets.length : undefined), finishedAt: entry.finishedAt ?? log.finishedAt });
-      }
-    }
-  }
-  return results;
-}
+export { getHistoryForExercise } from './exerciseHistory';
 
 export function buildActiveSetsForExercise(params: {
   exercise: Exercise;
@@ -169,7 +156,12 @@ export function buildActiveSetsForExercise(params: {
   minReps: number;
   maxReps: number;
   nominalTargetSets?: number;
+  referenceOnly?: boolean;
   historyNewestFirst: LoggedExerciseEntry[];
+  progression?: ProgressionConfig;
+  planProgressionDefaults?: PlanProgressionDefaults;
+  progressionResult?: ProgressionResult;
+  sessionMode?: SessionMode;
   userBodyweightKg?: number;
   female?: boolean;
   bodyForm?: CalibrationProfile;
@@ -194,33 +186,33 @@ export function buildActiveSetsForExercise(params: {
     userBodyweightKg !== undefined && Number.isFinite(userBodyweightKg) && userBodyweightKg > 35
       ? userBodyweightKg
       : getReferenceBodyweightKg(calibrationProfile);
-  const prog = computeProgressionTarget({
-    historyNewestFirst,
-    targetSets: params.nominalTargetSets ?? targetSets,
-    minReps,
-    maxReps,
-    stepKg: exercise.stepKg,
-    customWeightStep: hasCustomWeightStep(exercise),
-    displayUnit: params.displayUnit,
-    weightUnit: exercise.weightUnit,
-    defaultStartKg: exercise.defaultStartKg,
-    userBodyweightKg: resolvedBw,
-    female,
-    bodyForm: calibrationProfile,
-    primaryMuscle: exercise.primaryMuscle,
-    isTimeBased: exercise.isTimeBased,
-  });
+  const prog =
+    params.progressionResult ??
+    computeProgressionTarget({
+      historyNewestFirst,
+      bodyweightFactor: exercise.bodyweightFactor,
+      baseKg: equipmentBaseKg(exercise, params.displayUnit, female),
+      referenceOnly: params.referenceOnly,
+      comebackMode,
+      sessionMode: params.sessionMode,
+      progression: params.progression,
+      planProgressionDefaults: params.planProgressionDefaults,
+      targetSets: params.nominalTargetSets ?? targetSets,
+      minReps,
+      maxReps,
+      stepKg: exercise.stepKg,
+      customWeightStep: hasCustomWeightStep(exercise),
+      displayUnit: params.displayUnit,
+      weightUnit: exercise.weightUnit,
+      defaultStartKg: exercise.defaultStartKg,
+      userBodyweightKg: resolvedBw,
+      female,
+      bodyForm: calibrationProfile,
+      primaryMuscle: exercise.primaryMuscle,
+      isTimeBased: exercise.isTimeBased,
+    });
 
-  let startWeight = startWeightOverrideKg ?? prog.suggestedWeightKg;
-  if (comebackMode && historyNewestFirst.length > 0) {
-    const custom = hasCustomWeightStep(exercise);
-    if (exercise.weightUnit === 'assisted') {
-      startWeight = nextWorkingWeight(startWeight, 1, exercise.weightUnit, exercise.stepKg, custom, params.displayUnit ?? 'kg');
-    } else if (startWeight > 0) {
-      startWeight = roundWorkingWeight(startWeight * 0.9, exercise.weightUnit, exercise.stepKg, custom, params.displayUnit);
-    }
-  }
-
+  const startWeight = startWeightOverrideKg ?? prog.suggestedWeightKg;
   const sets: ActiveSet[] = [];
   for (let i = 0; i < targetSets; i++) {
     sets.push({
@@ -261,6 +253,18 @@ export async function startWorkoutFromTemplate(params: {
       ? userBodyweightKg
       : getReferenceBodyweightKg(calibrationProfile);
 
+  const owner = await db.settings.get('app');
+  const profile = owner?.activeProfileId
+    ? await db.profiles.get(owner.activeProfileId)
+    : undefined;
+  const plan = profile?.activePlanId ? await db.plans.get(profile.activePlanId) : undefined;
+  const currentPlan =
+    plan &&
+    plan.profileId === profile?.id &&
+    plan.status === 'active' &&
+    plan.units.some((unit) => unit.id === template.id)
+      ? plan
+      : undefined;
   const planTargetSets = template.slots.map((s) => s.targetSets);
 
   const activeExercises: ActiveExerciseState[] = template.slots.map((slot, idx) => {
@@ -271,16 +275,44 @@ export async function startWorkoutFromTemplate(params: {
         planTargetSets,
       });
 
-    const historyNewestFirst = getHistoryForExercise(slot.primaryExerciseId, logs);
+    const context = exercise ? loadContext(exercise) : {};
+    const evaluated = exercise
+      ? evaluateExerciseProgression({
+          exercise,
+          logs,
+          slot: {
+            slotId: slot.slotId,
+            targetSets: effectiveSets,
+            nominalTargetSets: slot.targetSets,
+            minReps: slot.minReps,
+            maxReps: slot.maxReps,
+            progression: slot.progression,
+          },
+          planDefaults: currentPlan?.progressionDefaults,
+          profileId: profile?.id,
+          planId: currentPlan?.id,
+          templateId: template.id,
+          sessionMode,
+          comebackMode,
+          userBodyweightKg: resolvedBw,
+          female,
+          bodyForm: calibrationProfile,
+          displayUnit: params.displayUnit,
+        })
+      : undefined;
 
-    const sets: ActiveSet[] = exercise
+    const sets: ActiveSet[] = exercise && evaluated
       ? buildActiveSetsForExercise({
           exercise,
           targetSets: effectiveSets,
           nominalTargetSets: slot.targetSets,
           minReps: slot.minReps,
           maxReps: slot.maxReps,
-          historyNewestFirst,
+          historyNewestFirst: evaluated.history.entries,
+          referenceOnly: evaluated.history.source === 'legacy',
+          progression: evaluated.config,
+          progressionResult: evaluated.progression,
+          sessionMode,
           userBodyweightKg: resolvedBw,
           female,
           bodyForm: calibrationProfile,
@@ -296,7 +328,12 @@ export async function startWorkoutFromTemplate(params: {
         }));
 
     return {
+      ...context,
       slotId: slot.slotId,
+      planSlotId: slot.slotId,
+      plannedWorkSets: effectiveSets,
+      nominalTargetSets: slot.targetSets,
+      ...(evaluated ? { progression: evaluated.config } : {}),
       exerciseId: slot.primaryExerciseId,
       targetSets: effectiveSets,
       minReps: slot.minReps,
@@ -310,18 +347,6 @@ export async function startWorkoutFromTemplate(params: {
     };
   });
 
-  const owner = await db.settings.get('app');
-  const profile = owner?.activeProfileId
-    ? await db.profiles.get(owner.activeProfileId)
-    : undefined;
-  const plan = profile?.activePlanId ? await db.plans.get(profile.activePlanId) : undefined;
-  const currentPlan =
-    plan &&
-    plan.profileId === profile?.id &&
-    plan.status === 'active' &&
-    plan.units.some((unit) => unit.id === template.id)
-      ? plan
-      : undefined;
   const activeCardio: ActiveCardioEntry[] = (template.cardioBlocks ?? []).map((b, idx) => ({
     id: `ac_${Date.now()}_${idx}_${Math.random().toString(36).slice(2, 6)}`,
     machineId: b.machineId,
@@ -482,12 +507,26 @@ export async function finishActiveWorkout(params: {
       });
     }
 
+    const fixedReference1Rm =
+      item.progression?.strategy === 'percent_1rm' &&
+      Boolean(item.progression.reference1RmKg && item.progression.reference1RmKg > 0);
     entries.push({
       exerciseId: item.exerciseId,
       exerciseName,
       primaryMuscle,
       sets: loggedSets,
-      plannedWorkSets: item.targetSets,
+      slotId: item.planSlotId ?? item.slotId,
+      minReps: item.minReps,
+      maxReps: item.maxReps,
+      variantId: item.variantId,
+      weightUnit: item.weightUnit,
+      isTimeBased: item.isTimeBased,
+      plannedWorkSets: item.plannedWorkSets ?? item.targetSets,
+      ...(item.progression?.strategy ? { progressionStrategy: item.progression.strategy } : {}),
+      ...(item.progression && item.progression.targetRir !== undefined
+        ? { targetRir: item.progression.targetRir }
+        : {}),
+      ...(fixedReference1Rm ? { fixedReference1Rm: true } : {}),
       bestE1Rm: bestSetE1Rm,
       isPr,
       finishedAt,
@@ -538,6 +577,7 @@ export async function finishActiveWorkout(params: {
     durationSec,
     lowSleepMode: active.lowSleepMode,
     sessionMode: active.sessionMode,
+    comebackMode: active.comebackMode,
     totalVolumeKg: Math.round(totalVolumeKg),
     totalSets,
     plannedSets,
@@ -660,19 +700,40 @@ export {
 } from '../db/backup';
 // Preserve the template slot on the replacement. The finished portion gets its own
 // identity so future permanent swaps only affect the planned exercise.
-export function swapRemaining(active: ActiveWorkout, index: number, exerciseId: string, sets: ActiveSet[], swapEstimateKg?: number): ActiveWorkout {
+export function swapRemaining(active: ActiveWorkout, index: number, exerciseId: string, sets: ActiveSet[], swapEstimateKg?: number, replacementExercise?: Exercise): ActiveWorkout {
   const item = active.exercises[index];
   const done = item.sets.filter(s => s.completed);
   const remaining = item.sets.length - done.length;
   if (!remaining || sets.length < remaining || item.exerciseId === exerciseId) return active;
   const keep = done.length > 0 || Object.keys(item.checkedWarmups ?? {}).length > 0;
+  const original = {
+    ...item, planSlotId: item.planSlotId ?? item.slotId,
+    plannedWorkSets: item.plannedWorkSets ?? item.targetSets,
+    nominalTargetSets: item.nominalTargetSets ?? item.targetSets,
+  };
+  // Exercise-specific reference 1RM must never carry over to a swapped replacement exercise.
+  const replacementProgression = original.progression
+    ? {
+        ...(original.progression.strategy ? { strategy: original.progression.strategy } : {}),
+        ...(original.progression.targetRir !== undefined
+          ? { targetRir: original.progression.targetRir }
+          : {}),
+        ...(original.progression.targetPercent1Rm !== undefined
+          ? { targetPercent1Rm: original.progression.targetPercent1Rm }
+          : {}),
+      }
+    : undefined;
   const replacement: ActiveExerciseState = {
-    ...item, exerciseId, sets: sets.slice(0, remaining), targetSets: remaining,
+    ...original,
+    progression: replacementProgression,
+    exerciseId, sets: sets.slice(0, remaining), targetSets: remaining,
+    variantId: undefined, weightUnit: undefined, isTimeBased: undefined,
+    ...(replacementExercise ? loadContext(replacementExercise) : {}),
     checkedWarmups: undefined, warmupDismissed: false, swapEstimateKg,
   };
   const exercises = [...active.exercises];
   const previous = keep ? [{
-    ...item, slotId: item.slotId + ':done:' + (done[0]?.id ?? sets[0].id),
+    ...original, slotId: item.slotId + ':done:' + (done[0]?.id ?? sets[0].id),
     sets: done, targetSets: done.length, supersetWithNext: false,
   }] : [];
   exercises.splice(index, 1, ...previous, replacement);

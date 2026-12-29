@@ -1,3 +1,5 @@
+import { hasCustomWeightStep } from '../engine/progression';
+import { SEED_EXERCISES } from './seedPlanV2';
 import { normalizeRoutine, normalizeTrainingReminders } from '../engine/reminderPreferences';
 import type {
   ActiveWorkout,
@@ -115,6 +117,7 @@ export async function buildBackupV2Payload(): Promise<BackupV2Payload> {
         // Explicit empty setups matter too: restoring a backup taken before the first
         // note must remove a note added later on the same device.
         byId.set(ex.id, { ...old, profileId: profile.id, exerciseId: ex.id,
+          stepKgOverride: hasCustomWeightStep(ex) ? ex.stepKg : null,
           setup: ex.setup ?? old?.setup ?? {}, updatedAt: old?.updatedAt ?? profile.createdAt });
       }
       const exercisePrefs = [...byId.values()];
@@ -433,12 +436,16 @@ export async function importFullBackup(
         await db.exercises.bulkPut(customExercisesToWrite);
       }
       // Before first seed the catalog may be absent. seedDatabase also reads these prefs.
-      const restored = new Map(prefsToWrite.map(pref => [pref.exerciseId, pref.setup]));
+      const restored = new Map(prefsToWrite.map(pref => [pref.exerciseId, pref]));
+      const defaults = new Map(SEED_EXERCISES.map(ex => [ex.id, ex.stepKg]));
       for (const exercise of await db.exercises.toArray()) {
-        const setup = restored.get(exercise.id);
-        if (setup && JSON.stringify(exercise.setup) !== JSON.stringify(setup)) {
-          await db.exercises.update(exercise.id, { setup });
-        }
+        const pref = restored.get(exercise.id);
+        if (!pref) continue;
+        const step = pref.stepKgOverride;
+        const custom = typeof step === 'number' && Number.isFinite(step) && step > 0;
+        const stepKg = custom ? step : step === null ? defaults.get(exercise.id) : undefined;
+        const patch = !exercise.isCustom && stepKg ? { stepKg, customWeightStep: custom } : {};
+        await db.exercises.update(exercise.id, { ...patch, setup: pref.setup });
       }
       if (logsToWrite.length > 0) await db.workoutLogs.bulkPut(logsToWrite);
       if (metricsToWrite.length > 0) await db.bodyMetrics.bulkPut(metricsToWrite);

@@ -1,4 +1,23 @@
-import { hasCustomWeightStep } from '../../engine/progression';
+import {
+  DEFAULT_PROGRESSION_STRATEGY,
+  deriveTargetPercent1Rm,
+  estimateReference1Rm,
+  hasCustomWeightStep,
+  isStrategyEligible,
+  resolveProgressionConfig,
+  sanitizeProgressionConfig,
+} from '../../engine/progression';
+import {
+  getSwapRecommendations,
+  sanitizeSlotAlternatives,
+  searchSwapExercises,
+} from '../../engine/exerciseSwap';
+import { getHistoryForExercise } from '../../engine/exerciseHistory';
+import {
+  strategyDescription,
+  strategyLabel,
+  strategyShortLabel,
+} from '../workout/progressionCopy';
 import { hasAccess } from '../../engine/releaseAccess';
 import { usePro } from '../../engine/storekit/ProProvider';
 import { AppIconPicker } from '../ui/AppIconPicker';
@@ -8,7 +27,7 @@ import { commitWorkoutCsv } from '../../db/csvImport';
 import { HealthControl, PrivacySettings } from '../Privacy';
 import { CsvReview } from '../CsvReview';
 import { CLOUD_ACCOUNT_UI_ENABLED } from '../../config/releaseFlags';
-import { toCanonicalWeight } from '../../engine/weightUnits';
+import { toCanonicalWeight, toDisplayWeight } from '../../engine/weightUnits';
 import { TrainingReminderSettings } from '../ui/TrainingReminderSettings';
 import { NotificationSettingsRow } from '../ui/NotificationAccessCard';
 import type { NotificationAccessController } from '../../engine/useNotificationAccess';
@@ -30,9 +49,11 @@ import {
   GripVertical,
   Plus,
   RotateCcw,
+  SlidersHorizontal,
   Trash2,
   Upload,
   Volume2,
+  X,
 } from 'lucide-react';
 import { markLocalStateDirty } from '../../cloud/syncEngine';
 import { db } from '../../db/database';
@@ -41,6 +62,7 @@ import {
   inspectCustomExerciseUsage,
   mirrorScheduleStateToActivePlan,
   mirrorTemplateToActivePlan,
+  updateActivePlanProgressionDefaults,
   type CustomExerciseUsage,
 } from '../../db/planSync';
 import { SEED_EXERCISES, SEED_TEMPLATES } from '../../db/seedPlanV2';
@@ -69,9 +91,15 @@ import {
   type AppSettings,
   type EquipmentCategory,
   type Exercise,
+  type ExercisePreference,
   type MuscleGroup,
+  type PlanProgressionDefaults,
+  type ProgressionConfig,
+  type ProgressionStrategy,
   type TemplateSlot,
+  type TrainingPlan,
   type WeightUnit,
+  type WorkoutLog,
   type WorkoutTemplate,
 } from '../../types/training';
 import { CardioPickerSheet, type CardioSavePayload } from '../workout/CardioSheet';
@@ -106,6 +134,12 @@ interface PlanAndDataViewProps {
   templates: WorkoutTemplate[];
   exercises: Exercise[];
   exercisesMap: Map<string, Exercise>;
+  logs?: WorkoutLog[];
+  planProgressionDefaults?: PlanProgressionDefaults;
+  sourceTemplateKey?: TrainingPlan['sourceTemplateKey'];
+  excludedExerciseIds?: string[];
+  excludedMovements?: string[];
+  exercisePrefs?: ExercisePreference[];
   settings: AppSettings;
   trainingReminders?: TrainingReminderController;
   notificationAccess?: NotificationAccessController;
@@ -149,6 +183,12 @@ export const PlanAndDataView: React.FC<PlanAndDataViewProps> = ({
   templates,
   exercises,
   exercisesMap,
+  logs = [],
+  planProgressionDefaults,
+  sourceTemplateKey,
+  excludedExerciseIds,
+  excludedMovements,
+  exercisePrefs,
   settings,
   trainingReminders,
   notificationAccess,
@@ -215,7 +255,20 @@ export const PlanAndDataView: React.FC<PlanAndDataViewProps> = ({
     customWeightStep?: boolean;
     stepKg: number;
     primaryExerciseId: string;
+    alternativeExerciseIds: string[];
+    progressionMode: 'inherit' | ProgressionStrategy;
+    targetRirMode: 'inherit' | 'none' | number;
+    targetPercent1RmInput: string;
+    reference1RmInput: string;
   } | null>(null);
+  const [slotProgOpen, setSlotProgOpen] = useState(false);
+  const [slotAltsOpen, setSlotAltsOpen] = useState(false);
+  const [slotAltSearch, setSlotAltSearch] = useState('');
+  const [planProgOpen, setPlanProgOpen] = useState(false);
+  const [planProgDraft, setPlanProgDraft] = useState<{
+    strategy: Exclude<ProgressionStrategy, 'percent_1rm'>;
+    targetRir: number | null;
+  }>({ strategy: DEFAULT_PROGRESSION_STRATEGY, targetRir: null });
 
   const [exerciseHubOpen, setExerciseHubOpen] = useState(false);
   const [exerciseHubTab, setExerciseHubTab] = useTabValue<'catalog' | 'custom'>('exerciseHubTab', 'catalog');
@@ -389,9 +442,48 @@ export const PlanAndDataView: React.FC<PlanAndDataViewProps> = ({
   const section = hasAccess(pro.isPro, 'plans') ? requestedSection : 'settings';
   const sortable = useSortableRows();
 
+  const openPlanProgressionSheet = () => {
+    const curStrategy =
+      planProgressionDefaults?.strategy && planProgressionDefaults.strategy !== 'percent_1rm'
+        ? planProgressionDefaults.strategy
+        : DEFAULT_PROGRESSION_STRATEGY;
+    setPlanProgDraft({
+      strategy: curStrategy,
+      targetRir:
+        typeof planProgressionDefaults?.targetRir === 'number'
+          ? planProgressionDefaults.targetRir
+          : null,
+    });
+    setPlanProgOpen(true);
+  };
+
+  const savePlanProgression = async (resetToDefault = false) => {
+    const nextDefaults: PlanProgressionDefaults | undefined = resetToDefault
+      ? undefined
+      : planProgDraft.strategy === DEFAULT_PROGRESSION_STRATEGY &&
+          planProgDraft.targetRir === null
+        ? undefined
+        : {
+            ...(planProgDraft.strategy !== DEFAULT_PROGRESSION_STRATEGY
+              ? { strategy: planProgDraft.strategy }
+              : {}),
+            ...(planProgDraft.targetRir !== null
+              ? { targetRir: planProgDraft.targetRir }
+              : {}),
+          };
+    await updateActivePlanProgressionDefaults(nextDefaults);
+    markLocalStateDirty();
+    haptics.stoneClick();
+    setPlanProgOpen(false);
+  };
+
   const openSlotEditor = (template: WorkoutTemplate, slot: TemplateSlot) => {
     const ex = exercisesMap.get(slot.primaryExerciseId);
+    const prog = sanitizeProgressionConfig(slot.progression);
     setEditingSlot({ template, slot });
+    setSlotProgOpen(false);
+    setSlotAltsOpen(false);
+    setSlotAltSearch('');
     setSlotDraft({
       targetSets: slot.targetSets,
       minReps: slot.minReps,
@@ -400,26 +492,83 @@ export const PlanAndDataView: React.FC<PlanAndDataViewProps> = ({
       customWeightStep: ex && hasCustomWeightStep(ex),
       stepKg: ex?.stepKg ?? 2.5,
       primaryExerciseId: slot.primaryExerciseId,
+      alternativeExerciseIds: sanitizeSlotAlternatives(
+        slot.primaryExerciseId,
+        slot.alternativeExerciseIds,
+        exercisesMap,
+      ),
+      progressionMode: prog?.strategy ?? 'inherit',
+      targetRirMode:
+        prog && 'targetRir' in prog && prog.targetRir !== undefined
+          ? prog.targetRir === null
+            ? 'none'
+            : prog.targetRir
+          : 'inherit',
+      targetPercent1RmInput:
+        prog?.targetPercent1Rm !== undefined ? String(prog.targetPercent1Rm) : '',
+      reference1RmInput:
+        prog?.reference1RmKg !== undefined
+          ? String(Math.round(toDisplayWeight(prog.reference1RmKg, massUnit) * 10) / 10)
+          : '',
     });
   };
 
   const saveSlotEdit = async () => {
     if (!editingSlot || !slotDraft) return;
     const { template, slot } = editingSlot;
+    const ex = exercisesMap.get(slotDraft.primaryExerciseId);
+    const effectiveStrategy =
+      slotDraft.progressionMode === 'inherit'
+        ? planProgressionDefaults?.strategy ?? DEFAULT_PROGRESSION_STRATEGY
+        : slotDraft.progressionMode;
+    const parsedPct = Number(slotDraft.targetPercent1RmInput.replace(',', '.'));
+    const parsedRefDisplay = Number(slotDraft.reference1RmInput.replace(',', '.'));
+    const rawSlotProgression: ProgressionConfig = {};
+    if (slotDraft.progressionMode !== 'inherit') {
+      rawSlotProgression.strategy = slotDraft.progressionMode;
+    }
+    if (slotDraft.targetRirMode === 'none') {
+      if (typeof planProgressionDefaults?.targetRir === 'number') {
+        rawSlotProgression.targetRir = null;
+      }
+    } else if (typeof slotDraft.targetRirMode === 'number') {
+      rawSlotProgression.targetRir = slotDraft.targetRirMode;
+    }
+    if (effectiveStrategy === 'percent_1rm' && (!ex || isStrategyEligible('percent_1rm', ex))) {
+      if (slotDraft.targetPercent1RmInput.trim() && Number.isFinite(parsedPct) && parsedPct > 0) {
+        rawSlotProgression.targetPercent1Rm = parsedPct;
+      }
+      if (
+        slotDraft.reference1RmInput.trim() &&
+        Number.isFinite(parsedRefDisplay) &&
+        parsedRefDisplay > 0
+      ) {
+        rawSlotProgression.reference1RmKg = toCanonicalWeight(parsedRefDisplay, massUnit);
+      }
+    }
+    const cleanProgression = sanitizeProgressionConfig(rawSlotProgression);
+
+    const cleanAlternatives = sanitizeSlotAlternatives(
+      slotDraft.primaryExerciseId,
+      slotDraft.alternativeExerciseIds,
+      exercisesMap,
+    );
+
     const updatedSlots = template.slots.map((s) =>
       s.slotId === slot.slotId
         ? {
             ...s,
             primaryExerciseId: slotDraft.primaryExerciseId,
+            alternativeExerciseIds: cleanAlternatives,
             targetSets: Math.max(1, Math.min(8, slotDraft.targetSets)),
             minReps: Math.max(1, slotDraft.minReps),
             maxReps: Math.max(slotDraft.minReps, slotDraft.maxReps),
             restSeconds: Math.max(30, slotDraft.restSeconds),
+            progression: cleanProgression,
           }
         : s,
     );
 
-    const ex = exercisesMap.get(slotDraft.primaryExerciseId);
     const updatedTpl: WorkoutTemplate = { ...template, slots: updatedSlots };
     await db.transaction(
       'rw',
@@ -436,6 +585,9 @@ export const PlanAndDataView: React.FC<PlanAndDataViewProps> = ({
     haptics.stoneClick();
     setEditingSlot(null);
     setSlotDraft(null);
+    setSlotProgOpen(false);
+    setSlotAltsOpen(false);
+    setSlotAltSearch('');
     markLocalStateDirty();
   };
 
@@ -882,6 +1034,33 @@ export const PlanAndDataView: React.FC<PlanAndDataViewProps> = ({
                 <div className="border-t border-white/[0.06] divide-y divide-white/[0.06]">
                   {tpl.slots.map((slot, idx) => {
                       const ex = exercisesMap.get(slot.primaryExerciseId);
+                      const resolvedSlotProg = resolveProgressionConfig(
+                        slot.progression,
+                        planProgressionDefaults,
+                      );
+                      const slotProgCue = (() => {
+                        const parts: string[] = [];
+                        if (
+                          resolvedSlotProg.strategy &&
+                          resolvedSlotProg.strategy !== DEFAULT_PROGRESSION_STRATEGY &&
+                          (!ex || isStrategyEligible(resolvedSlotProg.strategy, ex))
+                        ) {
+                          if (
+                            resolvedSlotProg.strategy === 'percent_1rm' &&
+                            resolvedSlotProg.targetPercent1Rm
+                          ) {
+                            parts.push(`${resolvedSlotProg.targetPercent1Rm} % 1RM`);
+                          } else {
+                            parts.push(
+                              strategyShortLabel(resolvedSlotProg.strategy, language === 'en'),
+                            );
+                          }
+                        }
+                        if (typeof resolvedSlotProg.targetRir === 'number') {
+                          parts.push(`RIR ${resolvedSlotProg.targetRir}`);
+                        }
+                        return parts.join(' · ');
+                      })();
                       return (
                         <div
                           key={slot.slotId}
@@ -902,13 +1081,24 @@ export const PlanAndDataView: React.FC<PlanAndDataViewProps> = ({
                               )}
                             </p>
                             <p className="text-[12px] text-ink-secondary tabular-nums mt-0.5">
-                              {slot.targetSets} × {slot.minReps}–{slot.maxReps}{' '}
-                              {m.common.repsShort} · {m.workout.rest}{' '}
+                              {slot.targetSets} ×{' '}
+                              {slot.minReps === slot.maxReps
+                                ? slot.minReps
+                                : `${slot.minReps}–${slot.maxReps}`}{' '}
+                              {ex?.isTimeBased
+                                ? language === 'en'
+                                  ? 'sec'
+                                  : 'Sek.'
+                                : m.common.repsShort}{' '}
+                              · {m.workout.rest}{' '}
                               {Math.floor(slot.restSeconds / 60)}:
                               {String(slot.restSeconds % 60).padStart(2, '0')} ·{' '}
                               <span className="whitespace-nowrap">
                                 ±{formatWeight(ex?.stepKg ?? 2.5)} {massUnit}
                               </span>
+                              {slotProgCue && (
+                                <span className="text-white/70"> · {slotProgCue}</span>
+                              )}
                             </p>
                           </button>
 
@@ -985,6 +1175,48 @@ export const PlanAndDataView: React.FC<PlanAndDataViewProps> = ({
           );
         })}
       </section>
+
+      {/* Optional Plan-Level Progression Default (Progressive Disclosure) */}
+      <button
+        type="button"
+        onClick={openPlanProgressionSheet}
+        className="apple-surface w-full rounded-[24px] p-4 flex items-center justify-between gap-3.5 text-left active:scale-[0.99] transition-transform cascade-3"
+      >
+        <div className="flex items-center gap-3.5 min-w-0">
+          <span
+            className="h-10 w-10 rounded-full flex items-center justify-center shrink-0"
+            style={{ backgroundColor: 'rgba(var(--app-action-rgb, 126, 178, 232), 0.14)' }}
+          >
+            <SlidersHorizontal className="h-5 w-5" style={{ color: 'var(--app-action)' }} />
+          </span>
+          <div className="min-w-0 space-y-0.5">
+            <p className="text-[15px] font-semibold text-white">
+              {language === 'en' ? 'Progression' : 'Progression'}
+            </p>
+            <p className="text-[12px] leading-snug text-ink-secondary tabular-nums">
+              {(() => {
+                const en = language === 'en';
+                const planStrat = planProgressionDefaults?.strategy ?? DEFAULT_PROGRESSION_STRATEGY;
+                const rir = planProgressionDefaults?.targetRir;
+                const isDefault =
+                  planStrat === DEFAULT_PROGRESSION_STRATEGY && typeof rir !== 'number';
+                if (isDefault) {
+                  return en
+                    ? 'Default · Double progression (adjustable per exercise)'
+                    : 'Standard · Double Progression (pro Übung anpassbar)';
+                }
+                return [
+                  strategyLabel(planStrat, en),
+                  typeof rir === 'number' ? `${en ? 'Target' : 'Ziel'} RIR ${rir}` : null,
+                ]
+                  .filter(Boolean)
+                  .join(' · ');
+              })()}
+            </p>
+          </div>
+        </div>
+        <ChevronRight className="h-4 w-4 text-ink-tertiary shrink-0" />
+      </button>
 
       <SupplementRoutine placement="plan" lang={language} />
 
@@ -1967,16 +2199,27 @@ export const PlanAndDataView: React.FC<PlanAndDataViewProps> = ({
                 value={slotDraft.primaryExerciseId}
                 onChange={(e) => {
                   const chosen = exercisesMap.get(e.target.value);
-                  setSlotDraft((d) =>
-                    d
-                      ? {
-                          ...d,
-                          primaryExerciseId: e.target.value,
-                          customWeightStep: chosen && hasCustomWeightStep(chosen),
-                          stepKg: chosen?.stepKg ?? d.stepKg,
-                        }
-                      : d,
-                  );
+                  setSlotDraft((d) => {
+                    if (!d) return d;
+                    const changedEx = e.target.value !== d.primaryExerciseId;
+                    const keepStrategy =
+                      d.progressionMode === 'inherit' ||
+                      !chosen ||
+                      isStrategyEligible(d.progressionMode, chosen);
+                    return {
+                      ...d,
+                      primaryExerciseId: e.target.value,
+                      alternativeExerciseIds: sanitizeSlotAlternatives(
+                        e.target.value,
+                        d.alternativeExerciseIds,
+                        exercisesMap,
+                      ),
+                      customWeightStep: chosen && hasCustomWeightStep(chosen),
+                      stepKg: chosen?.stepKg ?? d.stepKg,
+                      progressionMode: keepStrategy ? d.progressionMode : 'inherit',
+                      reference1RmInput: changedEx ? '' : d.reference1RmInput,
+                    };
+                  });
                 }}
                 className="w-full rounded-xl bg-surface-2 px-3 py-2.5 text-[16px] text-white"
               >
@@ -2080,6 +2323,519 @@ export const PlanAndDataView: React.FC<PlanAndDataViewProps> = ({
               </div>
             </div>
 
+            {/* Optional Per-Slot Progression (Progressive Disclosure) */}
+            {(() => {
+              const en = language === 'en';
+              const selectedEx = exercisesMap.get(slotDraft.primaryExerciseId);
+              const planStrat = planProgressionDefaults?.strategy ?? DEFAULT_PROGRESSION_STRATEGY;
+              const planRir =
+                typeof planProgressionDefaults?.targetRir === 'number'
+                  ? planProgressionDefaults.targetRir
+                  : null;
+              const effectiveStrat =
+                slotDraft.progressionMode === 'inherit' ? planStrat : slotDraft.progressionMode;
+              const effectiveRir =
+                slotDraft.targetRirMode === 'inherit'
+                  ? planRir
+                  : slotDraft.targetRirMode === 'none'
+                    ? null
+                    : slotDraft.targetRirMode;
+              const hasOverride =
+                slotDraft.progressionMode !== 'inherit' ||
+                slotDraft.targetRirMode !== 'inherit' ||
+                slotDraft.targetPercent1RmInput.trim().length > 0 ||
+                slotDraft.reference1RmInput.trim().length > 0;
+              const summaryLabel = (() => {
+                const stratPart =
+                  slotDraft.progressionMode === 'inherit'
+                    ? `${en ? 'Plan' : 'Wie Plan'} (${strategyShortLabel(planStrat, en)})`
+                    : strategyLabel(slotDraft.progressionMode, en);
+                const rirPart =
+                  typeof effectiveRir === 'number' ? `RIR ${effectiveRir}` : null;
+                return [stratPart, rirPart].filter(Boolean).join(' · ');
+              })();
+              const est1Rm =
+                selectedEx && effectiveStrat === 'percent_1rm' && isStrategyEligible('percent_1rm', selectedEx)
+                  ? estimateReference1Rm(getHistoryForExercise(selectedEx.id, logs), {
+                      weightUnit: selectedEx.weightUnit,
+                      bodyweightFactor: selectedEx.bodyweightFactor,
+                      isTimeBased: selectedEx.isTimeBased,
+                    })
+                  : undefined;
+              const autoPct = deriveTargetPercent1Rm(slotDraft.minReps, effectiveRir);
+              const chipCls = (on: boolean) =>
+                'min-h-11 rounded-xl px-2.5 text-[13px] font-medium transition-colors active:opacity-75 disabled:opacity-35 ' +
+                (on ? 'bg-[var(--app-action)] text-black' : 'bg-white/[0.055] text-white/85');
+
+              return (
+                <div className="rounded-2xl bg-white/[0.035] border border-white/[0.06] overflow-hidden">
+                  <button
+                    type="button"
+                    aria-expanded={slotProgOpen}
+                    onClick={() => {
+                      haptics.detent();
+                      setSlotProgOpen((v) => !v);
+                    }}
+                    className="min-h-11 w-full px-3.5 py-2.5 flex items-center justify-between gap-2 text-left active:bg-white/[0.05]"
+                  >
+                    <span className="text-[13px] font-medium text-white">
+                      {en ? 'Progression' : 'Progression'}
+                    </span>
+                    <span className="flex items-center gap-1.5 text-[12px] text-ink-secondary tabular-nums truncate">
+                      <span className="truncate">{summaryLabel}</span>
+                      {slotProgOpen ? (
+                        <ChevronUp className="h-4 w-4 shrink-0" />
+                      ) : (
+                        <ChevronDown className="h-4 w-4 shrink-0" />
+                      )}
+                    </span>
+                  </button>
+
+                  <MotionDisclosure open={slotProgOpen}>
+                    <div className="border-t border-white/[0.06] px-3.5 py-3 space-y-3.5">
+                      <div className="space-y-1.5">
+                        <p className="text-[12px] text-ink-secondary">
+                          {en ? 'Strategy' : 'Strategie'}
+                        </p>
+                        <div className="grid grid-cols-2 gap-1.5">
+                          <button
+                            type="button"
+                            aria-pressed={slotDraft.progressionMode === 'inherit'}
+                            className={chipCls(slotDraft.progressionMode === 'inherit')}
+                            onClick={() => {
+                              haptics.detent();
+                              setSlotDraft((d) => (d ? { ...d, progressionMode: 'inherit' } : d));
+                            }}
+                          >
+                            {en ? `Plan (${strategyShortLabel(planStrat, true)})` : `Wie Plan (${strategyShortLabel(planStrat, false)})`}
+                          </button>
+                          {(['double', 'linear_load', 'linear_reps', 'percent_1rm'] as const).map(
+                            (strat) => {
+                              const eligible = !selectedEx || isStrategyEligible(strat, selectedEx);
+                              return (
+                                <button
+                                  key={strat}
+                                  type="button"
+                                  disabled={!eligible}
+                                  aria-pressed={slotDraft.progressionMode === strat}
+                                  className={chipCls(slotDraft.progressionMode === strat)}
+                                  onClick={() => {
+                                    haptics.detent();
+                                    setSlotDraft((d) =>
+                                      d ? { ...d, progressionMode: strat } : d,
+                                    );
+                                  }}
+                                >
+                                  {strategyLabel(strat, en)}
+                                </button>
+                              );
+                            },
+                          )}
+                        </div>
+                        <p className="text-[11.5px] leading-snug text-ink-secondary pt-0.5">
+                          {strategyDescription(effectiveStrat, en)}
+                        </p>
+                        {selectedEx && !isStrategyEligible('percent_1rm', selectedEx) && (
+                          <p className="text-[11px] text-ink-tertiary">
+                            {selectedEx.isTimeBased
+                              ? en
+                                ? 'Timed exercises progress by hold duration.'
+                                : 'Bei Zeitübungen wird die Haltedauer gesteigert.'
+                              : en
+                                ? '% of 1RM is only available for weighted lifts.'
+                                : '% 1RM ist nur für freie und geführte Gewichtsübungen verfügbar.'}
+                          </p>
+                        )}
+                      </div>
+
+                      <div className="space-y-1.5">
+                        <p className="text-[12px] text-ink-secondary">
+                          {en ? 'Target RIR · optional' : 'Ziel-RIR · optional'}
+                        </p>
+                        <div className={`grid gap-1 ${planRir !== null ? 'grid-cols-7' : 'grid-cols-6'}`}>
+                          {planRir !== null && (
+                            <button
+                              type="button"
+                              aria-pressed={slotDraft.targetRirMode === 'inherit'}
+                              className={chipCls(slotDraft.targetRirMode === 'inherit')}
+                              onClick={() => {
+                                haptics.detent();
+                                setSlotDraft((d) => (d ? { ...d, targetRirMode: 'inherit' } : d));
+                              }}
+                            >
+                              {en ? 'Plan' : 'Plan'}
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            aria-label={en ? 'No target RIR' : 'Kein Ziel-RIR'}
+                            aria-pressed={
+                              slotDraft.targetRirMode === 'none' ||
+                              (planRir === null && slotDraft.targetRirMode === 'inherit')
+                            }
+                            className={chipCls(
+                              slotDraft.targetRirMode === 'none' ||
+                                (planRir === null && slotDraft.targetRirMode === 'inherit'),
+                            )}
+                            onClick={() => {
+                              haptics.detent();
+                              setSlotDraft((d) =>
+                                d
+                                  ? {
+                                      ...d,
+                                      targetRirMode: planRir !== null ? 'none' : 'inherit',
+                                    }
+                                  : d,
+                              );
+                            }}
+                          >
+                            –
+                          </button>
+                          {[0, 1, 2, 3, 4].map((n) => (
+                            <button
+                              key={n}
+                              type="button"
+                              aria-label={`RIR ${n}`}
+                              aria-pressed={slotDraft.targetRirMode === n}
+                              className={chipCls(slotDraft.targetRirMode === n)}
+                              onClick={() => {
+                                haptics.detent();
+                                setSlotDraft((d) => (d ? { ...d, targetRirMode: n } : d));
+                              }}
+                            >
+                              {n}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+
+                      {effectiveStrat === 'percent_1rm' &&
+                        (!selectedEx || isStrategyEligible('percent_1rm', selectedEx)) && (
+                          <div className="space-y-2">
+                            <div className="grid grid-cols-2 gap-2.5">
+                              <div>
+                                <label className="block text-[12px] text-ink-secondary mb-1">
+                                  {en ? 'Target (% 1RM)' : 'Ziel (% 1RM)'}
+                                </label>
+                                <input
+                                  type="number"
+                                  inputMode="decimal"
+                                  min={50}
+                                  max={95}
+                                  step={0.5}
+                                  placeholder={`${autoPct} %`}
+                                  value={slotDraft.targetPercent1RmInput}
+                                  onChange={(e) =>
+                                    setSlotDraft((d) =>
+                                      d ? { ...d, targetPercent1RmInput: e.target.value } : d,
+                                    )
+                                  }
+                                  className="w-full rounded-xl bg-surface-2 px-3 py-2.5 text-[16px] text-white tabular-nums"
+                                />
+                              </div>
+                              <div>
+                                <label className="block text-[12px] text-ink-secondary mb-1">
+                                  {en ? `1RM (${massUnit})` : `Referenz-1RM (${massUnit})`}
+                                </label>
+                                <input
+                                  type="number"
+                                  inputMode="decimal"
+                                  min={1}
+                                  max={1500}
+                                  step={0.5}
+                                  placeholder={en ? 'Auto' : 'Auto'}
+                                  value={slotDraft.reference1RmInput}
+                                  onChange={(e) =>
+                                    setSlotDraft((d) =>
+                                      d ? { ...d, reference1RmInput: e.target.value } : d,
+                                    )
+                                  }
+                                  className="w-full rounded-xl bg-surface-2 px-3 py-2.5 text-[16px] text-white tabular-nums"
+                                />
+                              </div>
+                            </div>
+                            <p className="text-[11.5px] text-ink-secondary tabular-nums">
+                              {est1Rm && est1Rm.valueKg > 0
+                                ? en
+                                  ? `Auto-estimated 1RM: ~${formatWeight(est1Rm.valueKg)} ${massUnit}${est1Rm.uncertain ? ' (rough)' : ''} · leave blank to use it.`
+                                  : `Geschätztes 1RM: ~${formatWeight(est1Rm.valueKg)} ${massUnit}${est1Rm.uncertain ? ' (grob)' : ''} · leer lassen für Automatik.`
+                                : en
+                                  ? 'No recent history yet — enter a known 1RM or leave blank to calibrate on first session.'
+                                  : 'Noch keine Historie — bekanntes 1RM eintragen oder leer lassen für Startkalibrierung.'}
+                            </p>
+                          </div>
+                        )}
+
+                      {hasOverride && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            haptics.detent();
+                            setSlotDraft((d) =>
+                              d
+                                ? {
+                                    ...d,
+                                    progressionMode: 'inherit',
+                                    targetRirMode: 'inherit',
+                                    targetPercent1RmInput: '',
+                                    reference1RmInput: '',
+                                  }
+                                : d,
+                            );
+                          }}
+                          className="min-h-11 w-full rounded-xl bg-white/[0.04] text-[13px] font-medium text-[var(--app-action)] active:bg-white/[0.08]"
+                        >
+                          {en ? 'Reset to plan default' : 'Auf Planstandard zurücksetzen'}
+                        </button>
+                      )}
+                    </div>
+                  </MotionDisclosure>
+                </div>
+              );
+            })()}
+
+            {/* Personal Alternatives (Progressive Disclosure) */}
+            {(() => {
+              const en = language === 'en';
+              const primaryEx = exercisesMap.get(slotDraft.primaryExerciseId);
+              const savedIds = slotDraft.alternativeExerciseIds;
+              const savedSet = new Set(savedIds);
+              const altSummary =
+                savedIds.length > 0
+                  ? en
+                    ? `${savedIds.length} saved`
+                    : `${savedIds.length} gespeichert`
+                  : en
+                    ? 'Auto only'
+                    : 'Nur Vorschläge';
+
+              const pickerCandidates = primaryEx
+                ? slotAltSearch.trim().length > 0
+                  ? searchSwapExercises({
+                      query: slotAltSearch,
+                      currentExercise: primaryEx,
+                      allExercises: exercises,
+                      exercisesMap,
+                      templates,
+                      logs,
+                      exclusions: {
+                        excludedExerciseIds,
+                        excludedMovements,
+                        exercisePrefs,
+                      },
+                      sourceTemplateKey,
+                      lang: language,
+                      limit: 8,
+                    }).filter((c) => !savedSet.has(c.exercise.id))
+                  : getSwapRecommendations({
+                      currentExercise: primaryEx,
+                      slotAlternativeIds: [],
+                      allExercises: exercises,
+                      exercisesMap,
+                      templates,
+                      logs,
+                      exclusions: {
+                        excludedExerciseIds,
+                        excludedMovements,
+                        exercisePrefs,
+                      },
+                      sourceTemplateKey,
+                      lang: language,
+                      limit: 6,
+                    }).recommended.filter((c) => !savedSet.has(c.exercise.id))
+                : [];
+
+              const moveAlt = (idx: number, delta: -1 | 1) => {
+                const target = idx + delta;
+                if (target < 0 || target >= savedIds.length) return;
+                haptics.detent();
+                setSlotDraft((d) => {
+                  if (!d) return d;
+                  const next = [...d.alternativeExerciseIds];
+                  const [moved] = next.splice(idx, 1);
+                  next.splice(target, 0, moved);
+                  return { ...d, alternativeExerciseIds: next };
+                });
+              };
+
+              const removeAlt = (id: string) => {
+                haptics.detent();
+                setSlotDraft((d) =>
+                  d
+                    ? {
+                        ...d,
+                        alternativeExerciseIds: d.alternativeExerciseIds.filter((x) => x !== id),
+                      }
+                    : d,
+                );
+              };
+
+              const addAlt = (id: string) => {
+                if (id === slotDraft.primaryExerciseId || savedSet.has(id)) return;
+                haptics.detent();
+                setSlotDraft((d) =>
+                  d
+                    ? {
+                        ...d,
+                        alternativeExerciseIds: [...d.alternativeExerciseIds, id],
+                      }
+                    : d,
+                );
+              };
+
+              return (
+                <div className="rounded-2xl bg-white/[0.035] border border-white/[0.06] overflow-hidden">
+                  <button
+                    type="button"
+                    aria-expanded={slotAltsOpen}
+                    onClick={() => {
+                      haptics.detent();
+                      setSlotAltsOpen((v) => !v);
+                    }}
+                    className="min-h-11 w-full px-3.5 py-2.5 flex items-center justify-between gap-2 text-left active:bg-white/[0.05]"
+                  >
+                    <span className="text-[13px] font-medium text-white">
+                      {en ? 'Personal alternatives' : 'Persönliche Alternativen'}
+                    </span>
+                    <span className="flex items-center gap-1.5 text-[12px] text-ink-secondary tabular-nums truncate">
+                      <span className="truncate">{altSummary}</span>
+                      {slotAltsOpen ? (
+                        <ChevronUp className="h-4 w-4 shrink-0" />
+                      ) : (
+                        <ChevronDown className="h-4 w-4 shrink-0" />
+                      )}
+                    </span>
+                  </button>
+
+                  <MotionDisclosure open={slotAltsOpen}>
+                    <div className="border-t border-white/[0.06] px-3.5 py-3 space-y-3">
+                      <p className="text-[11.5px] leading-snug text-ink-secondary">
+                        {en
+                          ? 'Shown first when equipment is busy during a workout. Each alternative keeps its own progression history.'
+                          : 'Erscheinen im Training zuerst, wenn das Gerät besetzt ist. Jede Alternative behält ihre eigene Historie.'}
+                      </p>
+
+                      {savedIds.length > 0 ? (
+                        <div className="rounded-xl bg-black/25 divide-y divide-white/[0.06] overflow-hidden">
+                          {savedIds.map((altId, idx) => {
+                            const altEx = exercisesMap.get(altId);
+                            if (!altEx) return null;
+                            return (
+                              <div
+                                key={altId}
+                                className="flex items-center gap-1.5 pl-3 pr-1 py-1.5"
+                              >
+                                <span className="flex-1 text-[13.5px] text-white truncate">
+                                  {localizeExerciseName(altEx.id, altEx.name, language)}
+                                </span>
+                                {savedIds.length > 1 && (
+                                  <>
+                                    <button
+                                      type="button"
+                                      disabled={idx === 0}
+                                      aria-label={en ? 'Move up' : 'Nach oben'}
+                                      onClick={() => moveAlt(idx, -1)}
+                                      className="h-11 w-9 flex items-center justify-center text-ink-secondary disabled:opacity-25 active:text-white"
+                                    >
+                                      <ChevronUp className="h-4 w-4" />
+                                    </button>
+                                    <button
+                                      type="button"
+                                      disabled={idx === savedIds.length - 1}
+                                      aria-label={en ? 'Move down' : 'Nach unten'}
+                                      onClick={() => moveAlt(idx, 1)}
+                                      className="h-11 w-9 flex items-center justify-center text-ink-secondary disabled:opacity-25 active:text-white"
+                                    >
+                                      <ChevronDown className="h-4 w-4" />
+                                    </button>
+                                  </>
+                                )}
+                                <button
+                                  type="button"
+                                  aria-label={en ? 'Remove alternative' : 'Alternative entfernen'}
+                                  onClick={() => removeAlt(altId)}
+                                  className="h-11 w-10 flex items-center justify-center text-ink-secondary active:text-accent-red"
+                                >
+                                  <X className="h-4 w-4" />
+                                </button>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      ) : (
+                        <p className="text-[12px] text-ink-tertiary">
+                          {en
+                            ? 'No personal alternatives saved yet.'
+                            : 'Noch keine persönlichen Alternativen gespeichert.'}
+                        </p>
+                      )}
+
+                      <div className="space-y-2">
+                        <div className="relative">
+                          <input
+                            type="search"
+                            value={slotAltSearch}
+                            onChange={(e) => setSlotAltSearch(e.target.value)}
+                            placeholder={
+                              en
+                                ? 'Add alternative (search exercise)…'
+                                : 'Alternative hinzufügen (suchen)…'
+                            }
+                            className="w-full rounded-xl bg-surface-2 pl-3 pr-9 py-2.5 text-[16px] text-white placeholder:text-ink-tertiary"
+                          />
+                          {slotAltSearch && (
+                            <button
+                              type="button"
+                              aria-label={en ? 'Clear search' : 'Suche leeren'}
+                              onClick={() => setSlotAltSearch('')}
+                              className="absolute right-1 top-1/2 -translate-y-1/2 h-9 w-9 flex items-center justify-center text-ink-secondary"
+                            >
+                              <X className="h-4 w-4" />
+                            </button>
+                          )}
+                        </div>
+
+                        {pickerCandidates.length > 0 ? (
+                          <div className="rounded-xl bg-white/[0.04] divide-y divide-white/[0.06] overflow-hidden">
+                            {pickerCandidates.slice(0, 5).map((cand) => (
+                              <button
+                                key={cand.exercise.id}
+                                type="button"
+                                onClick={() => addAlt(cand.exercise.id)}
+                                className="min-h-11 w-full px-3 py-2 flex items-center justify-between gap-2 text-left active:bg-white/[0.08]"
+                              >
+                                <div className="min-w-0">
+                                  <p className="text-[13.5px] font-medium text-white truncate">
+                                    {localizeExerciseName(
+                                      cand.exercise.id,
+                                      cand.exercise.name,
+                                      language,
+                                    )}
+                                  </p>
+                                  {cand.differences.length > 0 && (
+                                    <p className="text-[11px] text-ink-tertiary truncate">
+                                      {cand.differences.join(' · ')}
+                                    </p>
+                                  )}
+                                </div>
+                                <Plus className="h-4 w-4 shrink-0 text-[var(--app-action,#7eb2e8)]" />
+                              </button>
+                            ))}
+                          </div>
+                        ) : (
+                          <p className="text-[12px] text-ink-tertiary">
+                            {en
+                              ? 'No matching alternatives found.'
+                              : 'Keine passenden Alternativen gefunden.'}
+                          </p>
+                        )}
+                      </div>
+                    </div>
+                  </MotionDisclosure>
+                </div>
+              );
+            })()}
+
             <button
               type="button"
               onClick={saveSlotEdit}
@@ -2101,6 +2857,129 @@ export const PlanAndDataView: React.FC<PlanAndDataViewProps> = ({
             )}
           </div>
         )}
+      </ModalSheet>
+
+      {/* Plan-Level Progression Default Sheet */}
+      <ModalSheet
+        open={planProgOpen}
+        onClose={() => setPlanProgOpen(false)}
+        title={language === 'en' ? 'Plan progression' : 'Plan-Progression'}
+        subtitle={
+          language === 'en'
+            ? 'Applies to exercises without a custom slot setting'
+            : 'Gilt für Übungen ohne eigene Slot-Einstellung'
+        }
+      >
+        {(() => {
+          const en = language === 'en';
+          const planStrategies: Array<Exclude<ProgressionStrategy, 'percent_1rm'>> = [
+            'double',
+            'linear_load',
+            'linear_reps',
+          ];
+          const isCustomPlan =
+            (planProgressionDefaults?.strategy &&
+              planProgressionDefaults.strategy !== DEFAULT_PROGRESSION_STRATEGY) ||
+            typeof planProgressionDefaults?.targetRir === 'number';
+          return (
+            <div className="space-y-4 pb-2">
+              <div className="space-y-2">
+                <p className="text-[12px] text-ink-secondary">
+                  {en ? 'Default strategy' : 'Standardstrategie'}
+                </p>
+                <div className="space-y-1.5">
+                  {planStrategies.map((strat) => {
+                    const active = planProgDraft.strategy === strat;
+                    return (
+                      <button
+                        key={strat}
+                        type="button"
+                        aria-pressed={active}
+                        onClick={() => {
+                          haptics.detent();
+                          setPlanProgDraft((d) => ({ ...d, strategy: strat }));
+                        }}
+                        className={`w-full rounded-2xl px-3.5 py-3 text-left border transition-colors active:opacity-80 ${
+                          active
+                            ? 'bg-white/[0.09] border-[var(--app-action)]'
+                            : 'bg-white/[0.035] border-white/[0.06]'
+                        }`}
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-[14px] font-semibold text-white">
+                            {strategyLabel(strat, en)}
+                            {strat === DEFAULT_PROGRESSION_STRATEGY && (
+                              <span className="ml-1.5 text-[11px] font-medium text-ink-secondary">
+                                ({en ? 'Default' : 'Standard'})
+                              </span>
+                            )}
+                          </span>
+                        </div>
+                        <p className="mt-1 text-[12px] leading-snug text-ink-secondary">
+                          {strategyDescription(strat, en)}
+                        </p>
+                      </button>
+                    );
+                  })}
+                </div>
+                <p className="text-[11.5px] text-ink-tertiary">
+                  {en
+                    ? '% of 1RM can be enabled per weighted exercise inside its slot editor. Your history stays intact when switching.'
+                    : '% 1RM lässt sich gezielt pro geeigneter Übung im Slot-Editor aktivieren. Deine Historie bleibt bei jedem Wechsel erhalten.'}
+                </p>
+              </div>
+
+              <div className="space-y-1.5">
+                <p className="text-[12px] text-ink-secondary">
+                  {en ? 'Default target RIR · optional' : 'Standard Ziel-RIR · optional'}
+                </p>
+                <div className="grid grid-cols-6 gap-1">
+                  {[null, 0, 1, 2, 3, 4].map((n) => (
+                    <button
+                      key={String(n)}
+                      type="button"
+                      aria-label={n === null ? (en ? 'No target RIR' : 'Kein Ziel-RIR') : `RIR ${n}`}
+                      aria-pressed={planProgDraft.targetRir === n}
+                      onClick={() => {
+                        haptics.detent();
+                        setPlanProgDraft((d) => ({ ...d, targetRir: n }));
+                      }}
+                      className={`min-h-11 rounded-xl text-sm font-medium transition-colors active:opacity-75 ${
+                        planProgDraft.targetRir === n
+                          ? 'bg-[var(--app-action)] text-black'
+                          : 'bg-white/[0.055] text-white/85'
+                      }`}
+                    >
+                      {n ?? '–'}
+                    </button>
+                  ))}
+                </div>
+                <p className="text-[11.5px] text-ink-tertiary">
+                  {en
+                    ? 'Missing RIR logs never block workouts; logged RIR refines progression decisions.'
+                    : 'Fehlende RIR-Werte blockieren nie; geloggtes RIR verfeinert die Empfehlung.'}
+                </p>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => void savePlanProgression(false)}
+                className="w-full h-12 rounded-full bg-white text-[16px] font-semibold text-black"
+              >
+                {en ? 'Save default' : 'Standard speichern'}
+              </button>
+              {isCustomPlan && (
+                <button
+                  type="button"
+                  onClick={() => void savePlanProgression(true)}
+                  className="w-full h-11 rounded-full bg-white/[0.06] text-[14px] font-medium text-ink-secondary active:bg-white/[0.12]"
+                >
+                  {en ? 'Restore Double Progression' : 'Auf Double Progression zurücksetzen'}
+                </button>
+              )}
+            </div>
+          );
+        })()}
       </ModalSheet>
 
       {/* Unified Add / Create Exercise Sheet (Catalog <-> Custom) */}

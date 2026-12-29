@@ -74,7 +74,13 @@ export {
   type SearchableExercise,
 } from '../engine/exerciseSearch';
 
-export interface EquipmentSetup {
+export interface EquipmentSetup extends EquipmentSettings {
+  savedSettings?: Record<string, EquipmentSettings>;
+  variantId?: string;
+  variants?: { id: string; name: string }[];
+}
+
+export interface EquipmentSettings {
   plateLoaded?: boolean;
   plateBase?: Partial<Record<'kg' | 'lbs', number>>;
   seat?: string;
@@ -110,6 +116,24 @@ export interface Exercise {
   profileId?: string;
 }
 
+export type ProgressionStrategy =
+  | 'double'
+  | 'linear_load'
+  | 'linear_reps'
+  | 'percent_1rm';
+
+export interface ProgressionConfig {
+  strategy?: ProgressionStrategy;
+  /** Optionales Ziel-RIR (0–4). Null/undefined bedeutet kein RIR-Ziel. */
+  targetRir?: number | null;
+  /** Nur für percent_1rm: Ziel-Prozentsatz (50–95). Fehlend = konservativ aus Wdh.+RIR abgeleitet. */
+  targetPercent1Rm?: number;
+  /** Nur für percent_1rm: Optionales manuelles Trainings-1RM in kg (gleiche Einheit wie Übung). */
+  reference1RmKg?: number;
+}
+
+export type PlanProgressionDefaults = Pick<ProgressionConfig, 'strategy' | 'targetRir'>;
+
 export interface TemplateSlot {
   slotId: string;
   primaryExerciseId: string;
@@ -121,6 +145,8 @@ export interface TemplateSlot {
   warmupEnabled?: boolean;
   supersetWithNext?: boolean;
   transitionHint?: string;
+  /** Optionale gezielte Progressionskonfiguration für diesen Planplatz (überschreibt Planstandard). */
+  progression?: ProgressionConfig;
 }
 
 export interface WorkoutTemplate {
@@ -149,6 +175,7 @@ export interface SetDetails {
 }
 
 export interface ActiveSet extends SetDetails {
+  manuallyEdited?: boolean;
   id: string;
   weightKg: number;
   reps: number;
@@ -156,7 +183,19 @@ export interface ActiveSet extends SetDetails {
   completedAt?: number;
 }
 
-export interface ActiveExerciseState {
+export interface LoadContext {
+  variantId?: string;
+  weightUnit?: WeightUnit;
+  isTimeBased?: boolean;
+}
+
+export interface ActiveExerciseState extends LoadContext {
+  /** Stable even if a swap splits the UI into two rows. */
+  planSlotId?: string;
+  plannedWorkSets?: number;
+  nominalTargetSets?: number;
+  /** Aufgelöster Progressions-Snapshot beim Workout-Start (optional für Alt-Sessions). */
+  progression?: ProgressionConfig;
   slotId: string;
   exerciseId: string;
   targetSets: number;
@@ -203,8 +242,14 @@ export interface LoggedSet extends SetDetails {
   reps: number;
 }
 
-export interface LoggedExerciseEntry {
+export interface LoggedExerciseEntry extends LoadContext {
+  slotId?: string;
+  minReps?: number;
+  maxReps?: number;
   plannedWorkSets?: number;
+  progressionStrategy?: ProgressionStrategy;
+  targetRir?: number | null;
+  fixedReference1Rm?: boolean;
   exerciseId: string;
   exerciseName: string;
   primaryMuscle: MuscleGroup;
@@ -229,6 +274,7 @@ export interface WorkoutLog {
   durationSec: number;
   lowSleepMode: boolean;
   sessionMode?: SessionMode;
+  comebackMode?: boolean;
   totalVolumeKg: number;
   totalSets: number;
   plannedSets?: number;
@@ -409,6 +455,8 @@ export interface TrainingPlan {
   units: WorkoutTemplate[];
   cyclePositionIds: string[];
   scheduleState: PlanScheduleState;
+  /** Optionaler Planstandard für Progression (Standard wenn fehlend: Double Progression ohne RIR-Ziel). */
+  progressionDefaults?: PlanProgressionDefaults;
   createdAt: number;
   updatedAt: number;
 }
@@ -417,7 +465,8 @@ export interface ExercisePreference {
   profileId: string;
   exerciseId: string;
   setup: EquipmentSetup;
-  stepKgOverride?: number;
+  /** null explicitly restores the standard step. Older backups may omit this field. */
+  stepKgOverride?: number | null;
   excluded?: boolean;
   updatedAt: number;
 }

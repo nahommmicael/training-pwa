@@ -75,6 +75,7 @@ import {
   type BodyMetric,
   type CircumferenceKey,
   type Exercise,
+  type PlanProgressionDefaults,
   type SessionMode,
   type WorkoutLog,
   type WorkoutTemplate,
@@ -97,6 +98,7 @@ interface HomeViewProps {
   logs: WorkoutLog[];
   bodyMetrics: BodyMetric[];
   settings: AppSettings;
+  planProgressionDefaults?: PlanProgressionDefaults;
   female?: boolean;
   bodyForm?: 'male' | 'female' | 'neutral';
   activeWorkout?: ActiveWorkout | null;
@@ -124,6 +126,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
   bodyMetrics,
   previewReadOnly = false,
   settings,
+  planProgressionDefaults,
   female: femaleProp,
   bodyForm: bodyFormProp,
   activeWorkout = null,
@@ -302,6 +305,11 @@ export const HomeView: React.FC<HomeViewProps> = ({
   const todayMissions = useMemo(() => {
     if (!activeTemplate) return [];
     return getTodayTargetsInReach({
+      profileId: activeProfile?.id ?? settings.activeProfileId,
+      planId: activeProfile?.activePlanId,
+      planProgressionDefaults,
+      sessionMode,
+      comebackMode: isComebackActive,
       template: activeTemplate,
       logs,
       exercisesMap,
@@ -311,7 +319,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
       lang: language,
       displayUnit: massUnit,
     });
-  }, [activeTemplate, logs, exercisesMap, userBodyweightKg, isFemale, calibrationBodyForm, language, massUnit]);
+  }, [activeTemplate, logs, exercisesMap, userBodyweightKg, isFemale, calibrationBodyForm, language, massUnit, activeProfile?.id, activeProfile?.activePlanId, settings.activeProfileId, planProgressionDefaults, sessionMode, isComebackActive]);
 
   const [coachDismissed, setCoachDismissed] = useState<Record<string, number>>({});
   const coachInsight = useMemo(() => {

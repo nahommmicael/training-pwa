@@ -1,5 +1,12 @@
-import { beginnerAlternatives } from '../../db/seedPlanV2';
-import { nextWorkingWeight, liveIncrease, hasCustomWeightStep } from '../../engine/progression';
+import { progressionCopy } from './progressionCopy';
+import { loadContext, setupForVariant } from '../../engine/exerciseHistory';
+import {
+  getSwapRecommendations,
+  sanitizeSlotAlternatives,
+  searchSwapExercises,
+  type SwapCandidate,
+} from '../../engine/exerciseSwap';
+import { nextWorkingWeight, liveIncrease, hasCustomWeightStep, equipmentBaseKg, referenceLoad } from '../../engine/progression';
 import { PlateSheet, SetOptions } from './SetTools';
 import { plateBase } from '../../engine/plates';
 import { feedbackOf, isWorking, quickExerciseLoad, typeOfSet } from '../../engine/setDetails';
@@ -19,8 +26,10 @@ import {
   Minus,
   Play,
   Plus,
+  Search,
   Settings2,
   Trash2,
+  X,
 } from 'lucide-react';
 import {
   formatCardioBrief,
@@ -44,8 +53,8 @@ import {
   applyFollowSetAdjustment,
   calculateE1Rm,
   calculateWarmupSets,
-  computeProgressionTarget,
   estimateSwapWeightKg,
+  evaluateExerciseProgression,
 } from '../../engine/progression';
 import { evaluateStrengthLevel } from '../../engine/standards';
 import {
@@ -62,7 +71,10 @@ import {
   type EquipmentCategory,
   type EquipmentSetup,
   type Exercise,
+  type ExercisePreference,
   type MuscleGroup,
+  type PlanProgressionDefaults,
+  type TrainingPlan,
   type WorkoutLog,
   type WorkoutTemplate,
 } from '../../types/training';
@@ -73,6 +85,7 @@ import {
   useI18n,
 } from '../../i18n';
 import { ModalSheet } from '../ui/ModalSheet';
+import { MotionDisclosure } from '../ui/MotionDisclosure';
 import { NumberPadSheet } from '../ui/NumberPadSheet';
 import { SparkleBadge } from '../ui/SparkleBadge';
 import { StrengthTierPill } from '../ui/StrengthTierBar';
@@ -84,6 +97,11 @@ interface ActiveWorkoutViewProps {
   exercisesMap: Map<string, Exercise>;
   allExercises: Exercise[];
   logs: WorkoutLog[];
+  planProgressionDefaults?: PlanProgressionDefaults;
+  sourceTemplateKey?: TrainingPlan['sourceTemplateKey'];
+  excludedExerciseIds?: string[];
+  excludedMovements?: string[];
+  exercisePrefs?: ExercisePreference[];
   userBodyweightKg: number;
   female: boolean;
   bodyForm?: 'male' | 'female' | 'neutral';
@@ -111,6 +129,11 @@ export const ActiveWorkoutView: React.FC<ActiveWorkoutViewProps> = ({
   exercisesMap,
   allExercises,
   logs,
+  planProgressionDefaults,
+  sourceTemplateKey,
+  excludedExerciseIds,
+  excludedMovements,
+  exercisePrefs,
   userBodyweightKg,
   female,
   bodyForm,
@@ -127,6 +150,9 @@ export const ActiveWorkoutView: React.FC<ActiveWorkoutViewProps> = ({
   );
   const [showCues, setShowCues] = useState(false);
   const [swapOpen, setSwapOpen] = useState(false);
+  const [swapSearchOpen, setSwapSearchOpen] = useState(false);
+  const [swapSearchQuery, setSwapSearchQuery] = useState('');
+  const [pendingPermanentSwapId, setPendingPermanentSwapId] = useState<string | null>(null);
   const [addExOpen, setAddExOpen] = useState(false);
   const [pendingDeleteCustom, setPendingDeleteCustom] = useState<{
     ex: Exercise;
@@ -144,6 +170,8 @@ export const ActiveWorkoutView: React.FC<ActiveWorkoutViewProps> = ({
     editingEntry?: ActiveCardioEntry;
   }>({ open: false });
   const [runningCardio, setRunningCardio] = useState<ActiveCardioEntry | null>(null);
+  const [reasonOpen, setReasonOpen] = useState(false);
+  const [variantName, setVariantName] = useState('');
   const [setupOpen, setSetupOpen] = useState(false);
   const [finishConfirmOpen, setFinishConfirmOpen] = useState(false);
   const [tool, setTool] = useState<{ id: string; kind: 'type' | 'plates' }>();
@@ -190,11 +218,16 @@ export const ActiveWorkoutView: React.FC<ActiveWorkoutViewProps> = ({
   );
   const currentItem = active.exercises[currentIdx];
   const toolSet = currentItem?.sets.find(s => s.id === tool?.id);
-  const currentExercise = exercisesMap.get(currentItem?.exerciseId ?? '');
+  const catalogExercise = exercisesMap.get(currentItem?.exerciseId ?? '');
+  const currentExercise = useMemo(() => {
+    if (!catalogExercise) return undefined;
+    const setup = setupForVariant(catalogExercise.setup, currentItem?.variantId ?? 'default');
+    return setup === catalogExercise.setup ? catalogExercise : { ...catalogExercise, setup };
+  }, [catalogExercise, currentItem?.variantId]);
 
   const currentTemplate = templates.find((t) => t.id === active.templateId);
   const currentSlot = currentTemplate?.slots.find(
-    (s) => s.slotId === currentItem?.slotId,
+    (s) => s.slotId === (currentItem?.planSlotId ?? currentItem?.slotId),
   );
 
   const historyNewestFirst = useMemo(() => {
@@ -202,26 +235,54 @@ export const ActiveWorkoutView: React.FC<ActiveWorkoutViewProps> = ({
     return getHistoryForExercise(currentItem.exerciseId, logs);
   }, [currentItem, logs]);
 
-  const progression = useMemo(() => {
+  const evaluated = useMemo(() => {
     if (!currentItem || !currentExercise) return null;
-    return computeProgressionTarget({
-      historyNewestFirst,
-      targetSets: currentSlot?.targetSets ?? currentItem.targetSets,
-      minReps: currentItem.minReps,
-      maxReps: currentItem.maxReps,
-      stepKg: currentExercise.stepKg,
-      customWeightStep: hasCustomWeightStep(currentExercise),
-      weightUnit: currentExercise.weightUnit,
-      defaultStartKg: currentExercise.defaultStartKg,
+    return evaluateExerciseProgression({
+      exercise: currentExercise,
+      logs,
+      slot: {
+        slotId: currentItem.planSlotId ?? currentItem.slotId,
+        targetSets: currentItem.targetSets,
+        nominalTargetSets:
+          currentItem.nominalTargetSets ?? currentSlot?.targetSets ?? currentItem.targetSets,
+        minReps: currentItem.minReps,
+        maxReps: currentItem.maxReps,
+        progression: currentItem.progression ?? currentSlot?.progression,
+      },
+      planDefaults: planProgressionDefaults,
+      profileId: active.profileId,
+      planId: active.planId,
+      templateId: active.templateId,
+      variantId: currentItem.variantId ?? 'default',
+      sessionMode: active.sessionMode ?? (active.lowSleepMode ? 'low_sleep' : 'normal'),
+      comebackMode: active.comebackMode,
       userBodyweightKg,
       female,
       bodyForm,
-      primaryMuscle: currentExercise.primaryMuscle,
-      isTimeBased: currentExercise.isTimeBased,
       lang: language,
       displayUnit: massUnit,
     });
-  }, [currentItem, currentSlot, currentExercise, historyNewestFirst, userBodyweightKg, female, bodyForm, language, massUnit]);
+  }, [
+    currentItem,
+    currentSlot,
+    currentExercise,
+    logs,
+    planProgressionDefaults,
+    active.profileId,
+    active.planId,
+    active.templateId,
+    active.sessionMode,
+    active.lowSleepMode,
+    active.comebackMode,
+    userBodyweightKg,
+    female,
+    bodyForm,
+    language,
+    massUnit,
+  ]);
+
+  const history = evaluated?.history ?? null;
+  const progression = evaluated?.progression ?? null;
 
   const workingWeightForWarmup = useMemo(() => {
     if (!currentItem) return 0;
@@ -237,6 +298,9 @@ export const ActiveWorkoutView: React.FC<ActiveWorkoutViewProps> = ({
     const suggested = calculateWarmupSets(workingWeightForWarmup, currentExercise.stepKg, {
       weightUnit: currentExercise.weightUnit,
       minWarmupKg: currentExercise.minWarmupKg,
+      customWeightStep: hasCustomWeightStep(currentExercise),
+      displayUnit: massUnit,
+      baseKg: equipmentBaseKg(currentExercise, massUnit, female),
       userBodyweightKg,
       female,
       bodyForm,
@@ -247,7 +311,7 @@ export const ActiveWorkoutView: React.FC<ActiveWorkoutViewProps> = ({
     return [...indexes].sort((a,b) => a-b).map(index => ({
       index, label: suggested[index]?.label ?? `Satz ${index + 1}`, ...(checked[index] ?? suggested[index]),
     }));
-  }, [currentItem, currentExercise, workingWeightForWarmup, userBodyweightKg, female, bodyForm]);
+  }, [currentItem, currentExercise, workingWeightForWarmup, userBodyweightKg, female, bodyForm, massUnit]);
 
   const { prevBestE1Rm, prevBestTierIdx } = useMemo(() => {
     if (!currentExercise || currentExercise.isTimeBased || historyNewestFirst.length === 0) {
@@ -289,7 +353,12 @@ export const ActiveWorkoutView: React.FC<ActiveWorkoutViewProps> = ({
     };
   }, [currentExercise, historyNewestFirst, userBodyweightKg, female, bodyForm]);
 
-  if (!currentItem || !currentExercise) return null;
+  if (!currentItem || !currentExercise || !history) return null;
+
+  const baseKg = equipmentBaseKg(currentExercise, massUnit, female);
+  const stepWeight = (kg: number, direction: 1 | -1) =>
+    baseKg + nextWorkingWeight(Math.max(0, kg - baseKg), direction, currentExercise.weightUnit,
+      currentExercise.stepKg, hasCustomWeightStep(currentExercise), massUnit);
 
   const updateActive = async (updater: (prev: ActiveWorkout) => ActiveWorkout) => {
     await db.transaction('rw', db.activeWorkout, async () => {
@@ -326,6 +395,7 @@ export const ActiveWorkoutView: React.FC<ActiveWorkoutViewProps> = ({
   ) => {
     unlockAudio();
     const safePatch = { ...patch };
+    if (patch.weightKg !== undefined || patch.reps !== undefined) safePatch.manuallyEdited = true;
     if (patch.weightKg !== undefined) safePatch.weightKg = clampSetValue('weightKg', patch.weightKg);
     if (patch.reps !== undefined) safePatch.reps = clampSetValue('reps', patch.reps);
     await updateActive((prev) => {
@@ -337,7 +407,7 @@ export const ActiveWorkoutView: React.FC<ActiveWorkoutViewProps> = ({
           }
           if (
             options?.autoPropagateWeight !== undefined &&
-            sIdx > 0 && isWorking(s) &&
+            sIdx > 0 && isWorking(s) && !s.manuallyEdited && s.setType !== 'drop' &&
             !s.completed &&
             s.weightKg === 0
           ) {
@@ -374,8 +444,9 @@ export const ActiveWorkoutView: React.FC<ActiveWorkoutViewProps> = ({
         ...exercise,
         sets: exercise.sets.map(set => set.id !== setId ? set : {
           ...set,
+          manuallyEdited: true,
           [field]: clampSetValue(field, field === 'weightKg'
-            ? nextWorkingWeight(set.weightKg, delta > 0 ? 1 : -1, currentExercise.weightUnit, currentExercise.stepKg, hasCustomWeightStep(currentExercise), massUnit) : set[field] + delta),
+            ? stepWeight(set.weightKg, delta > 0 ? 1 : -1) : set[field] + delta),
         }),
       }),
     }));
@@ -454,7 +525,7 @@ export const ActiveWorkoutView: React.FC<ActiveWorkoutViewProps> = ({
 
   const loadDelta = (kg: number, direction: 1 | -1) => {
     const sign = currentExercise.weightUnit === 'assisted' ? (direction === 1 ? -1 : 1) : direction;
-    return nextWorkingWeight(kg, sign, currentExercise.weightUnit, currentExercise.stepKg, hasCustomWeightStep(currentExercise), massUnit) - kg;
+    return stepWeight(kg, sign) - kg;
   };
 
   const canBump = (kg: number, next = kg + loadDelta(kg, 1)) => liveIncrease(kg, next,
@@ -474,6 +545,7 @@ export const ActiveWorkoutView: React.FC<ActiveWorkoutViewProps> = ({
             sets: exState.sets,
             completedSetId,
             deltaKg: loadDelta(weight, 1),
+            secondsStep: currentExercise.isTimeBased ? 5 : undefined,
             allowIncrease: canBump,
             rir: 'too_easy',
           }),
@@ -585,12 +657,45 @@ export const ActiveWorkoutView: React.FC<ActiveWorkoutViewProps> = ({
   const swapExercise = async (newExerciseId: string, makePermanent: boolean) => {
     const newEx = exercisesMap.get(newExerciseId);
     if (!newEx || !currentItem.sets.some(s => !s.completed)) return;
-    const newHistory = getHistoryForExercise(newExerciseId, logs);
+    const swapProgression = currentItem.progression
+      ? {
+          ...(currentItem.progression.strategy ? { strategy: currentItem.progression.strategy } : {}),
+          ...(currentItem.progression.targetRir !== undefined
+            ? { targetRir: currentItem.progression.targetRir }
+            : {}),
+          ...(currentItem.progression.targetPercent1Rm !== undefined
+            ? { targetPercent1Rm: currentItem.progression.targetPercent1Rm }
+            : {}),
+        }
+      : undefined;
+    const swapEval = evaluateExerciseProgression({
+      exercise: newEx,
+      logs,
+      slot: {
+        slotId: currentItem.planSlotId ?? currentItem.slotId,
+        targetSets: currentItem.sets.length,
+        nominalTargetSets: currentItem.nominalTargetSets ?? currentItem.targetSets,
+        minReps: currentItem.minReps,
+        maxReps: currentItem.maxReps,
+        progression: swapProgression,
+      },
+      planDefaults: planProgressionDefaults,
+      profileId: active.profileId,
+      planId: active.planId,
+      templateId: active.templateId,
+      sessionMode: active.sessionMode ?? (active.lowSleepMode ? 'low_sleep' : 'normal'),
+      comebackMode: active.comebackMode,
+      userBodyweightKg,
+      female,
+      bodyForm,
+      lang: language,
+      displayUnit: massUnit,
+    });
     const startWeightOverrideKg =
-      newHistory.length === 0
+      swapEval.history.entries.length === 0
         ? estimateSwapWeightKg({
             fromExercise: currentExercise,
-            toExercise: newEx, female, bodyForm,
+            toExercise: newEx, female, bodyForm, displayUnit: massUnit,
             currentWeightKg:
               currentItem.sets.find(isWorking)?.weightKg ?? progression?.suggestedWeightKg ?? 0,
             userBodyweightKg,
@@ -601,7 +706,12 @@ export const ActiveWorkoutView: React.FC<ActiveWorkoutViewProps> = ({
       targetSets: currentItem.sets.length,
       minReps: currentItem.minReps,
       maxReps: currentItem.maxReps,
-      historyNewestFirst: newHistory,
+      nominalTargetSets: currentItem.nominalTargetSets ?? currentItem.targetSets,
+      historyNewestFirst: swapEval.history.entries,
+      referenceOnly: swapEval.history.source === 'legacy',
+      progression: swapEval.config,
+      progressionResult: swapEval.progression,
+      sessionMode: active.sessionMode ?? (active.lowSleepMode ? 'low_sleep' : 'normal'),
       userBodyweightKg,
       female,
       bodyForm,
@@ -614,7 +724,7 @@ export const ActiveWorkoutView: React.FC<ActiveWorkoutViewProps> = ({
     await updateActive(prev => {
       const current = prev.exercises[currentIdx];
       if (current?.slotId !== currentItem.slotId || current.exerciseId !== currentItem.exerciseId) return prev;
-      const next = swapRemaining(prev, currentIdx, newExerciseId, newSets, startWeightOverrideKg);
+      const next = swapRemaining(prev, currentIdx, newExerciseId, newSets, startWeightOverrideKg, newEx);
       swapped = next !== prev;
       return next;
     });
@@ -623,8 +733,11 @@ export const ActiveWorkoutView: React.FC<ActiveWorkoutViewProps> = ({
     scrollAppToTop('auto');
 
     if (makePermanent && currentTemplate && currentSlot) {
-      const updatedAlts = [...new Set([currentSlot.primaryExerciseId, ...currentSlot.alternativeExerciseIds])]
-        .filter(id => id !== newExerciseId);
+      const updatedAlts = sanitizeSlotAlternatives(
+        newExerciseId,
+        [currentSlot.primaryExerciseId, ...currentSlot.alternativeExerciseIds],
+        exercisesMap,
+      );
       const updatedSlots = currentTemplate.slots.map((s) =>
         s.slotId === currentSlot.slotId
           ? {
@@ -674,17 +787,90 @@ export const ActiveWorkoutView: React.FC<ActiveWorkoutViewProps> = ({
     }
 
     setJustCompletedSetId(null);
+    setPendingPermanentSwapId(null);
+    setSwapSearchQuery('');
+    setSwapSearchOpen(false);
     setSwapOpen(false);
   };
 
+  const en = language === 'en';
+  const variantId = currentItem.variantId ?? 'default';
+  const variants = currentExercise.setup.variants ?? [];
+  const duplicateName = ['Standard', ...variants.map(v => v.name)]
+    .some(name => name.toLowerCase() === variantName.trim().toLowerCase());
+  const activeVariant = variants.find(v => v.id === variantId);
+  const canChangeVariant = !currentItem.sets.some(s => s.completed && isWorking(s));
+  const draftPlateLoaded = setupDraft.plateLoaded ?? (plateBase({ ...currentExercise, setup: setupDraft }, massUnit) !== undefined);
+  const openSetup = () => {
+    setVariantName('');
+    setSetupDraft({ ...currentExercise.setup, variantId });
+    setSetupOpen(true);
+  };
+
   const saveSetup = async () => {
-    await saveExerciseSetup(currentExercise.id, {
-      plateLoaded: setupDraft.plateLoaded,
+    const name = variantName.trim();
+    if (setupDraft.variantId === 'new' && (!name || duplicateName)) return;
+    const created = name ? { id: 'device_' + Date.now().toString(36), name } : undefined;
+    const selected = created?.id ?? setupDraft.variantId ?? variantId;
+    const setup: EquipmentSetup = {
+      ...setupDraft,
+      variantId: selected,
+      variants: created ? [...variants, created] : setupDraft.variants,
       seat: setupDraft.seat?.trim().slice(0, 40) || undefined,
       pad: setupDraft.pad?.trim().slice(0, 40) || undefined,
       cable: setupDraft.cable?.trim().slice(0, 40) || undefined,
       handle: setupDraft.handle?.trim().slice(0, 40) || undefined,
       notes: setupDraft.notes?.trim().slice(0, 80) || undefined,
+    };
+    await db.transaction('rw', [db.activeWorkout, db.exercises, db.settings, db.profiles, db.exercisePrefs], async () => {
+      const session = await db.activeWorkout.get('current');
+      const item = session?.exercises[currentIdx];
+      if (!session || session.startedAt !== active.startedAt || item?.slotId !== currentItem.slotId ||
+          item.exerciseId !== currentExercise.id) return;
+      if (selected !== variantId) {
+        if (item.sets.some(s => s.completed && isWorking(s))) return;
+        const exercise = { ...currentExercise, setup };
+        const variantEval = evaluateExerciseProgression({
+          exercise,
+          logs,
+          slot: {
+            slotId: item.planSlotId ?? item.slotId,
+            targetSets: item.sets.length,
+            nominalTargetSets: item.nominalTargetSets ?? item.targetSets,
+            minReps: item.minReps,
+            maxReps: item.maxReps,
+            progression: item.progression ?? currentSlot?.progression,
+          },
+          planDefaults: planProgressionDefaults,
+          profileId: session.profileId,
+          planId: session.planId,
+          templateId: session.templateId,
+          variantId: selected,
+          sessionMode: session.sessionMode ?? (session.lowSleepMode ? 'low_sleep' : 'normal'),
+          comebackMode: session.comebackMode,
+          userBodyweightKg,
+          female,
+          bodyForm,
+          lang: language,
+          displayUnit: massUnit,
+        });
+        const fresh = buildActiveSetsForExercise({
+          exercise, targetSets: item.sets.length, nominalTargetSets: item.nominalTargetSets ?? item.targetSets,
+          minReps: item.minReps, maxReps: item.maxReps, historyNewestFirst: variantEval.history.entries,
+          referenceOnly: variantEval.history.source === 'legacy',
+          progression: variantEval.config, progressionResult: variantEval.progression,
+          sessionMode: session.sessionMode ?? (session.lowSleepMode ? 'low_sleep' : 'normal'),
+          userBodyweightKg, female, bodyForm,
+          comebackMode: session.comebackMode, displayUnit: massUnit,
+        });
+        session.exercises[currentIdx] = {
+          ...item, ...loadContext(exercise), swapEstimateKg: undefined,
+          sets: item.sets.map((set, index) => set.completed || set.manuallyEdited || !isWorking(set) || set.setType === 'drop'
+            ? set : { ...set, weightKg: fresh[index].weightKg, reps: fresh[index].reps }),
+        };
+        await db.activeWorkout.put(session);
+      }
+      await saveExerciseSetup(currentExercise.id, setup);
     });
     haptics.stoneClick();
     setSetupOpen(false);
@@ -732,7 +918,13 @@ export const ActiveWorkoutView: React.FC<ActiveWorkoutViewProps> = ({
   const isReturningToSkipped = skippedEarlierIdx >= 0;
 
   const nextOpenSetIdx = currentItem.sets.findIndex((s) => !s.completed);
-  const lastSessionSets = historyNewestFirst[0]?.sets ?? [];
+  const nextWork = currentItem.sets.find(set => !set.completed && isWorking(set));
+  const adjusted = progression && nextWork && (nextWork.manuallyEdited ||
+    Math.abs(nextWork.weightKg - (currentItem.swapEstimateKg ?? progression.suggestedWeightKg)) > 0.0001 ||
+    nextWork.reps !== progression.suggestedReps);
+  const reference = history?.entries[0];
+  const copy = progression && history && progressionCopy(history.source, reference, progression, en, massUnit);
+  const lastSessionSets = !history || history.source === 'legacy' ? [] : history.entries[0]?.sets ?? [];
 
   const isSupersetPrev =
     currentIdx > 0 && active.exercises[currentIdx - 1]?.supersetWithNext;
@@ -742,29 +934,110 @@ export const ActiveWorkoutView: React.FC<ActiveWorkoutViewProps> = ({
       ? currentIdx - 1
       : null;
 
-  const swapCandidates = useMemo(() => {
-    const preconfiguredIds = [...(currentSlot?.alternativeExerciseIds ?? []),
-      ...(beginnerAlternatives[currentExercise.id] ?? [])];
-    const primaryAndAlts = new Set([
-      ...(currentSlot ? [currentSlot.primaryExerciseId] : []),
-      ...preconfiguredIds,
-    ]);
-    const configured = [...primaryAndAlts]
-      .filter((id) => id !== currentExercise.id)
-      .map((id) => exercisesMap.get(id))
-      .filter((x): x is Exercise => Boolean(x));
+  const openWorkoutExerciseIds = useMemo(() => {
+    const ids = new Set<string>();
+    for (let i = 0; i < active.exercises.length; i++) {
+      if (i === currentIdx) continue;
+      const exItem = active.exercises[i];
+      if (!exItem.sets.length || exItem.sets.some((s) => !s.completed)) {
+        ids.add(exItem.exerciseId);
+      }
+    }
+    return ids;
+  }, [active.exercises, currentIdx]);
 
-    const sameMuscleOthers = allExercises.filter(
-      (ex) =>
-        ex.id !== currentExercise.id &&
-        !primaryAndAlts.has(ex.id) &&
-        ex.primaryMuscle === currentExercise.primaryMuscle,
-    );
+  const swapRecommendations = useMemo(
+    () =>
+      getSwapRecommendations({
+        currentExercise,
+        slotPrimaryExerciseId: currentSlot?.primaryExerciseId,
+        slotAlternativeIds: currentSlot?.alternativeExerciseIds,
+        allExercises,
+        exercisesMap,
+        templates,
+        logs,
+        exclusions: {
+          excludedExerciseIds,
+          excludedMovements,
+          exercisePrefs,
+        },
+        sourceTemplateKey,
+        openWorkoutExerciseIds,
+        lang: language,
+        limit: 5,
+      }),
+    [
+      currentExercise,
+      currentSlot,
+      allExercises,
+      exercisesMap,
+      templates,
+      logs,
+      excludedExerciseIds,
+      excludedMovements,
+      exercisePrefs,
+      sourceTemplateKey,
+      openWorkoutExerciseIds,
+      language,
+    ],
+  );
 
-    return { configured, sameMuscleOthers };
-  }, [currentSlot, currentExercise, exercisesMap, allExercises]);
+  const swapSearchResults = useMemo(() => {
+    if (!swapOpen) return [] as SwapCandidate[];
+    const showSearch = swapSearchOpen || swapRecommendations.recommended.length === 0;
+    if (!showSearch) return [] as SwapCandidate[];
+    const recommendedIds = new Set(swapRecommendations.recommended.map((c) => c.exercise.id));
+    return searchSwapExercises({
+      query: swapSearchQuery,
+      currentExercise,
+      allExercises,
+      exercisesMap,
+      templates,
+      logs,
+      exclusions: {
+        excludedExerciseIds,
+        excludedMovements,
+        exercisePrefs,
+      },
+      sourceTemplateKey,
+      openWorkoutExerciseIds,
+      lang: language,
+      limit: 12,
+    }).filter((c) => swapSearchQuery.trim().length > 0 || !recommendedIds.has(c.exercise.id));
+  }, [
+    swapOpen,
+    swapSearchOpen,
+    swapSearchQuery,
+    swapRecommendations.recommended,
+    currentExercise,
+    allExercises,
+    exercisesMap,
+    templates,
+    logs,
+    excludedExerciseIds,
+    excludedMovements,
+    exercisePrefs,
+    sourceTemplateKey,
+    openWorkoutExerciseIds,
+    language,
+  ]);
+
+  const busyDeferTargetIdx =
+    nextLaterUnfinishedIdx >= 0
+      ? nextLaterUnfinishedIdx
+      : skippedEarlierIdx >= 0
+        ? skippedEarlierIdx
+        : null;
+
+  const closeSwapSheet = () => {
+    setSwapOpen(false);
+    setPendingPermanentSwapId(null);
+    setSwapSearchQuery('');
+    setSwapSearchOpen(false);
+  };
 
   const setupEntries = [
+    activeVariant?.name,
     currentExercise.setup.seat &&
       `${language === 'en' ? 'Seat' : 'Sitz'} ${currentExercise.setup.seat}`,
     currentExercise.setup.pad &&
@@ -875,31 +1148,54 @@ export const ActiveWorkoutView: React.FC<ActiveWorkoutViewProps> = ({
   };
 
   const addExerciseToSession = async (ex: Exercise) => {
-    const hist = getHistoryForExercise(ex.id, logs);
+    const newSlotId = `adhoc_${ex.id}_${Date.now()}`;
+    const minReps = ex.isTimeBased ? 45 : 8;
+    const maxReps = ex.isTimeBased ? 60 : 12;
+    const adhocEval = evaluateExerciseProgression({
+      exercise: ex,
+      logs,
+      slot: { slotId: newSlotId, targetSets: 3, minReps, maxReps },
+      planDefaults: planProgressionDefaults,
+      profileId: active.profileId,
+      planId: active.planId,
+      templateId: active.templateId,
+      sessionMode: active.sessionMode ?? (active.lowSleepMode ? 'low_sleep' : 'normal'),
+      comebackMode: active.comebackMode,
+      userBodyweightKg,
+      female,
+      bodyForm,
+      lang: language,
+      displayUnit: massUnit,
+    });
     const sets = buildActiveSetsForExercise({
       exercise: ex,
       targetSets: 3,
-      minReps: ex.isTimeBased ? 45 : 8,
-      maxReps: ex.isTimeBased ? 60 : 12,
-      historyNewestFirst: hist,
+      minReps,
+      maxReps,
+      historyNewestFirst: adhocEval.history.entries,
+      referenceOnly: adhocEval.history.source === 'legacy',
+      progression: adhocEval.config,
+      progressionResult: adhocEval.progression,
+      sessionMode: active.sessionMode ?? (active.lowSleepMode ? 'low_sleep' : 'normal'),
       userBodyweightKg,
       female,
       bodyForm,
       comebackMode: active.comebackMode,
       displayUnit: massUnit,
     });
-    const newSlotId = `adhoc_${ex.id}_${Date.now()}`;
     await updateActive((prev) => ({
       ...prev,
       currentExerciseIndex: prev.exercises.length,
       exercises: [
         ...prev.exercises,
         {
+          ...loadContext(ex),
+          progression: adhocEval.config,
           slotId: newSlotId,
           exerciseId: ex.id,
           targetSets: 3,
-          minReps: ex.isTimeBased ? 45 : 8,
-          maxReps: ex.isTimeBased ? 60 : 12,
+          minReps,
+          maxReps,
           restSeconds: 90,
           warmupEnabled: false,
           sets,
@@ -1097,10 +1393,7 @@ export const ActiveWorkoutView: React.FC<ActiveWorkoutViewProps> = ({
             {setupEntries.length === 0 && !currentExercise.setup.notes && (
               <button
                 type="button"
-                onClick={() => {
-                  setSetupDraft({ ...currentExercise.setup });
-                  setSetupOpen(true);
-                }}
+                onClick={openSetup}
                 aria-label={m.workout.setupAria}
                 className="flex h-11 w-11 items-center justify-center rounded-full bg-white/[0.07] border border-white/[0.09] text-ink-secondary active:bg-white/[0.14] transition-colors"
               >
@@ -1152,11 +1445,8 @@ export const ActiveWorkoutView: React.FC<ActiveWorkoutViewProps> = ({
         {(setupEntries.length > 0 || currentExercise.setup.notes) && (
           <button
             type="button"
-            onClick={() => {
-              setSetupDraft({ ...currentExercise.setup });
-              setSetupOpen(true);
-            }}
-            className="w-full rounded-2xl bg-white/[0.04] border border-white/[0.07] px-3 py-2 flex items-center justify-between gap-2 text-left active:bg-white/[0.08]"
+            onClick={openSetup}
+            className="w-full min-h-11 rounded-2xl bg-white/[0.04] border border-white/[0.07] px-3 py-2 flex items-center justify-between gap-2 text-left active:bg-white/[0.08]"
           >
             <div className="flex flex-wrap items-center gap-1.5 min-w-0">
               <Settings2 className="h-3.5 w-3.5 text-ink-secondary shrink-0" />
@@ -1186,25 +1476,37 @@ export const ActiveWorkoutView: React.FC<ActiveWorkoutViewProps> = ({
           <div className="border-t border-white/[0.06] pt-2.5 space-y-1">
             <div className="flex items-center justify-between gap-2">
               <p className="text-[13px] font-semibold text-white">
-                {currentItem.swapEstimateKg && progression.status === 'first_time'
+                {adjusted && nextWork
+                  ? [en ? 'Next set' : 'Nächster Satz',
+                    nextWork.weightKg || !currentExercise.isTimeBased ? formatWeight(nextWork.weightKg) + ' ' + unitLabel : '',
+                    nextWork.reps + ' ' + repUnitShort].filter(Boolean).join(' · ')
+                  : currentItem.swapEstimateKg && progression.status === 'first_time'
                   ? `${language === 'en' ? 'Estimated start' : 'Geschätzter Start'} · ${formatWeight(currentItem.swapEstimateKg)} ${unitLabel}`
                   : progression.headline}
               </p>
-              {progression.badgeText && (
+              {!adjusted && progression.badgeText && progression.status !== 'first_time' && (
                 <span
                   className={`shrink-0 rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${
                     progression.status === 'increase_weight'
                       ? 'bg-accent-green/15 text-accent-green'
-                      : progression.status === 'first_time'
-                        ? 'bg-white/[0.08] border border-white/[0.1] text-white/80'
-                        : 'bg-status-warn/15 text-status-warn'
+                      : 'bg-status-warn/15 text-status-warn'
                   }`}
                 >
-                  {progression.status === 'increase_weight' ? '↑ ' : ''}
+                  {progression.status === 'increase_weight' && progression.strategy !== 'percent_1rm' ? '↑ ' : ''}
+                  {progression.status === 'decrease_weight' && !progression.badgeText.startsWith('-') && !progression.badgeText.startsWith('+') && progression.strategy !== 'percent_1rm' ? '↓ ' : ''}
                   {progression.badgeText}
                 </span>
               )}
             </div>
+            {copy && (
+              <button type="button" onClick={() => setReasonOpen(true)}
+                className="min-h-11 w-full flex items-center justify-between gap-2 text-left text-[13px] text-ink-secondary active:text-white">
+                <span>{adjusted
+                  ? nextWork?.manuallyEdited ? (en ? 'Manually adjusted' : 'Manuell angepasst') : (en ? 'Adjusted during training' : 'Im Training angepasst')
+                  : [copy.origin, copy.inlineCue, progression.status !== 'first_time' && copy.reason].filter(Boolean).join(' · ')}</span>
+                <Info className="h-4 w-4 shrink-0" aria-hidden="true" />
+              </button>
+            )}
             {progression.lastSummary && (
               <p className="text-[12px] text-ink-secondary tabular-nums">
                 {progression.lastSummary}
@@ -1313,14 +1615,14 @@ export const ActiveWorkoutView: React.FC<ActiveWorkoutViewProps> = ({
           const isAssisted = currentExercise.weightUnit === 'assisted';
           const hasFollowingOpenSet = currentItem.sets
             .slice(idx + 1)
-            .some((s) => !s.completed);
+            .some(s => !s.completed && isWorking(s) && !s.manuallyEdited && s.setType !== 'drop');
           const showLiveFeedbackBar =
             set.completed &&
             justCompletedSetId === set.id &&
             isWorking(set) && feedbackOf(set) === 'optimal';
           const lowerLoad = set.weightKg + loadDelta(set.weightKg, -1);
           const missedMinReps =
-            isWorking(set) && set.completed &&
+            isWorking(set) && !currentExercise.isTimeBased && set.completed &&
             justCompletedSetId === set.id &&
             set.reps > 0 &&
             set.reps < currentItem.minReps &&
@@ -1448,12 +1750,12 @@ export const ActiveWorkoutView: React.FC<ActiveWorkoutViewProps> = ({
                         onClick={() => setTool({ kind: 'plates', id: set.id })}><Disc3 size={18}/></button>
                     )}
 
-                    {isActiveFocus && isWorking(set) && progression && progression.status !== 'first_time' && (
+                    {isActiveFocus && isWorking(set) && !adjusted && !currentExercise.isTimeBased && progression && progression.status !== 'first_time' && (
                       <span
                         className={`shrink-0 rounded-full px-2 py-0.5 text-[10.5px] font-semibold tabular-nums ${
                           progression.status === 'increase_weight'
                             ? 'bg-accent-green/15 text-accent-green'
-                            : progression.isPlateau || progression.status === 'consolidate'
+                            : progression.isPlateau || progression.status === 'consolidate' || progression.status === 'decrease_weight'
                               ? 'bg-status-warn/15 text-status-warn'
                               : 'bg-white/[0.08] text-white/75'
                         }`}
@@ -1462,17 +1764,21 @@ export const ActiveWorkoutView: React.FC<ActiveWorkoutViewProps> = ({
                           ? language === 'en'
                             ? `↑ ${progression.badgeText ?? 'Increase'} · Target hit`
                             : `↑ ${progression.badgeText ?? 'Steigern'} · Ziel erreicht`
-                          : progression.isPlateau
+                          : progression.status === 'decrease_weight'
                             ? language === 'en'
-                              ? 'Hold · Form & rest'
-                              : 'Halten · Technik & Pause'
-                            : progression.status === 'consolidate'
+                              ? '↓ Ease load'
+                              : '↓ Last senken'
+                            : progression.isPlateau
                               ? language === 'en'
-                                ? 'Hold · Clean reps'
-                                : 'Halten · sauber bestätigen'
-                              : language === 'en'
-                                ? 'Hold · +1 rep'
-                                : 'Halten · +1 Wdh.'}
+                                ? 'Hold · Form & rest'
+                                : 'Halten · Technik & Pause'
+                              : progression.status === 'consolidate'
+                                ? language === 'en'
+                                  ? 'Hold · Clean reps'
+                                  : 'Halten · sauber bestätigen'
+                                : language === 'en'
+                                  ? 'Hold · +1 rep'
+                                  : 'Halten · +1 Wdh.'}
                       </span>
                     )}
 
@@ -1708,13 +2014,10 @@ export const ActiveWorkoutView: React.FC<ActiveWorkoutViewProps> = ({
                       {m.workout.tooEasy}
                     </span>
                     <span className="text-[11px] opacity-75 whitespace-nowrap tabular-nums">
-                      {!canBump(set.weightKg) ? (language === 'en' ? '+1 rep' : '+1 Wdh.') : hasFollowingOpenSet
-                        ? `${isAssisted
-                            ? `-${formatWeight(Math.abs(loadDelta(set.weightKg, 1)))}`
-                            : `+${formatWeight(Math.abs(loadDelta(set.weightKg, 1)))}`} ${massUnit}`
-                        : language === 'en'
-                          ? `next time ${isAssisted ? '-' : '+'}${formatWeight(Math.abs(loadDelta(set.weightKg, 1)))} ${massUnit}`
-                          : `nächstes Mal ${isAssisted ? '-' : '+'}${formatWeight(Math.abs(loadDelta(set.weightKg, 1)))} ${massUnit}`}
+                      {!hasFollowingOpenSet ? (language === 'en' ? 'Save feedback' : 'Feedback speichern')
+                        : currentExercise.isTimeBased ? '+5 s'
+                        : !canBump(set.weightKg) ? (language === 'en' ? '+1 rep' : '+1 Wdh.')
+                        : (isAssisted ? '−' : '+') + formatWeight(Math.abs(loadDelta(set.weightKg, 1))) + ' ' + massUnit}
                     </span>
                   </button>
                   <button
@@ -1957,103 +2260,342 @@ export const ActiveWorkoutView: React.FC<ActiveWorkoutViewProps> = ({
           feedback: toolSet.feedback ?? (typeof toolSet.rir === 'string' ? toolSet.rir : 'optimal') })} />}
       {toolSet && tool?.kind === 'plates' && <PlateSheet female={bodyForm ? bodyForm === 'female' : female} exercise={currentExercise} set={toolSet}
         onClose={() => setTool(undefined)} apply={async (base, weightKg) => {
-          await saveExerciseSetup(currentExercise.id, { plateBase: { ...currentExercise.setup.plateBase, [massUnit]: base } });
+          await saveExerciseSetup(currentExercise.id, { ...currentExercise.setup, plateBase: { ...currentExercise.setup.plateBase, [massUnit]: base } });
           await updateSet(toolSet.id, { weightKg });
         }} />}
 
       {/* Equipment Busy Swap Sheet */}
       <ModalSheet
         open={swapOpen}
-        onClose={() => setSwapOpen(false)}
+        onClose={closeSwapSheet}
         title={m.workout.swapTitle}
-        subtitle={m.workout.swapSubtitle}
+        subtitle={localizeExerciseName(currentExercise.id, currentExercise.name, language)}
       >
-        <div className="space-y-4 pb-3">
-          <p className="text-[13px] text-ink-secondary">{language === 'en'
-            ? 'Completed sets stay with the original exercise. Without history, check the estimated starting load.'
-            : 'Abgehakte Sätze bleiben bei der bisherigen Übung. Ohne Verlauf ist die Startlast geschätzt. Bitte prüfe sie.'}</p>
-          {swapCandidates.configured.length > 0 && (
-            <div className="space-y-2">
-              <p className="text-[13px] font-semibold text-ink-secondary">
-                {m.workout.swapRecommended}
-              </p>
-              {swapCandidates.configured.map((alt) => {
-                const hist = getHistoryForExercise(alt.id, logs)[0];
-                const lastWeight = hist
-                  ? Math.max(...hist.sets.map((s) => s.weightKg))
-                  : null;
-                const currentWorkingWeight =
-                  currentItem.sets.find(isWorking)?.weightKg ?? progression?.suggestedWeightKg ?? 0;
-                const convertedWeight =
-                  estimateSwapWeightKg({
+        {(() => {
+          const currentWorkingWeight =
+            currentItem.sets.find(isWorking)?.weightKg ?? progression?.suggestedWeightKg ?? 0;
+          const canMakePermanent = Boolean(currentTemplate && currentSlot);
+          const deferTarget =
+            busyDeferTargetIdx !== null ? active.exercises[busyDeferTargetIdx] : null;
+          const deferTargetEx = deferTarget ? exercisesMap.get(deferTarget.exerciseId) : null;
+          const completedCount = currentItem.sets.filter((s) => s.completed).length;
+
+          const renderCandidateRow = (candidate: SwapCandidate) => {
+            const alt = candidate.exercise;
+            const hist = evaluateExerciseProgression({
+              exercise: alt,
+              logs,
+              slot: {
+                slotId: currentItem.planSlotId ?? currentItem.slotId,
+                targetSets: currentItem.targetSets,
+                minReps: currentItem.minReps,
+                maxReps: currentItem.maxReps,
+              },
+              profileId: active.profileId,
+              planId: active.planId,
+              templateId: active.templateId,
+            }).history.entries[0];
+            const lastWeight = hist ? referenceLoad(hist.sets) : null;
+            const altUnitSuffix =
+              alt.weightUnit === 'per_hand'
+                ? ` ${m.workout.kgPerHand.replace('kg', massUnit)}`
+                : alt.weightUnit === 'assisted'
+                  ? ` ${m.workout.kgAssist.replace('kg', massUnit)}`
+                  : alt.weightUnit === 'bodyweight_plus'
+                    ? ` ${m.workout.kgAdded.replace('kg', massUnit)}`
+                    : ` ${massUnit}`;
+            const convertedWeight =
+              lastWeight === null
+                ? estimateSwapWeightKg({
                     fromExercise: currentExercise,
                     toExercise: alt,
+                    displayUnit: massUnit,
                     currentWeightKg: currentWorkingWeight,
                     userBodyweightKg,
-                    female, bodyForm,
-                  });
-                return (
-                  <div
-                    key={alt.id}
-                    className="rounded-2xl bg-white/[0.06] p-3 space-y-2"
+                    female,
+                    bodyForm,
+                  })
+                : 0;
+            const loadLine = alt.isTimeBased
+              ? en
+                ? 'Time-based'
+                : 'Zeitbasiert'
+              : lastWeight !== null
+                ? `${en ? 'Your last load' : 'Eigene Historie'}: ${formatWeight(lastWeight)}${altUnitSuffix}`
+                : convertedWeight > 0
+                  ? `${en ? 'Estimated (conservative)' : 'Geschätzt (konservativ)'}: ~${formatWeight(convertedWeight)}${altUnitSuffix}`
+                  : en
+                    ? 'No history yet · set load manually'
+                    : 'Noch kein Verlauf · Last selbst wählen';
+
+            const contextParts: string[] = [];
+            if (candidate.origin === 'saved') {
+              contextParts.push(en ? 'Saved' : 'Gespeichert');
+            }
+            if (candidate.differences.length > 0) {
+              contextParts.push(...candidate.differences);
+            }
+            if (candidate.equipmentConfidence === 'unknown' && candidate.origin !== 'saved') {
+              contextParts.push(en ? 'Check availability' : 'Verfügbarkeit prüfen');
+            }
+            if (candidate.alreadyPlannedOpen) {
+              contextParts.push(en ? 'Later in workout' : 'Später im Plan');
+            }
+
+            const isConfirmingPermanent = pendingPermanentSwapId === alt.id;
+
+            return (
+              <div
+                key={alt.id}
+                className="rounded-2xl bg-white/[0.055] border border-white/[0.06] overflow-hidden"
+              >
+                <div className="flex items-stretch">
+                  <button
+                    type="button"
+                    onClick={() => void swapExercise(alt.id, false)}
+                    className="flex-1 min-h-[56px] px-3.5 py-3 text-left active:bg-white/[0.08] transition-colors"
                   >
-                    <div>
-                      <p className="text-[15px] font-semibold text-white">
-                        {localizeExerciseName(alt.id, alt.name, language)}
+                    <p className="text-[15px] font-semibold text-white leading-snug">
+                      {localizeExerciseName(alt.id, alt.name, language)}
+                    </p>
+                    <p className="text-[12px] text-ink-secondary tabular-nums mt-0.5">
+                      {loadLine}
+                    </p>
+                    {contextParts.length > 0 && (
+                      <p className="text-[11.5px] text-ink-tertiary mt-0.5 leading-snug">
+                        {contextParts.join(' · ')}
                       </p>
-                      <p className="text-[12px] text-ink-secondary tabular-nums">
-                        {lastWeight !== null
-                          ? `${m.workout.lastWeight}: ${formatWeight(lastWeight)} ${massUnit}`
-                          : convertedWeight > 0
-                            ? `${m.workout.referenceWeight}: ${formatWeight(convertedWeight)} ${massUnit}`
-                            : m.workout.noWeightSaved}
-                      </p>
-                    </div>
+                    )}
+                  </button>
+                  {canMakePermanent && (
+                    <button
+                      type="button"
+                      aria-expanded={isConfirmingPermanent}
+                      onClick={() => {
+                        haptics.detent();
+                        setPendingPermanentSwapId((prev) => (prev === alt.id ? null : alt.id));
+                      }}
+                      className={`min-w-[68px] min-h-11 px-3 border-l border-white/[0.06] text-[12px] font-medium flex flex-col items-center justify-center active:bg-white/[0.08] transition-colors ${
+                        isConfirmingPermanent
+                          ? 'bg-white/[0.09] text-white'
+                          : 'text-[var(--app-action,#7eb2e8)]'
+                      }`}
+                    >
+                      <span>{en ? 'Plan' : 'Dauerhaft'}</span>
+                    </button>
+                  )}
+                </div>
+
+                {isConfirmingPermanent && canMakePermanent && (
+                  <div className="border-t border-white/[0.08] bg-black/30 px-3.5 py-2.5 space-y-2">
+                    <p className="text-[12px] text-white/85 leading-snug">
+                      {en
+                        ? `Replace the planned exercise in ${localizeTemplateText(currentTemplate!.code, language)} permanently? Your previous exercise stays saved as an alternative.`
+                        : `Übung in ${localizeTemplateText(currentTemplate!.code, language)} dauerhaft ersetzen? Die bisherige Übung bleibt als Alternative gespeichert.`}
+                    </p>
                     <div className="grid grid-cols-2 gap-2">
                       <button
                         type="button"
-                        onClick={() => swapExercise(alt.id, false)}
-                        className="rounded-full bg-white py-2 text-[13px] font-semibold text-black"
+                        onClick={() => {
+                          haptics.detent();
+                          setPendingPermanentSwapId(null);
+                        }}
+                        className="min-h-11 rounded-full bg-white/[0.08] text-[13px] font-medium text-white active:bg-white/[0.14]"
                       >
-                        {m.workout.todayOnly}
+                        {en ? 'Cancel' : 'Abbrechen'}
                       </button>
                       <button
                         type="button"
-                        onClick={() => swapExercise(alt.id, true)}
-                        className="rounded-full bg-white/[0.1] py-2 text-[13px] font-medium text-white"
+                        onClick={() => void swapExercise(alt.id, true)}
+                        className="min-h-11 rounded-full bg-white text-[13px] font-semibold text-black active:opacity-85"
                       >
-                        {m.workout.permanentFav}
+                        {en ? 'Replace in plan' : 'Im Plan ersetzen'}
                       </button>
                     </div>
                   </div>
-                );
-              })}
-            </div>
-          )}
-
-          {swapCandidates.sameMuscleOthers.length > 0 && (
-            <div className="space-y-2">
-              <p className="text-[13px] font-semibold text-ink-secondary">
-                {m.workout.swapOtherMuscles} (
-                {getMuscleLabel(currentExercise.primaryMuscle, language)})
-              </p>
-              <div className="rounded-2xl bg-white/[0.05] divide-y divide-white/[0.06]">
-                {swapCandidates.sameMuscleOthers.map((alt) => (
-                  <button
-                    key={alt.id}
-                    type="button"
-                    onClick={() => swapExercise(alt.id, false)}
-                    className="w-full px-3.5 py-3 text-left flex items-center justify-between active:bg-white/[0.08]"
-                  >
-                    <span className="text-[14px] font-medium text-white">
-                      {localizeExerciseName(alt.id, alt.name, language)}
-                    </span>
-                    <span className="text-[12px] text-[var(--app-action,#7eb2e8)] font-medium">
-                      {m.workout.today}
-                    </span>
-                  </button>
-                ))}
+                )}
               </div>
+            );
+          };
+
+          const searchExpanded =
+            swapSearchOpen || swapRecommendations.recommended.length === 0;
+
+          return (
+            <div className="space-y-4 pb-3">
+              {deferTarget && busyDeferTargetIdx !== null && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    haptics.detent();
+                    closeSwapSheet();
+                    void selectExercise(busyDeferTargetIdx);
+                  }}
+                  className="w-full min-h-[52px] rounded-2xl bg-white/[0.08] border border-white/[0.08] px-3.5 py-3 flex items-center justify-between gap-3 text-left active:bg-white/[0.13] transition-colors"
+                >
+                  <div className="min-w-0">
+                    <p className="text-[14px] font-semibold text-white">
+                      {en ? 'Come back later' : 'Später zurückkommen'}
+                    </p>
+                    <p className="text-[12px] text-ink-secondary truncate">
+                      {en ? 'Continue with' : 'Weiter mit'}{' '}
+                      {deferTargetEx
+                        ? localizeExerciseName(deferTargetEx.id, deferTargetEx.name, language)
+                        : deferTarget.exerciseId}
+                    </p>
+                  </div>
+                  <ArrowRight className="h-4 w-4 shrink-0 text-[var(--app-action,#7eb2e8)]" />
+                </button>
+              )}
+
+              <p className="text-[12.5px] leading-snug text-ink-secondary">
+                {completedCount > 0
+                  ? en
+                    ? `${completedCount} completed ${completedCount === 1 ? 'set stays' : 'sets stay'} with this exercise. Tap an alternative to swap for today only.`
+                    : `${completedCount} erledigte${completedCount === 1 ? 'r Satz bleibt' : ' Sätze bleiben'} bei dieser Übung. Tippe auf eine Alternative für heute.`
+                  : en
+                    ? 'Tap an alternative to swap for today only. Estimated loads are conservative — adjust anytime.'
+                    : 'Tippe auf eine Alternative für heute. Geschätzte Lasten sind konservativ und jederzeit anpassbar.'}
+              </p>
+
+              {swapRecommendations.recommended.length > 0 ? (
+                <div className="space-y-2">
+                  <p className="text-[12px] font-semibold uppercase tracking-wide text-ink-secondary">
+                    {en ? 'Suggested alternatives' : 'Passende Alternativen'}
+                  </p>
+                  <div className="space-y-2">
+                    {swapRecommendations.recommended.map(renderCandidateRow)}
+                  </div>
+                </div>
+              ) : (
+                <div className="rounded-2xl bg-white/[0.04] border border-white/[0.06] px-3.5 py-3 space-y-1">
+                  <p className="text-[14px] font-medium text-white">
+                    {en
+                      ? 'No direct alternative matched'
+                      : 'Keine direkte Alternative gefunden'}
+                  </p>
+                  <p className="text-[12px] text-ink-secondary leading-snug">
+                    {swapRecommendations.isHomePlan
+                      ? en
+                        ? 'No matching home-equipment alternative is available here. Search manually below or come back later.'
+                        : 'Für dein Home-Setup passt hier keine automatische Alternative. Suche unten manuell oder komm später zurück.'
+                      : en
+                        ? 'Search all non-excluded exercises below or skip and come back later.'
+                        : 'Suche unten eine freie Übung aus dem Katalog oder komm später zu diesem Gerät zurück.'}
+                  </p>
+                </div>
+              )}
+
+              {/* Manual search (Progressive Disclosure) */}
+              <div className="rounded-2xl bg-white/[0.035] border border-white/[0.06] overflow-hidden">
+                <button
+                  type="button"
+                  aria-expanded={searchExpanded}
+                  onClick={() => {
+                    haptics.detent();
+                    setSwapSearchOpen((v) => !v);
+                  }}
+                  className="min-h-11 w-full px-3.5 py-2.5 flex items-center justify-between gap-2 text-left active:bg-white/[0.05]"
+                >
+                  <span className="flex items-center gap-2 text-[13px] font-medium text-white">
+                    <Search className="h-4 w-4 text-ink-secondary" />
+                    {en ? 'Search another exercise' : 'Andere Übung suchen'}
+                  </span>
+                  {searchExpanded ? (
+                    <ChevronUp className="h-4 w-4 text-ink-secondary shrink-0" />
+                  ) : (
+                    <ChevronDown className="h-4 w-4 text-ink-secondary shrink-0" />
+                  )}
+                </button>
+
+                <MotionDisclosure open={searchExpanded}>
+                  <div className="border-t border-white/[0.06] px-3 py-3 space-y-2.5">
+                    <div className="relative">
+                      <input
+                        type="search"
+                        value={swapSearchQuery}
+                        onChange={(e) => setSwapSearchQuery(e.target.value)}
+                        placeholder={
+                          en
+                            ? 'Search exercise, muscle or equipment…'
+                            : 'Übung, Muskel oder Gerät suchen…'
+                        }
+                        className="w-full rounded-xl bg-surface-2 pl-3 pr-9 py-2.5 text-[16px] text-white placeholder:text-ink-tertiary"
+                      />
+                      {swapSearchQuery && (
+                        <button
+                          type="button"
+                          aria-label={en ? 'Clear search' : 'Suche leeren'}
+                          onClick={() => setSwapSearchQuery('')}
+                          className="absolute right-1 top-1/2 -translate-y-1/2 h-9 w-9 flex items-center justify-center text-ink-secondary"
+                        >
+                          <X className="h-4 w-4" />
+                        </button>
+                      )}
+                    </div>
+
+                    {swapRecommendations.excludedCount > 0 && (
+                      <p className="text-[11.5px] text-ink-tertiary">
+                        {en
+                          ? `${swapRecommendations.excludedCount} excluded ${swapRecommendations.excludedCount === 1 ? 'exercise is' : 'exercises are'} hidden.`
+                          : `${swapRecommendations.excludedCount} ausgeschlossene ${swapRecommendations.excludedCount === 1 ? 'Übung wird' : 'Übungen werden'} ausgeblendet.`}
+                      </p>
+                    )}
+
+                    {swapSearchResults.length > 0 ? (
+                      <div className="space-y-2">
+                        {swapSearchResults.map(renderCandidateRow)}
+                      </div>
+                    ) : (
+                      <p className="text-[12.5px] text-ink-secondary py-1">
+                        {en
+                          ? 'No matching exercises found.'
+                          : 'Keine passenden Übungen gefunden.'}
+                      </p>
+                    )}
+                  </div>
+                </MotionDisclosure>
+              </div>
+            </div>
+          );
+        })()}
+      </ModalSheet>
+
+      <ModalSheet open={reasonOpen} onClose={() => setReasonOpen(false)}
+        title={en ? 'Why this target?' : 'Warum dieses Ziel?'}
+        subtitle={localizeExerciseName(currentExercise.id, currentExercise.name, language)}>
+        <div className="space-y-3 pb-3 text-[15px]">
+          {adjusted && <p>{en ? 'Original target' : 'Ursprüngliches Ziel'} · {progression?.headline}</p>}
+          {copy && progression && (
+            <p className="text-[13px] text-ink-secondary tabular-nums">
+              {[
+                copy.strategyName,
+                copy.directionLabel,
+                typeof progression.targetRir === 'number'
+                  ? `${en ? 'Target' : 'Ziel'} RIR ${progression.targetRir}`
+                  : null,
+                progression.strategy === 'percent_1rm' && progression.targetPercent1Rm && copy.refText
+                  ? `${progression.targetPercent1Rm} % · 1RM ${copy.refText} (${
+                      progression.reference1RmSource === 'defined'
+                        ? (en ? 'defined' : 'definiert')
+                        : progression.reference1RmUncertain
+                          ? (en ? 'rough estimate' : 'grob geschätzt')
+                          : (en ? 'estimated' : 'geschätzt')
+                    })`
+                  : null,
+              ].filter(Boolean).join(' · ')}
+            </p>
+          )}
+          <p className="font-semibold">{copy?.origin} · {copy?.reason}</p>
+          <p>{copy?.details}</p>
+          {reference && (
+            <div className="space-y-1 text-[14px] text-ink-secondary tabular-nums">
+              <p>{[reference.finishedAt && new Date(reference.finishedAt).toLocaleDateString(en ? 'en-US' : 'de-DE'),
+                reference.templateTitle, activeVariant?.name].filter(Boolean).join(' · ')}</p>
+              <p>{reference.sets.length}{reference.plannedWorkSets ? ' / ' + reference.plannedWorkSets : ''} {en ? 'work sets' : 'Arbeitssätze'}
+                {reference.minReps && reference.maxReps ? ' · ' + (reference.minReps === reference.maxReps ? reference.minReps : `${reference.minReps}–${reference.maxReps}`) + ' ' + repUnitShort : ''}
+                {progression?.rirSummary ? ` · Ø RIR ${progression.rirSummary.avgRir}` : ''}</p>
+              <p>{progression?.lastSummary}</p>
             </div>
           )}
         </div>
@@ -2067,6 +2609,36 @@ export const ActiveWorkoutView: React.FC<ActiveWorkoutViewProps> = ({
         subtitle={localizeExerciseName(currentExercise.id, currentExercise.name, language)}
       >
         <div className="space-y-3 pb-2">
+          {!currentExercise.isTimeBased && inferExerciseEquipment(currentExercise) !== 'bodyweight' && (
+            <div className="space-y-2">
+              <label className="block text-[13px] text-ink-secondary" htmlFor="equipment-variant">
+                {en ? 'Equipment' : 'Gerät'}
+              </label>
+              <select id="equipment-variant" disabled={!canChangeVariant}
+                value={setupDraft.variantId ?? 'default'}
+                onChange={event => {
+                  setVariantName('');
+                  setSetupDraft(setupForVariant(currentExercise.setup, event.target.value));
+                  hapticSelection();
+                }}
+                className="min-h-11 w-full rounded-xl bg-surface-2 px-3 text-base text-white disabled:opacity-60">
+                <option value="default">Standard</option>
+                {variants.map(v => <option key={v.id} value={v.id}>{v.name}</option>)}
+                <option value="new">{en ? 'New equipment…' : 'Neues Gerät …'}</option>
+              </select>
+              {setupDraft.variantId === 'new' && (
+                <input type="text" maxLength={32} value={variantName} onChange={event => setVariantName(event.target.value)}
+                  aria-label={en ? 'Equipment name' : 'Gerätename'} placeholder={en ? 'e.g. Cable 2' : 'z. B. Kabelzug 2'}
+                  className="min-h-11 w-full rounded-xl bg-surface-2 px-3 text-base text-white" />
+              )}
+              {duplicateName && <p className="text-[12px] text-status-warn">
+                {en ? 'Choose the existing equipment above.' : 'Wähle das vorhandene Gerät oben aus.'}
+              </p>}
+              {!canChangeVariant && <p className="text-[12px] text-ink-secondary">
+                {en ? 'Choose equipment before the first work set.' : 'Gerät vor dem ersten Arbeitssatz auswählen.'}
+              </p>}
+            </div>
+          )}
           <div className="grid grid-cols-2 gap-2.5">
             <div>
               <label className="block text-[12px] text-ink-secondary mb-1">
@@ -2147,21 +2719,22 @@ export const ActiveWorkoutView: React.FC<ActiveWorkoutViewProps> = ({
           </div>
 
           {inferExerciseEquipment(currentExercise) === 'machine' && currentExercise.weightUnit === 'total' && !currentExercise.isTimeBased && (
-            <button type="button" role="switch" aria-checked={setupDraft.plateLoaded ?? (plateBase(currentExercise, massUnit) !== undefined)}
+            <button type="button" role="switch" aria-checked={draftPlateLoaded}
               className="flex min-h-11 w-full items-center justify-between gap-2 text-sm text-white/85"
               onClick={() => {
                 haptics.detent();
-                setSetupDraft(d => ({ ...d, plateLoaded: !(d.plateLoaded ?? (plateBase(currentExercise, massUnit) !== undefined)) }));
+                setSetupDraft(d => ({ ...d, plateLoaded: !draftPlateLoaded }));
               }}>
               {language === 'en' ? 'Plate-loaded machine' : 'Gerät mit Hantelscheiben'}
-              <span className="text-[var(--app-action)]">{(setupDraft.plateLoaded ?? (plateBase(currentExercise, massUnit) !== undefined))
+              <span className="text-[var(--app-action)]">{draftPlateLoaded
                 ? language === 'en' ? 'On' : 'An' : language === 'en' ? 'Off' : 'Aus'}</span>
             </button>
           )}
           <button
             type="button"
+            disabled={setupDraft.variantId === 'new' && (!variantName.trim() || duplicateName)}
             onClick={saveSetup}
-            className="w-full h-12 rounded-full bg-white text-[16px] font-semibold text-black mt-2"
+            className="w-full h-12 rounded-full bg-white text-[16px] font-semibold text-black mt-2 disabled:opacity-40"
           >
             {m.workout.setupSave}
           </button>

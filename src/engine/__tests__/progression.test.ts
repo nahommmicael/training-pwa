@@ -1,3 +1,4 @@
+import { toCanonicalWeight, toDisplayWeight } from '../weightUnits';
 import { describe, expect, it } from 'vitest';
 import {
   applyFollowSetAdjustment, liveIncrease,
@@ -658,14 +659,14 @@ describe('Paket 2 calibration (male / neutral / female) & bodyweight_plus', () =
 describe('progression with session-specific targets and equipment', () => {
   const params = { targetSets: 3, minReps: 8, maxReps: 12, weightUnit: 'per_hand', stepKg: 1 } as const;
   const set = { weightKg: 20, reps: 12 };
-  it('requires all planned working sets, including the actual reduced-session prescription', () => {
+  it('requires all planned work sets and treats reduced sessions as references', () => {
     const target = (entry: LoggedExerciseEntry) => computeProgressionTarget({ ...params, historyNewestFirst: [entry] });
     const partial = makeEntry([set]);
     partial.sets.push({ ...set, setType: 'warmup' });
     expect(target(partial).suggestedWeightKg).toBe(20);
     expect(target(makeEntry([set, set, set])).suggestedWeightKg).toBe(22);
     for (const sessionMode of ['express', 'low_sleep'] as const) {
-      expect(target({ ...makeEntry([set, set]), sessionMode, plannedWorkSets: 2 }).suggestedWeightKg).toBe(22);
+      expect(target({ ...makeEntry([set, set]), sessionMode, plannedWorkSets: 2 })).toMatchObject({ suggestedWeightKg: 20, reason: 'reduced' });
       expect(target({ ...partial, sessionMode, plannedWorkSets: 2 }).suggestedWeightKg).toBe(20);
     }
   });
@@ -682,5 +683,62 @@ describe('progression with session-specific targets and equipment', () => {
     const sets = [{ id: 'a', completed: true, weightKg: 10, reps: 12 }, { id: 'b', completed: false, weightKg: 10, reps: 10 }];
     const result = applyFollowSetAdjustment({ sets, completedSetId: 'a', deltaKg: 2, rir: 'too_easy', allowIncrease: (kg, next) => liveIncrease(kg, next, 'per_hand', 80) });
     expect(result[1]).toMatchObject({ weightKg: 10, reps: 11 });
+  });
+});
+
+describe('context-aware load calibration', () => {
+  const params = { targetSets: 3, minReps: 8, maxReps: 12, weightUnit: 'total', stepKg: 2.5 } as const;
+  const entry = (kg: number, reps = 12) => makeEntry(Array(3).fill({ weightKg: kg, reps }));
+
+  it('does not combine an earlier high rep count with a later heavy single', () => {
+    const mixed = entry(40);
+    mixed.sets[2] = { weightKg: 60, reps: 8 };
+    expect(computeProgressionTarget({ ...params, historyNewestFirst: [mixed] }))
+      .toMatchObject({ reason: 'mixed', suggestedWeightKg: 40 });
+  });
+
+  it('prefers regular work and holds reduced-only or imported references', () => {
+    for (const flags of [{ comebackMode: true }, { lowSleepMode: true }, { sessionMode: 'express' as const }]) {
+      const reduced = { ...entry(30), ...flags };
+      expect(computeProgressionTarget({ ...params, historyNewestFirst: [reduced, entry(50)] }).suggestedWeightKg).toBe(52.5);
+      expect(computeProgressionTarget({ ...params, historyNewestFirst: [reduced] }).suggestedWeightKg).toBe(30);
+    }
+    expect(computeProgressionTarget({ ...params, historyNewestFirst: [entry(40)], referenceOnly: true }))
+      .toMatchObject({ reason: 'fallback', suggestedWeightKg: 40 });
+  });
+
+  it('uses the actual load for assistance, additional weight and imperial plate increments', () => {
+    const assisted = { ...params, weightUnit: 'assisted' as const, stepKg: 5, userBodyweightKg: 80 };
+    expect(computeProgressionTarget({ ...assisted, historyNewestFirst: [entry(70)] }))
+      .toMatchObject({ status: 'micro_reps', suggestedWeightKg: 70 });
+    expect(computeProgressionTarget({ ...assisted, historyNewestFirst: [entry(25)], comebackMode: true }).suggestedWeightKg).toBe(30);
+    expect(computeProgressionTarget({ ...params, weightUnit: 'bodyweight_plus', bodyweightFactor: 0.7,
+      historyNewestFirst: [entry(5)] }).suggestedWeightKg).toBe(7.5);
+    const imperial = computeProgressionTarget({ ...params, displayUnit: 'lbs', baseKg: toCanonicalWeight(45, 'lbs'),
+      historyNewestFirst: [entry(toCanonicalWeight(135, 'lbs'))] });
+    expect(toDisplayWeight(imperial.suggestedWeightKg, 'lbs')).toBeCloseTo(140);
+    expect(computeProgressionTarget({ ...params, isTimeBased: true, historyNewestFirst: [entry(0, 40)] }))
+      .toMatchObject({ suggestedWeightKg: 0, suggestedReps: 45 });
+  });
+
+  it('does not round a partial performance up and adds seconds for timed feedback', () => {
+    const partial = makeEntry([{ weightKg: 24, reps: 12 }]);
+    expect(computeProgressionTarget({ ...params, historyNewestFirst: [partial] }))
+      .toMatchObject({ reason: 'partial', suggestedWeightKg: 22.5 });
+    const sets = [{ id: 'a', completed: true, weightKg: 0, reps: 45 },
+      { id: 'b', completed: false, weightKg: 0, reps: 45 }];
+    expect(applyFollowSetAdjustment({ sets, completedSetId: 'a', deltaKg: 2.5, secondsStep: 5, rir: 'too_easy' })[1])
+      .toMatchObject({ weightKg: 0, reps: 50 });
+  });
+
+  it('protects edited, completed, drop and warm-up sets on live feedback', () => {
+    const set = { id: 'a', completed: true, weightKg: 50, reps: 10 };
+    const open = { ...set, completed: false };
+    const sets = [set, { ...open, id: 'b', manuallyEdited: true }, { ...set, id: 'c' },
+      { ...open, id: 'd', setType: 'drop' as const }, { ...open, id: 'e', setType: 'warmup' as const }];
+    for (const deltaKg of [5, -5]) {
+      const result = applyFollowSetAdjustment({ sets, completedSetId: 'a', deltaKg, rir: deltaKg > 0 ? 'too_easy' : 'limit' });
+      expect(result.slice(1)).toEqual(sets.slice(1));
+    }
   });
 });

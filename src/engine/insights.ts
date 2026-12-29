@@ -1,4 +1,4 @@
-import { workingEntry, feedbackOf } from './setDetails';
+import { workingEntry, feedbackOf, isLimitForTarget } from './setDetails';
 import type {
   BodyMetric,
   Exercise,
@@ -8,7 +8,7 @@ import type {
 } from '../types/training';
 import type { WeeklyScheduleResult } from './schedule';
 import { computeTemplateMuscleOverlap, toLocalDateKey } from './schedule';
-import { calculateE1Rm, withSessionMode, detectPlateau } from './progression';
+import { calculateE1Rm, withSessionMode, evaluateExercisePlateau } from './progression';
 import { localizeExerciseName } from '../i18n/catalog';
 
 export type CoachInsightKind =
@@ -198,8 +198,7 @@ export function evaluateCoachInsight(params: {
   const recent14 = sorted.filter((l) => l.finishedAt >= nowMs - 14 * 86400000);
   const limitSets = recent14
     .flatMap((l) => l.entries.map(workingEntry))
-    .flatMap((e) => e.sets)
-    .filter((s) => feedbackOf(s) === 'limit').length;
+    .flatMap((e) => e.sets.filter((s) => isLimitForTarget(s, e.targetRir))).length;
   const totalSets = recent14
     .flatMap((l) => l.entries.map(workingEntry))
     .flatMap((e) => e.sets).length;
@@ -262,20 +261,26 @@ export function evaluateCoachInsight(params: {
       histories.set(entry.exerciseId, history);
     }
   }
-  const plateauCandidates = [...histories].filter(([id, history]) => {
-    const ex = exercisesMap.get(id);
-    return ex && !ex.isTimeBased && detectPlateau(history, ex.weightUnit, params.userBodyweightKg);
-  }).map(([id]) => id);
+  const plateauCandidates = [...histories]
+    .map(([id, history]) => {
+      const ex = exercisesMap.get(id);
+      if (!ex || ex.isTimeBased) return null;
+      const assessment = evaluateExercisePlateau(history, ex.weightUnit, params.userBodyweightKg, {
+        bodyweightFactor: ex.bodyweightFactor,
+      });
+      return assessment.isPlateau ? { id, count: assessment.sessionsCount } : null;
+    })
+    .filter((item): item is { id: string; count: number } => item !== null);
   if (plateauCandidates.length > 0) {
-    const exId = plateauCandidates[0];
+    const { id: exId, count } = plateauCandidates[0];
     const rawName = exercisesMap.get(exId)?.name ?? (isEn ? 'An exercise' : 'Eine Übung');
     const exName = localizeExerciseName(exId, rawName, lang);
     const insight: CoachInsight = {
       kind: 'plateau',
       headline: isEn ? 'Break the plateau' : 'Plateau lösen',
       body: isEn
-        ? `${exName} has held steady for 3 sessions. Aim for one extra rep next time or check your rest and setup.`
-        : `${exName} bewegt sich seit 3 Einheiten kaum. Peile beim nächsten Mal eine einzelne Wiederholung mehr an oder prüfe Pause und Technik.`,
+        ? `${exName} has held steady for ${count} regular sessions in the same context. Aim for one extra rep next time or review rest and setup.`
+        : `${exName} stagniert im gleichen Kontext seit ${count} regulären Einheiten. Peile beim nächsten Mal eine Wiederholung mehr an oder prüfe Pause und Technik.`,
     };
     if (!dismissedMap[insight.kind]) return insight;
   }
